@@ -124,7 +124,7 @@ func _add_desk_cluster(origin: Vector3, facing_angle: float) -> void:
 	var basis := Basis(Vector3.UP, facing_angle)
 	_add_box("Desk", origin + basis * Vector3(0, 0.45, 0), Vector3(2.4, 0.16, 1.0), desk_material, true, true)
 	_add_box("DeskBackPanel", origin + basis * Vector3(0, 0.78, -0.43), Vector3(2.4, 0.5, 0.08), desk_material, true, true)
-	_add_box("Chair", origin + basis * Vector3(0, 0.42, 1.0), Vector3(0.75, 0.85, 0.75), chair_material, true, true)
+	_add_chair(origin + basis * Vector3(0, 0, 1.0), facing_angle)
 	_add_box("Monitor", origin + basis * Vector3(0, 1.0, -0.16), Vector3(0.85, 0.55, 0.08), screen_material, true, true)
 	_add_box("MonitorStand", origin + basis * Vector3(0, 0.7, -0.08), Vector3(0.12, 0.35, 0.12), metal_material, true, true)
 
@@ -132,8 +132,8 @@ func _add_desk_cluster(origin: Vector3, facing_angle: float) -> void:
 func _add_conference_table(origin: Vector3) -> void:
 	_add_box("ConferenceTable", origin + Vector3(0, 0.48, 0), Vector3(4.8, 0.16, 1.7), desk_material, true, true)
 	for x in [-2.0, -0.7, 0.7, 2.0]:
-		_add_box("ConferenceChair", origin + Vector3(x, 0.42, -1.35), Vector3(0.65, 0.85, 0.65), chair_material, true, true)
-		_add_box("ConferenceChair", origin + Vector3(x, 0.42, 1.35), Vector3(0.65, 0.85, 0.65), chair_material, true, true)
+		_add_chair(origin + Vector3(x, 0, -1.35), 0.0)
+		_add_chair(origin + Vector3(x, 0, 1.35), PI)
 
 
 func _add_cubicles(origin: Vector3) -> void:
@@ -141,12 +141,52 @@ func _add_cubicles(origin: Vector3) -> void:
 		_add_box("CubicleDesk", origin + Vector3(x, 0.45, 0), Vector3(2.4, 0.16, 1.0), desk_material, true, true)
 		_add_box("CubicleDivider", origin + Vector3(x, 1.0, -0.8), Vector3(2.8, 1.25, 0.08), metal_material, true, true)
 		_add_box("CubicleSideDivider", origin + Vector3(x - 1.4, 1.0, 0.1), Vector3(0.08, 1.25, 1.8), metal_material, true, true)
-		_add_box("CubicleChair", origin + Vector3(x, 0.42, 1.0), Vector3(0.7, 0.85, 0.7), chair_material, true, true)
+		_add_chair(origin + Vector3(x, 0, 1.0), 0.0)
 		_add_box("CubicleMonitor", origin + Vector3(x, 1.0, -0.15), Vector3(0.75, 0.48, 0.08), screen_material, true, true)
 
 
 func _add_cabinet(origin: Vector3, size: Vector3) -> void:
 	_add_box("FilingCabinet", origin + Vector3(0, size.y * 0.5, 0), size, metal_material, true, true)
+
+
+func _add_chair(origin: Vector3, facing_angle: float) -> void:
+	var chair := RigidBody3D.new()
+	chair.name = "ThrowableChair"
+	chair.position = origin
+	chair.rotation.y = facing_angle
+	chair.mass = 1.4
+	chair.linear_damp = 0.2
+	chair.angular_damp = 0.25
+	chair.freeze = true
+	chair.add_to_group("pickupable")
+	add_child(chair)
+
+	_add_rigid_box_part(chair, "Seat", Vector3(0, 0.52, 0), Vector3(0.85, 0.16, 0.8), chair_material)
+	_add_rigid_box_part(chair, "Backrest", Vector3(0, 1.04, 0.34), Vector3(0.9, 0.92, 0.12), chair_material)
+	_add_rigid_box_part(chair, "LeftArm", Vector3(-0.52, 0.78, 0), Vector3(0.1, 0.12, 0.72), chair_material)
+	_add_rigid_box_part(chair, "RightArm", Vector3(0.52, 0.78, 0), Vector3(0.1, 0.12, 0.72), chair_material)
+
+	for x in [-0.32, 0.32]:
+		for z in [-0.28, 0.28]:
+			_add_rigid_box_part(chair, "ChairLeg", Vector3(x, 0.25, z), Vector3(0.1, 0.5, 0.1), metal_material)
+
+
+func _add_rigid_box_part(parent: RigidBody3D, part_name: String, position: Vector3, size: Vector3, material: Material) -> void:
+	var mesh := MeshInstance3D.new()
+	var box_mesh := BoxMesh.new()
+	box_mesh.size = size
+	box_mesh.material = material
+	mesh.name = part_name
+	mesh.position = position
+	mesh.mesh = box_mesh
+	parent.add_child(mesh)
+
+	var collision := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = size
+	collision.position = position
+	collision.shape = shape
+	parent.add_child(collision)
 
 
 func _add_whiteboard(position: Vector3, size: Vector3) -> void:
