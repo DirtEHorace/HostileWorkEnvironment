@@ -40,11 +40,12 @@ Parse and import the project without opening the editor UI:
 godot --headless --editor --path . --quit
 ```
 
-Run the static map checks:
+Run the static map and audio checks:
 
 ```bash
 timeout 10s godot --headless --path . -- --smoke-spawns
 timeout 10s godot --headless --path . -- --smoke-map-layout
+timeout 10s godot --headless --path . -- --smoke-audio
 ```
 
 Run the online gameplay regressions with a host and client process. This covers peer-authoritative jumping, join-in-progress state, held previews, pickup/fire/drop, repeat pickup, damage feedback, corpse weapons, rigid timelines, clock synchronization, and automatic round reset:

@@ -40,6 +40,7 @@ enum MatchPhase { LOBBY, RUNNING, RECAP, COUNTDOWN }
 @onready var leaderboard: VBoxContainer = $UI/Recap/Panel/VBox/Leaderboard
 @onready var recap_countdown: Label = $UI/Recap/Panel/VBox/Countdown
 @onready var office_map: Node3D = $OfficeMap
+@onready var audio: GameAudio = $Audio
 
 var roster: Dictionary = {}
 var scores: Dictionary = {}
@@ -77,11 +78,18 @@ var network_smoke_host := false
 var network_smoke_client := false
 var network_smoke_initial_prop_count := 0
 var listen_port := PORT
+var last_countdown_second := -1
+var last_match_tick := -1
 
 
 func _ready() -> void:
-	$UI/Lobby/Panel/VBox/Host.pressed.connect(_host_game)
-	$UI/Lobby/Panel/VBox/Join.pressed.connect(_join_game)
+	var host_button: Button = $UI/Lobby/Panel/VBox/Host
+	var join_button: Button = $UI/Lobby/Panel/VBox/Join
+	host_button.pressed.connect(_host_game)
+	join_button.pressed.connect(_join_game)
+	for button in [host_button, join_button]:
+		button.mouse_entered.connect(audio.play_ui.bind("ui_hover", -8.0, 1.0))
+		button.pressed.connect(audio.play_ui.bind("ui_press", -5.0, 1.0))
 	multiplayer.peer_connected.connect(_on_peer_connected)
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
 	multiplayer.connected_to_server.connect(_on_connected_to_server)
@@ -96,6 +104,8 @@ func _ready() -> void:
 		call_deferred("_run_spawn_smoke")
 	elif "--smoke-map-layout" in arguments:
 		call_deferred("_run_map_layout_smoke")
+	elif "--smoke-audio" in arguments:
+		call_deferred("_run_audio_smoke")
 	elif "--host" in arguments:
 		call_deferred("_host_game")
 	else:
@@ -110,6 +120,24 @@ func _ready() -> void:
 				address_input.text = argument.trim_prefix("--join=")
 				call_deferred("_join_game")
 				break
+
+
+func _run_audio_smoke() -> void:
+	await get_tree().process_frame
+	if not audio.validate_library():
+		push_error("Audio smoke test could not load the curated sound library")
+		return
+	var before := audio.events_played
+	audio.play_ui("ui_press")
+	audio.play_impact("metal", Vector3.ZERO, 0.8)
+	audio.play_footstep("carpet", Vector3.ZERO, true)
+	audio.start_charge()
+	audio.update_charge(1.0)
+	audio.stop_charge()
+	if audio.events_played - before != 4:
+		push_error("Audio smoke test did not exercise all playback paths")
+		return
+	print("Audio smoke test loaded the library and exercised local, spatial, and looping playback")
 
 
 func _run_spawn_smoke() -> void:
@@ -222,8 +250,21 @@ func _process(delta: float) -> void:
 		if rigid_clock_initialized:
 			rigid_clock_offset_ms = move_toward(rigid_clock_offset_ms, rigid_clock_target_offset_ms, delta * 20.0)
 	match_time = phase_remaining if match_phase == MatchPhase.RUNNING else 0.0
+	_update_audio_clock()
 	_update_hud()
 	_update_phase_ui()
+
+
+func _update_audio_clock() -> void:
+	var second := ceili(phase_remaining)
+	if match_phase == MatchPhase.COUNTDOWN:
+		if second != last_countdown_second and second <= 5 and second > 0:
+			audio.play_ui("urgent_tick" if second <= 3 else "tick", -5.0, 1.0 + (5 - second) * 0.04)
+		last_countdown_second = second
+	elif match_phase == MatchPhase.RUNNING:
+		if second != last_match_tick and second <= 10 and second > 0:
+			audio.play_ui("urgent_tick", -8.0, 0.92 + (10 - second) * 0.025)
+		last_match_tick = second
 
 
 func _physics_process(delta: float) -> void:
@@ -345,7 +386,7 @@ func sync_rigid_world_baseline(body_round_id: int, server_time_ms: int, map_prop
 		var projectile := ProjectilePiece.new()
 		projectile.name = str(descriptor_state[1])
 		parent.add_child(projectile)
-		projectile.configure(str(descriptor.get("display_name", "Debris")), descriptor.get("size", Vector3.ONE), material, float(descriptor.get("mass", 1.0)), float(descriptor.get("damage_multiplier", 1.0)))
+		projectile.configure(str(descriptor.get("display_name", "Debris")), descriptor.get("size", Vector3.ONE), material, float(descriptor.get("mass", 1.0)), float(descriptor.get("damage_multiplier", 1.0)), str(descriptor.get("audio_material", "plastic")))
 		projectile.freeze = true
 		projectile.sleeping = true
 		projectile.reset_physics_interpolation()
@@ -390,6 +431,7 @@ func _host_game() -> void:
 	var error := peer.create_server(listen_port, MAX_PLAYERS)
 	if error != OK:
 		status_label.text = "Could not host: %s" % error_string(error)
+		audio.play_ui("error")
 		return
 	multiplayer.multiplayer_peer = peer
 	_clear_corpses()
@@ -422,6 +464,7 @@ func _join_game() -> void:
 	var error := peer.create_client(address_input.text.strip_edges(), listen_port)
 	if error != OK:
 		status_label.text = "Could not connect: %s" % error_string(error)
+		audio.play_ui("error")
 		return
 	multiplayer.multiplayer_peer = peer
 	status_label.text = "Connecting..."
@@ -437,6 +480,8 @@ func _start_match() -> void:
 	match_running = true
 	_set_players_gameplay(true)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	audio.set_ambience(true)
+	audio.play_ui("round_start", -4.0)
 
 
 func _begin_recap() -> void:
@@ -450,6 +495,7 @@ func _begin_recap() -> void:
 	for id in held_by_player.keys().duplicate():
 		_release_player_object(int(id))
 	match_phase_event.rpc(match_phase, phase_remaining, round_id, recap_scores, recap_roster)
+	audio.play_ui("round_end", -2.0)
 
 
 func _begin_countdown() -> void:
@@ -469,10 +515,12 @@ func _begin_running_round() -> void:
 	phase_remaining = match_duration
 	match_running = true
 	match_phase_event.rpc(match_phase, phase_remaining, round_id, scores, roster)
+	audio.play_ui("round_start", -2.0)
 
 
 @rpc("authority", "call_local", "reliable")
 func match_phase_event(new_phase: int, remaining: float, new_round_id: int, score_snapshot: Dictionary, roster_snapshot: Dictionary) -> void:
+	var previous_phase := match_phase
 	match_phase = new_phase
 	phase_remaining = remaining
 	round_id = new_round_id
@@ -488,6 +536,13 @@ func match_phase_event(new_phase: int, remaining: float, new_round_id: int, scor
 	hud.visible = true
 	_set_players_gameplay(match_running)
 	_update_phase_ui()
+	audio.set_ambience(true)
+	last_countdown_second = -1
+	last_match_tick = -1
+	if match_phase == MatchPhase.RECAP and previous_phase != MatchPhase.RECAP:
+		audio.play_ui("round_end", -2.0)
+	elif match_phase == MatchPhase.RUNNING and previous_phase == MatchPhase.COUNTDOWN:
+		audio.play_ui("round_start", -2.0)
 
 
 @rpc("authority", "call_remote", "unreliable")
@@ -506,11 +561,13 @@ func _set_players_gameplay(enabled: bool) -> void:
 
 func _on_connected_to_server() -> void:
 	print("Connected to office host")
+	audio.play_ui("success")
 	register_name.rpc_id(1, _nickname())
 
 
 func _on_connection_failed() -> void:
 	status_label.text = "Connection failed"
+	audio.play_ui("error")
 	var failed_peer := multiplayer.multiplayer_peer as ENetMultiplayerPeer
 	if failed_peer:
 		failed_peer.close()
@@ -565,6 +622,7 @@ func start_client_match() -> void:
 	lobby.visible = false
 	hud.visible = true
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	audio.set_ambience(true)
 	if network_smoke_client:
 		call_deferred("_begin_client_network_smoke")
 
@@ -1032,11 +1090,42 @@ func prop_action_event(action: String, player_id: int, path: NodePath, action_tr
 	var player := players.get_node_or_null("Player%d" % player_id) as OfficePlayer
 	if not player:
 		return
+	var object := get_node_or_null(path) as RigidBody3D
+	var material := _body_audio_material(object)
+	var at := object.global_position if object else player.global_position
+	var local_action := player_id == multiplayer.get_unique_id()
+	var gore := object != null and object.is_in_group("corpse")
 	match action:
-		"pickup": player.network_pickup(path)
-		"drop": player.network_drop(path, action_transform)
-		"fire_part": player.network_fire_part(path, aim_point, charge, torque)
-		"throw": player.network_throw(path, action_transform, aim_point, charge, torque)
+		"pickup":
+			player.network_pickup(path)
+			audio.play_pickup(at, material, local_action)
+		"drop":
+			player.network_drop(path, action_transform)
+			audio.play_drop(action_transform.origin, material)
+		"fire_part":
+			player.network_fire_part(path, aim_point, charge, torque)
+			var piece := player.last_created_piece
+			if piece:
+				audio.play_launch(piece.global_position, _body_audio_material(piece), charge, gore)
+		"throw":
+			player.network_throw(path, action_transform, aim_point, charge, torque)
+			audio.play_launch(action_transform.origin, material, charge, gore)
+
+
+func _body_audio_material(body: Object) -> String:
+	if body and body.has_method("get_audio_material"):
+		return str(body.get_audio_material())
+	return GameAudio.MATERIAL_DEFAULT
+
+
+func report_impact_audio(at: Vector3, material: String, strength: float) -> void:
+	if multiplayer.is_server():
+		impact_audio_event.rpc(at, material, clampf(strength, 0.0, 1.0))
+
+
+@rpc("authority", "call_local", "unreliable")
+func impact_audio_event(at: Vector3, material: String, strength: float) -> void:
+	audio.play_impact(material, at, strength)
 
 
 func _get_authoritative_aim_point(player_id: int, player: OfficePlayer, held_object: RigidBody3D, submitted_direction: Vector3) -> Vector3:
@@ -1362,6 +1451,8 @@ func damage_state_event(victim_id: int, attacker_id: int, new_health: float, dam
 	if victim:
 		victim.set_authoritative_health(new_health, damage, direction)
 	var local_id := multiplayer.get_unique_id()
+	if victim:
+		audio.play_damage(victim.global_position, clampf(damage / 75.0, 0.0, 1.0), lethal, local_id == victim_id, local_id == attacker_id)
 	if local_id == victim_id:
 		show_damage(damage, direction, lethal)
 	if local_id == attacker_id:
@@ -1458,6 +1549,7 @@ func respawn_event(victim_id: int, spawn_position: Vector3, new_scores: Dictiona
 	var victim := players.get_node_or_null("Player%d" % victim_id) as OfficePlayer
 	if victim:
 		victim.respawn(spawn_position)
+		audio.play_respawn(victim_id == multiplayer.get_unique_id())
 		if multiplayer.is_server():
 			accepted_player_states[victim_id] = victim.global_transform
 			accepted_player_times[victim_id] = Time.get_ticks_msec()

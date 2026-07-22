@@ -363,6 +363,7 @@ func _add_stair_ramp(ramp_name: String, x: float) -> void:
 	body.position = Vector3(x, rise * 0.5 + 0.02, 12.4)
 	body.rotation.x = angle
 	body.add_to_group("stair_ramp")
+	body.set_meta("audio_surface", "stairs")
 	add_child(body)
 	var collision := CollisionShape3D.new()
 	var shape := BoxShape3D.new()
@@ -410,6 +411,12 @@ func _add_static_box(box_name: String, box_position: Vector3, box_size: Vector3,
 	var body: Node3D = StaticBody3D.new() if collide else Node3D.new()
 	body.name = box_name
 	body.position = box_position
+	if box_name == "BathroomFloor":
+		body.set_meta("audio_surface", "tile")
+	elif box_name == "BreakRoomFloor":
+		body.set_meta("audio_surface", "wood")
+	elif box_name.contains("Floor") or box_name.contains("Slab"):
+		body.set_meta("audio_surface", "carpet")
 	add_child(body)
 	var mesh_instance := MeshInstance3D.new()
 	var mesh := BoxMesh.new()

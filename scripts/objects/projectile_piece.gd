@@ -3,6 +3,7 @@ extends RigidBody3D
 
 var display_name := "Debris"
 var damage_multiplier := 1.0
+var audio_material := "plastic"
 var thrown_by := 0
 var armed_at := 0
 var previous_velocity := Vector3.ZERO
@@ -13,6 +14,7 @@ var network_size := Vector3.ONE
 var network_color := Color(0.42, 0.44, 0.46)
 var network_roughness := 0.5
 var network_metallic := 0.0
+var last_impact_audio_at := 0
 
 
 func _physics_process(_delta: float) -> void:
@@ -23,7 +25,7 @@ func _physics_process(_delta: float) -> void:
 	previous_position = global_position
 
 
-func configure(piece_name: String, piece_size: Vector3, piece_material: Material, piece_mass: float, multiplier := 1.0) -> void:
+func configure(piece_name: String, piece_size: Vector3, piece_material: Material, piece_mass: float, multiplier := 1.0, piece_audio_material := "plastic") -> void:
 	display_name = piece_name
 	network_size = piece_size
 	if piece_material is StandardMaterial3D:
@@ -32,6 +34,7 @@ func configure(piece_name: String, piece_size: Vector3, piece_material: Material
 		network_roughness = standard.roughness
 		network_metallic = standard.metallic
 	damage_multiplier = multiplier
+	audio_material = piece_audio_material
 	mass = maxf(0.15, piece_mass)
 	linear_damp = 0.12
 	angular_damp = 0.1
@@ -71,6 +74,7 @@ func network_descriptor() -> Dictionary:
 		"metallic": network_metallic,
 		"mass": mass,
 		"damage_multiplier": damage_multiplier,
+		"audio_material": audio_material,
 	}
 
 
@@ -95,8 +99,34 @@ func begin_hold() -> void:
 func _on_body_entered(body: Node) -> void:
 	if body.has_method("take_projectile_hit"):
 		try_hit_player(body)
+	else:
+		_report_impact_audio(body)
 	if _is_rigid_simulation_authority() and body is RigidBody3D and body.freeze and body.is_in_group("pickupable"):
 		body.freeze = false
+
+
+func get_audio_material() -> String:
+	return audio_material
+
+
+func _report_impact_audio(body: Node) -> void:
+	if not multiplayer.is_server():
+		return
+	if body is RigidBody3D and body.has_method("get_audio_material") and get_instance_id() > body.get_instance_id():
+		return
+	var now := Time.get_ticks_msec()
+	if now - last_impact_audio_at < 120:
+		return
+	var relative_velocity := previous_velocity
+	if body is RigidBody3D:
+		relative_velocity -= (body as RigidBody3D).linear_velocity
+	var speed := relative_velocity.length()
+	if speed < 2.0:
+		return
+	last_impact_audio_at = now
+	var game := get_tree().current_scene
+	if game.has_method("report_impact_audio"):
+		game.report_impact_audio(global_position, audio_material, clampf((speed - 2.0) / 12.0, 0.0, 1.0))
 
 
 func try_hit_player(body: Node) -> void:

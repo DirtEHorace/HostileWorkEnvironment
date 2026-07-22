@@ -19,6 +19,7 @@ var light: StandardMaterial3D
 
 
 func _build_parts() -> void:
+	audio_material = _audio_material_for_kind()
 	primary = _material(accent_color, 0.65)
 	secondary = _material(Color(0.42, 0.44, 0.46), 0.45)
 	dark = _material(Color(0.025, 0.035, 0.05), 0.3)
@@ -51,6 +52,30 @@ func _build_parts() -> void:
 		Kind.SINK_COUNTER: _sink_counter()
 		Kind.MIRROR: _mirror()
 		Kind.DISPENSER: _dispenser()
+
+
+func _audio_material_for_kind() -> String:
+	match kind:
+		Kind.DESK, Kind.RECEPTION_DESK, Kind.CONFERENCE_TABLE, Kind.WHITEBOARD: return "wood"
+		Kind.CHAIR, Kind.COUCH, Kind.CUBICLE_DIVIDER: return "soft"
+		Kind.CABINET, Kind.STAPLER, Kind.SERVER_RACK, Kind.FIRE_EXTINGUISHER, Kind.STALL_DOOR: return "metal"
+		Kind.TOILET, Kind.SINK, Kind.SINK_COUNTER: return "ceramic"
+		Kind.MIRROR, Kind.WATER_COOLER: return "glass"
+		Kind.PLANT: return "plant"
+		_: return "plastic"
+
+
+func _part_audio_material(part_name: String) -> String:
+	var lower := part_name.to_lower()
+	if lower.contains("screen") or lower.contains("mirror") or lower.contains("jug") or lower.contains("carafe"):
+		return "glass"
+	if lower.contains("faucet") or lower.contains("hinge") or lower.contains("rail") or lower.contains("frame") or lower.contains("valve") or lower.contains("pole"):
+		return "metal"
+	if lower.contains("cushion") or lower.contains("seat") or lower.contains("backrest"):
+		return "soft"
+	if lower.contains("basin") or lower.contains("bowl") or lower.contains("pedestal") or lower.contains("tanklid"):
+		return "ceramic" if kind in [Kind.TOILET, Kind.SINK, Kind.SINK_COUNTER] else audio_material
+	return audio_material
 
 
 func _chair() -> void:

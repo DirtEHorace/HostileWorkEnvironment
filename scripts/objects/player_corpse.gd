@@ -22,6 +22,7 @@ func setup(victim_name: String, color: Color) -> void:
 
 
 func _build_parts() -> void:
+	audio_material = "flesh"
 	var clothing := _material(player_color, 0.68)
 	var skin := _material(skin_color, 0.72)
 	blood_material = _material(Color(0.34, 0.005, 0.008), 0.82)

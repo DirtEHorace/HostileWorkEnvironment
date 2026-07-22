@@ -37,6 +37,11 @@ var last_created_piece: RigidBody3D
 var gameplay_enabled := true
 var coyote_remaining := 0.0
 var jump_buffer_remaining := 0.0
+var footstep_distance := 0.0
+var airborne_time := 0.0
+var last_fall_speed := 0.0
+var was_grounded := false
+var full_charge_announced := false
 
 
 func _ready() -> void:
@@ -44,6 +49,7 @@ func _ready() -> void:
 	camera = $Camera3D
 	$Hurtbox.body_entered.connect(_on_hurtbox_body_entered)
 	remote_target = global_transform
+	was_grounded = is_on_floor()
 	var local := is_multiplayer_authority()
 	camera.current = local
 	$Avatar.visible = not local
@@ -94,18 +100,25 @@ func _unhandled_input(event: InputEvent) -> void:
 			if event.pressed and held_object:
 				charging = true
 				charge_started = Time.get_ticks_msec()
+				full_charge_announced = false
+				_audio().start_charge()
 			elif not event.pressed and charging:
 				_throw_held_object()
 
 
 func _physics_process(delta: float) -> void:
 	if not is_multiplayer_authority():
+		var previous_position := global_position
 		global_transform = global_transform.interpolate_with(remote_target, minf(1.0, delta * 14.0))
+		var moved := previous_position.distance_to(global_position)
+		_update_movement_audio(delta, moved, moved / maxf(delta, 0.001) > 9.0, global_position.y - previous_position.y)
 		_update_held_object(delta)
 		return
 	if not gameplay_enabled:
 		velocity = Vector3.ZERO
+		_stop_charge_audio()
 		return
+	var previous_position := global_position
 	var input := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var direction := (global_basis.x * input.x) + (global_basis.z * input.y)
 	direction.y = 0.0
@@ -127,11 +140,19 @@ func _physics_process(delta: float) -> void:
 		velocity.y = sqrt(2.0 * gravity * jump_height)
 		jump_buffer_remaining = 0.0
 		coyote_remaining = 0.0
+		_audio().play_jump(global_position, true)
 	elif not grounded:
 		velocity.y -= gravity * delta
 	else:
 		velocity.y = 0.0
 	move_and_slide()
+	_update_movement_audio(delta, previous_position.distance_to(global_position), Input.is_action_pressed("sprint"), global_position.y - previous_position.y)
+	if charging:
+		var charge := get_charge()
+		_audio().update_charge(charge)
+		if charge >= 0.99 and not full_charge_announced:
+			full_charge_announced = true
+			_audio().play_ui("full_charge", -6.0)
 	_update_held_object(delta)
 	state_send_accumulator += delta
 	if state_send_accumulator >= 0.05:
@@ -188,6 +209,7 @@ func _pickup_object(body: RigidBody3D) -> void:
 	held_object.collision_layer = 0
 	held_object.collision_mask = 0
 	charging = false
+	_stop_charge_audio()
 	held_object.set_meta("held_safe_transform", held_object.global_transform)
 	_update_held_object(0.0)
 	if is_multiplayer_authority():
@@ -204,14 +226,17 @@ func _drop_held_object(request_network := true) -> void:
 	_restore_pickup_collision(held_object)
 	held_object = null
 	charging = false
+	_stop_charge_audio()
 
 
 func _throw_held_object() -> void:
 	if not gameplay_enabled:
 		charging = false
+		_stop_charge_audio()
 		return
 	if not held_object:
 		charging = false
+		_stop_charge_audio()
 		return
 	var charge := clampf(float(Time.get_ticks_msec() - charge_started) / 1100.0, 0.0, 1.0)
 	var object := held_object
@@ -219,6 +244,7 @@ func _throw_held_object() -> void:
 	var torque_strength := lerpf(min_throw_force, max_throw_force, charge) * 0.32
 	var torque := Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)) * torque_strength
 	charging = false
+	_stop_charge_audio()
 	var action := "fire_part" if object.has_method("release_next_part") else "throw"
 	_request_prop_action(action, object.get_path(), aim_direction, charge, torque)
 
@@ -233,6 +259,7 @@ func network_fire_part(path: NodePath, aim_point: Vector3, charge: float, torque
 		return
 	last_created_piece = piece
 	charging = false
+	_stop_charge_audio()
 	last_shot_aim_point = aim_point
 	var simulates := _is_rigid_simulation_authority()
 	piece.freeze = not simulates
@@ -257,6 +284,7 @@ func network_throw(path: NodePath, release_transform: Transform3D, aim_point: Ve
 	if held_object == object:
 		held_object = null
 	charging = false
+	_stop_charge_audio()
 	last_shot_aim_point = aim_point
 	var simulates := _is_rigid_simulation_authority()
 	object.freeze = not simulates
@@ -300,6 +328,7 @@ func clear_network_hold() -> void:
 		_restore_pickup_collision(held_object)
 	held_object = null
 	charging = false
+	_stop_charge_audio()
 
 
 func _restore_pickup_collision(body: RigidBody3D) -> void:
@@ -330,6 +359,47 @@ func _update_held_object(_delta: float) -> void:
 	var bottom_offset := _held_visual_bottom_offset(held_object)
 	pose.origin = Vector3(global_position.x, global_position.y + 1.08 + held_head_clearance - bottom_offset, global_position.z)
 	held_object.global_transform = pose
+
+
+func _update_movement_audio(delta: float, moved: float, sprinting: bool, vertical_delta: float) -> void:
+	if not gameplay_enabled:
+		return
+	var surface := _floor_audio_surface()
+	var grounded := not surface.is_empty()
+	if grounded and not was_grounded and airborne_time >= 0.1:
+		_audio().play_land(global_position, surface, clampf((last_fall_speed - 3.0) / 10.0, 0.0, 1.0), is_multiplayer_authority())
+		airborne_time = 0.0
+		last_fall_speed = 0.0
+	if grounded:
+		if moved > 0.001:
+			footstep_distance += moved
+			var stride := 3.2 if sprinting else 2.65
+			if footstep_distance >= stride:
+				footstep_distance = fmod(footstep_distance, stride)
+				_audio().play_footstep(surface, global_position, is_multiplayer_authority(), sprinting)
+	else:
+		if was_grounded and not is_multiplayer_authority() and vertical_delta > 0.025:
+			_audio().play_jump(global_position, false)
+		airborne_time += delta
+		footstep_distance = minf(footstep_distance, 1.0)
+		last_fall_speed = maxf(last_fall_speed, -vertical_delta / maxf(delta, 0.001))
+	was_grounded = grounded
+
+
+func _floor_audio_surface() -> String:
+	var query := PhysicsRayQueryParameters3D.create(global_position + Vector3.UP * 0.1, global_position + Vector3.DOWN * 1.15)
+	query.collision_mask = 1
+	query.exclude = [get_rid()]
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	if hit.is_empty():
+		return ""
+	if global_position.y < 2.0:
+		if global_position.x > 13.0 and global_position.z > 7.0:
+			return "tile"
+		if global_position.x < -13.0 and global_position.z > 6.0:
+			return "wood"
+	var collider := hit.get("collider") as Node
+	return str(collider.get_meta("audio_surface", "carpet")) if collider else "carpet"
 
 
 func _held_visual_bottom_offset(body: RigidBody3D) -> float:
@@ -376,6 +446,7 @@ func respawn(at: Vector3) -> void:
 	velocity = Vector3.ZERO
 	coyote_remaining = 0.0
 	jump_buffer_remaining = 0.0
+	_reset_audio_state()
 	reset_physics_interpolation()
 
 
@@ -384,6 +455,7 @@ func snap_to_state(value: Transform3D, pitch := 0.0) -> void:
 	remote_target = value
 	camera.rotation.x = pitch
 	velocity = Vector3.ZERO
+	_reset_audio_state()
 	reset_physics_interpolation()
 
 
@@ -391,6 +463,7 @@ func set_gameplay_enabled(enabled: bool) -> void:
 	gameplay_enabled = enabled
 	if not enabled:
 		charging = false
+		_stop_charge_audio()
 		velocity = Vector3.ZERO
 		coyote_remaining = 0.0
 		jump_buffer_remaining = 0.0
@@ -407,6 +480,7 @@ func reset_for_round(at: Vector3) -> void:
 	camera.rotation = Vector3.ZERO
 	coyote_remaining = 0.0
 	jump_buffer_remaining = 0.0
+	_reset_audio_state()
 	reset_physics_interpolation()
 
 
@@ -451,6 +525,24 @@ func _notify(message: String) -> void:
 	var game := get_tree().current_scene
 	if game.has_method("show_notice"):
 		game.show_notice(message)
+
+
+func _audio() -> GameAudio:
+	return get_tree().current_scene.get_node("Audio") as GameAudio
+
+
+func _stop_charge_audio() -> void:
+	full_charge_announced = false
+	if is_inside_tree() and is_multiplayer_authority():
+		_audio().stop_charge()
+
+
+func _reset_audio_state() -> void:
+	footstep_distance = 0.0
+	airborne_time = 0.0
+	last_fall_speed = 0.0
+	was_grounded = false
+	_stop_charge_audio()
 
 
 func _is_rigid_simulation_authority() -> bool:

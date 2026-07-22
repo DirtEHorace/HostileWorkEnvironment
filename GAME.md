@@ -116,6 +116,7 @@ Player bodies remain until the match ends unless all six parts are fired. They i
 - `scripts/objects/office_prop.gd`: office prop recipes
 - `scripts/objects/projectile_piece.gd`: detached debris physics and impact damage
 - `scripts/objects/player_corpse.gd`: persistent six-part body ammunition and gore effects
+- `scripts/audio/game_audio.gd`: pooled spatial effects, UI feedback, movement audio, charge loops, and office ambience
 
 ## Visual Direction
 
@@ -123,7 +124,7 @@ The current art is intentionally procedural and low-poly: dark blue-gray office 
 
 ## Next Production Steps
 
-- Add material-specific firing and impact audio, particles, decals, hit stop, and stronger camera shake.
+- Tune the material-specific audio mix, then add particles, decals, hit stop, and stronger camera shake.
 - Add server-side lag compensation for high-latency projectile interactions.
 - Add a synchronized scoreboard and richer end-of-match results screen.
 - Add player model variation, animation, and clearer spawn protection feedback.

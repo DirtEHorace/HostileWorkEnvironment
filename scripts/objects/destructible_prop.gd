@@ -4,12 +4,14 @@ extends RigidBody3D
 @export var display_name := "Office Prop"
 @export var starts_frozen := true
 @export var throw_damage_multiplier := 1.0
+@export var audio_material := "plastic"
 
 var _parts: Array[Dictionary] = []
 var thrown_by := 0
 var armed_at := 0
 var previous_velocity := Vector3.ZERO
 var hit_players: Dictionary = {}
+var last_impact_audio_at := 0
 
 
 func _physics_process(_delta: float) -> void:
@@ -66,6 +68,7 @@ func add_box_part(part_name: String, part_position: Vector3, part_size: Vector3,
 		"size": part_size,
 		"material": part_material,
 		"damage_multiplier": damage_multiplier,
+		"audio_material": _part_audio_material(part_name),
 		"mesh": mesh_instance,
 		"collision": collision,
 	})
@@ -82,7 +85,7 @@ func release_next_part() -> RigidBody3D:
 	piece.global_transform = global_transform * Transform3D(Basis.IDENTITY, part["position"])
 	piece.reset_physics_interpolation()
 	var size: Vector3 = part["size"]
-	piece.configure("%s %s" % [display_name, part["name"]], size, part["material"], _part_mass(size), part["damage_multiplier"])
+	piece.configure("%s %s" % [display_name, part["name"]], size, part["material"], _part_mass(size), part["damage_multiplier"], part["audio_material"])
 	_on_part_released(str(part["name"]), piece, size)
 	part["mesh"].queue_free()
 	part["collision"].queue_free()
@@ -98,6 +101,18 @@ func next_part_mass() -> float:
 	if _parts.is_empty():
 		return 0.0
 	return _part_mass(_parts.back()["size"])
+
+
+func next_part_audio_material() -> String:
+	return str(_parts.back()["audio_material"]) if not _parts.is_empty() else audio_material
+
+
+func get_audio_material() -> String:
+	return audio_material
+
+
+func _part_audio_material(_part_name: String) -> String:
+	return audio_material
 
 
 func sync_remaining_parts(count: int) -> void:
@@ -135,8 +150,30 @@ func begin_hold() -> void:
 func _on_body_entered(body: Node) -> void:
 	if body.has_method("take_projectile_hit"):
 		try_hit_player(body)
+	else:
+		_report_impact_audio(body)
 	if _is_rigid_simulation_authority() and body is RigidBody3D and body.freeze and body.is_in_group("pickupable"):
 		body.freeze = false
+
+
+func _report_impact_audio(body: Node) -> void:
+	if not multiplayer.is_server():
+		return
+	if body is RigidBody3D and body.has_method("get_audio_material") and get_instance_id() > body.get_instance_id():
+		return
+	var now := Time.get_ticks_msec()
+	if now - last_impact_audio_at < 120:
+		return
+	var relative_velocity := previous_velocity
+	if body is RigidBody3D:
+		relative_velocity -= (body as RigidBody3D).linear_velocity
+	var speed := relative_velocity.length()
+	if speed < 2.0:
+		return
+	last_impact_audio_at = now
+	var game := get_tree().current_scene
+	if game.has_method("report_impact_audio"):
+		game.report_impact_audio(global_position, audio_material, clampf((speed - 2.0) / 12.0, 0.0, 1.0))
 
 
 func try_hit_player(body: Node) -> void:
