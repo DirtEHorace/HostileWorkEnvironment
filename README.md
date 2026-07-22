@@ -23,6 +23,32 @@ godot --path . -- --host
 godot --path . -- --join=127.0.0.1
 ```
 
+### Dedicated Server
+
+A headless dedicated server has no local player and accepts up to eight remote players. It waits in the lobby until the first player registers, disconnects connections that do not register within ten seconds, then starts the match and continues cycling rounds even if the server later becomes empty.
+
+```bash
+godot --headless --path . -- --dedicated-server --bind=0.0.0.0 --port=7777
+```
+
+Allow the selected UDP port through the host firewall and any upstream router. Use `--bind=127.0.0.1` only when clients connect through a local proxy or tunnel. Clients can use a non-default port with:
+
+```bash
+godot --path . -- --join=203.0.113.10 --port=7780
+```
+
+For systemd, set `WorkingDirectory` to the project directory and use the dedicated command as `ExecStart`. A minimal service section is:
+
+```ini
+[Service]
+WorkingDirectory=/srv/dark-soles
+ExecStart=/usr/bin/godot --headless --path /srv/dark-soles -- --dedicated-server --bind=0.0.0.0 --port=7777
+Restart=on-failure
+KillSignal=SIGTERM
+```
+
+Standard output includes readiness, registration, disconnect, and match-start messages for service or container logs.
+
 ## Controls
 
 - `WASD`: move
@@ -31,6 +57,8 @@ godot --path . -- --join=127.0.0.1
 - `E`: grab/drop
 - Hold/release left mouse: charge and fire the next component
 - `Esc`: release mouse capture
+
+Pickupable objects under the crosshair receive a local amber glow and identify themselves in the grab prompt.
 
 ## Validation
 
@@ -53,4 +81,11 @@ Run the online gameplay regressions with a host and client process. This covers 
 ```bash
 godot --headless --path . -- --host-network-smoke
 godot --headless --path . -- --join-network-smoke=127.0.0.1
+```
+
+Run the dedicated lifecycle and pickup-highlight regression pair. These processes use UDP `7779`; stop them after both success messages appear:
+
+```bash
+godot --headless --path . -- --dedicated-network-smoke
+godot --headless --path . -- --join-dedicated-network-smoke=127.0.0.1
 ```

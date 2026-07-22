@@ -13,9 +13,13 @@ var _ui_player: AudioStreamPlayer
 var _local_player: AudioStreamPlayer
 var _charge_player: AudioStreamPlayer
 var _ambience_player: AudioStreamPlayer
+var playback_enabled := true
 
 
 func _ready() -> void:
+	playback_enabled = "--dedicated-server" not in OS.get_cmdline_user_args() and "--dedicated-network-smoke" not in OS.get_cmdline_user_args()
+	if not playback_enabled:
+		return
 	_load_streams()
 	_create_players()
 
@@ -102,6 +106,8 @@ func validate_library() -> bool:
 
 
 func set_ambience(active: bool) -> void:
+	if not playback_enabled:
+		return
 	if active and not _ambience_player.playing:
 		var stream := (_streams["ambience"][0] as AudioStream).duplicate() as AudioStreamOggVorbis
 		stream.loop = true
@@ -190,6 +196,8 @@ func play_respawn(local: bool) -> void:
 
 
 func start_charge() -> void:
+	if not playback_enabled:
+		return
 	if _charge_player.playing:
 		return
 	var stream := (_streams["charge"][0] as AudioStream).duplicate() as AudioStreamOggVorbis
@@ -202,12 +210,16 @@ func start_charge() -> void:
 
 
 func update_charge(value: float) -> void:
+	if not playback_enabled:
+		return
 	if _charge_player.playing:
 		_charge_player.pitch_scale = lerpf(0.72, 1.35, clampf(value, 0.0, 1.0))
 		_charge_player.volume_db = lerpf(-12.0, -5.0, clampf(value, 0.0, 1.0))
 
 
 func stop_charge() -> void:
+	if not playback_enabled:
+		return
 	_charge_player.stop()
 
 
@@ -222,6 +234,8 @@ func _impact_family(material: String) -> String:
 
 
 func _play_local(player: AudioStreamPlayer, cue: String, volume_db: float, pitch: float) -> void:
+	if not playback_enabled or not player:
+		return
 	var stream := _choose(cue)
 	if not stream:
 		return
@@ -233,6 +247,8 @@ func _play_local(player: AudioStreamPlayer, cue: String, volume_db: float, pitch
 
 
 func _play_world(cue: String, at: Vector3, volume_db: float, pitch: float) -> void:
+	if not playback_enabled:
+		return
 	var stream := _choose(cue)
 	if not stream or _world_players.is_empty():
 		return

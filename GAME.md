@@ -29,7 +29,7 @@ The tone is mundane corporate life colliding with exaggerated physical chaos. A 
 | Hold and release left mouse | Charge and fire the next component |
 | `Esc` | Release the mouse cursor |
 
-Every intact prop has ammunition equal to its visible component count. Components fire in a consistent order defined by that prop. The collisionless assembly is carried above the player's head, passes through the environment while held, and remains there as parts disappear. A rotating bottom-right HUD preview shows its identity and remaining pieces. The final shot consumes the empty parent. Loose components can be picked up and thrown once more. Heavy parts fly more slowly but carry more impact energy.
+Every intact prop has ammunition equal to its visible component count. Components fire in a consistent order defined by that prop. Pickupable objects under the local crosshair receive an amber emissive tint without changing their replicated state or source materials. The collisionless assembly is carried above the player's head, passes through the environment while held, and remains there as parts disappear. A rotating bottom-right HUD preview shows its identity and remaining pieces. The final shot consumes the empty parent. Loose components can be picked up and thrown once more. Heavy parts fly more slowly but carry more impact energy.
 
 Shots use an authoritative ray through the center crosshair. Because components originate at different points on a held object, each projectile converges from its actual spawn position toward the raycast target instead of traveling on a parallel offset path.
 
@@ -72,14 +72,16 @@ Props are procedural low-poly assemblies built from individually named physical 
 
 Matches use Godot ENet over UDP port `7777`.
 
-- One player hosts a listen server.
-- Up to seven other players join using the host's IP address.
-- The host validates player movement, prop distance, exclusive held-object ownership, component-fire/drop/throw requests, projectile contacts, damage, scores, eliminations, and respawns.
+godot --headless --path . -- --dedicated-server --bind=0.0.0.0 --port=7777
+
+- A player can host a listen server for up to seven remote players, or a headless dedicated server can host up to eight remote players without reserving a local roster slot.
+- Dedicated servers wait for the first player registration before starting round one.
+- The authoritative server validates player movement, prop distance, exclusive held-object ownership, component-fire/drop/throw requests, projectile contacts, damage, scores, eliminations, and respawns.
 - Local movement is client-predicted and sent through bounded snapshots for responsiveness.
 - Prop actions are reliable events performed in the same deterministic map on every peer.
-- Only the host simulates gameplay rigid bodies. Ordered snapshot frames, midpoint clock synchronization, monotonic buffered playback, and per-body motion epochs prevent client replay across spawn, throw, sleep, and elimination transitions.
+- Only the server simulates gameplay rigid bodies. Ordered snapshot frames, midpoint clock synchronization, monotonic buffered playback, and per-body motion epochs prevent client replay across spawn, throw, sleep, and elimination transitions.
 
-The direct-IP prototype has no matchmaking, NAT traversal, accounts, reconnect support, or dedicated server deployment. Clients keep frozen collision proxies and render rigid bodies from a host-snapshot buffer. Join-in-progress peers receive consumed prop counts, detached debris, current body states, and held ownership before incremental snapshots begin.
+The direct-IP prototype has no matchmaking, NAT traversal, accounts, or reconnect support. Dedicated deployment uses the same deterministic map and RPC paths as listen hosting while suppressing local UI, input, preview rendering, and audio playback. Clients keep frozen collision proxies and render rigid bodies from a server-snapshot buffer. Join-in-progress peers receive consumed prop counts, detached debris, current body states, and held ownership before incremental snapshots begin.
 
 ## Match Rules
 
@@ -94,7 +96,7 @@ The direct-IP prototype has no matchmaking, NAT traversal, accounts, reconnect s
 - Next-round countdown: 5 seconds
 - Round reset: full office, debris, corpse, player-health, and score restoration
 
-The host owns the match clock and periodically corrects every client. Only the host can end a round or start the next one. The results screen shows one uninterrupted 17-second next-match countdown: 12 seconds of leaderboard recap followed by the five-second reset countdown. All connected players remain in the session while the office is rebuilt, and the next match starts automatically at zero.
+The server owns the match clock and periodically corrects every client. Only the server can end a round or start the next one. The results screen shows one uninterrupted 17-second next-match countdown: 12 seconds of leaderboard recap followed by the five-second reset countdown. All connected players remain in the session while the office is rebuilt, and the next match starts automatically at zero.
 
 Every armed object impact against an enemy causes at least the configured minimum damage. Damage is applied once per victim per throw; picking up and throwing the same debris again resets that hit record. There is no post-spawn damage immunity.
 

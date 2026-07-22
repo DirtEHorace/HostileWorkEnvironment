@@ -42,6 +42,9 @@ var airborne_time := 0.0
 var last_fall_speed := 0.0
 var was_grounded := false
 var full_charge_announced := false
+var hovered_object: RigidBody3D
+var hover_material: StandardMaterial3D
+var hover_mesh_overlays: Dictionary = {}
 
 
 func _ready() -> void:
@@ -54,7 +57,12 @@ func _ready() -> void:
 	camera.current = local
 	$Avatar.visible = not local
 	if local:
+		_create_hover_material()
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _exit_tree() -> void:
+	_clear_hovered_object()
 
 
 func _on_hurtbox_body_entered(body: Node3D) -> void:
@@ -117,6 +125,7 @@ func _physics_process(delta: float) -> void:
 	if not gameplay_enabled:
 		velocity = Vector3.ZERO
 		_stop_charge_audio()
+		_clear_hovered_object()
 		return
 	var previous_position := global_position
 	var input := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
@@ -154,6 +163,7 @@ func _physics_process(delta: float) -> void:
 			full_charge_announced = true
 			_audio().play_ui("full_charge", -6.0)
 	_update_held_object(delta)
+	_update_hovered_object()
 	state_send_accumulator += delta
 	if state_send_accumulator >= 0.05:
 		state_send_accumulator = 0.0
@@ -179,15 +189,72 @@ func _toggle_pickup() -> void:
 	if held_object:
 		_drop_held_object()
 		return
+	var body := _get_pickup_candidate()
+	if not body:
+		return
+	_clear_hovered_object()
+	_request_prop_action("pickup", body.get_path(), -camera.global_basis.z)
+
+
+func _get_pickup_candidate() -> RigidBody3D:
+	if not is_inside_tree() or not camera or held_object or not gameplay_enabled:
+		return null
 	var query := PhysicsRayQueryParameters3D.create(camera.global_position, camera.global_position - camera.global_basis.z * pickup_range)
-	query.exclude = [get_rid()]
+	query.collision_mask = 13
+	query.collide_with_areas = false
+	query.exclude = [get_rid(), $Hurtbox.get_rid()]
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
 	if hit.is_empty():
+		return null
+	var body := hit.get("collider") as RigidBody3D
+	if not body or not body.is_in_group("pickupable") or body.is_queued_for_deletion():
+		return null
+	if body.has_method("remaining_parts") and int(body.remaining_parts()) <= 0:
+		return null
+	return body
+
+
+func _create_hover_material() -> void:
+	hover_material = StandardMaterial3D.new()
+	hover_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	hover_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	hover_material.albedo_color = Color(1.0, 0.42, 0.04, 0.24)
+	hover_material.emission_enabled = true
+	hover_material.emission = Color(1.0, 0.24, 0.015)
+	hover_material.emission_energy_multiplier = 0.85
+	hover_material.render_priority = 1
+
+
+func _update_hovered_object(ignore_mouse_capture := false) -> void:
+	var candidate: RigidBody3D = null if not ignore_mouse_capture and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED else _get_pickup_candidate()
+	if candidate != hovered_object:
+		_clear_hovered_object()
+		hovered_object = candidate
+	if not hovered_object:
 		return
-	var body := hit["collider"] as RigidBody3D
-	if not body or not body.is_in_group("pickupable"):
-		return
-	_request_prop_action("pickup", body.get_path(), -camera.global_basis.z)
+	var current_meshes: Dictionary = {}
+	for node in hovered_object.find_children("*", "MeshInstance3D", true, false):
+		var mesh_instance := node as MeshInstance3D
+		if not mesh_instance or not mesh_instance.visible or mesh_instance.is_queued_for_deletion() or not mesh_instance.mesh:
+			continue
+		current_meshes[mesh_instance] = true
+		if not hover_mesh_overlays.has(mesh_instance):
+			hover_mesh_overlays[mesh_instance] = mesh_instance.material_overlay
+		mesh_instance.material_overlay = hover_material
+	for mesh in hover_mesh_overlays.keys().duplicate():
+		if not is_instance_valid(mesh):
+			hover_mesh_overlays.erase(mesh)
+		elif not current_meshes.has(mesh):
+			(mesh as MeshInstance3D).material_overlay = hover_mesh_overlays[mesh]
+			hover_mesh_overlays.erase(mesh)
+
+
+func _clear_hovered_object() -> void:
+	for mesh in hover_mesh_overlays:
+		if is_instance_valid(mesh):
+			(mesh as MeshInstance3D).material_overlay = hover_mesh_overlays[mesh]
+	hover_mesh_overlays.clear()
+	hovered_object = null
 
 
 func _pickup_object(body: RigidBody3D) -> void:
@@ -195,6 +262,7 @@ func _pickup_object(body: RigidBody3D) -> void:
 		return
 	if held_object:
 		return
+	_clear_hovered_object()
 	held_object = body
 	held_object.freeze = true
 	held_object.sleeping = true
@@ -270,6 +338,8 @@ func network_fire_part(path: NodePath, aim_point: Vector3, charge: float, torque
 			piece.arm(peer_id)
 		_launch_at_aim_point(piece, aim_point, charge, torque)
 	if source.remaining_parts() == 0:
+		if hovered_object == source:
+			_clear_hovered_object()
 		if held_object == source:
 			held_object = null
 		source.queue_free()
@@ -324,6 +394,7 @@ func network_drop(path := NodePath(), release_transform := Transform3D.IDENTITY)
 
 
 func clear_network_hold() -> void:
+	_clear_hovered_object()
 	if held_object:
 		_restore_pickup_collision(held_object)
 	held_object = null
@@ -439,6 +510,7 @@ func apply_damage_kick(direction: Vector3) -> void:
 
 
 func respawn(at: Vector3) -> void:
+	_clear_hovered_object()
 	_drop_held_object(false)
 	health = 100.0
 	global_position = at
@@ -462,6 +534,7 @@ func snap_to_state(value: Transform3D, pitch := 0.0) -> void:
 func set_gameplay_enabled(enabled: bool) -> void:
 	gameplay_enabled = enabled
 	if not enabled:
+		_clear_hovered_object()
 		charging = false
 		_stop_charge_audio()
 		velocity = Vector3.ZERO
@@ -470,6 +543,7 @@ func set_gameplay_enabled(enabled: bool) -> void:
 
 
 func reset_for_round(at: Vector3) -> void:
+	_clear_hovered_object()
 	held_object = null
 	charging = false
 	health = 100.0
@@ -501,7 +575,11 @@ func get_interaction_text() -> String:
 		if held_object.has_method("remaining_parts"):
 			return "E Drop  |  Hold/release LMB Fire Part"
 		return "E Drop  |  Hold LMB Throw"
-	return "E Grab"
+	if hovered_object:
+		var identity_value: Variant = hovered_object.get("display_name")
+		var identity := str(identity_value) if identity_value != null else ""
+		return "E Grab %s" % (identity if not identity.is_empty() else hovered_object.name.capitalize())
+	return ""
 
 
 func get_held_identity() -> String:

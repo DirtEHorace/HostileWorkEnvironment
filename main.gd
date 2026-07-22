@@ -12,6 +12,7 @@ const RIGID_INTERPOLATION_DELAY_MS := 125
 const RIGID_MAX_EXTRAPOLATION_MS := 50
 const RIGID_TRACK_MAX_SAMPLES := 12
 const RIGID_CLOCK_SYNC_INTERVAL := 0.5
+const REGISTRATION_TIMEOUT_MS := 10000
 const RIGID_FLAG_HELD := 1
 const RIGID_FLAG_SLEEPING := 2
 const RIGID_FLAG_FROZEN := 4
@@ -80,23 +81,43 @@ var network_smoke_initial_prop_count := 0
 var listen_port := PORT
 var last_countdown_second := -1
 var last_match_tick := -1
+var dedicated_server := false
+var dedicated_smoke_host := false
+var dedicated_smoke_client := false
+var bind_address := "0.0.0.0"
+var pending_registrations: Dictionary = {}
 
 
 func _ready() -> void:
+	var arguments := OS.get_cmdline_user_args()
+	dedicated_server = "--dedicated-server" in arguments or "--dedicated-network-smoke" in arguments
+	dedicated_smoke_host = "--dedicated-network-smoke" in arguments
+	if not _parse_network_arguments(arguments):
+		get_tree().quit(2)
+		return
+	if dedicated_server and DisplayServer.get_name() != "headless":
+		push_error("Dedicated server mode requires Godot's --headless option")
+		get_tree().quit(2)
+		return
 	var host_button: Button = $UI/Lobby/Panel/VBox/Host
 	var join_button: Button = $UI/Lobby/Panel/VBox/Join
-	host_button.pressed.connect(_host_game)
-	join_button.pressed.connect(_join_game)
-	for button in [host_button, join_button]:
-		button.mouse_entered.connect(audio.play_ui.bind("ui_hover", -8.0, 1.0))
-		button.pressed.connect(audio.play_ui.bind("ui_press", -5.0, 1.0))
+	if not dedicated_server:
+		host_button.pressed.connect(_host_game)
+		join_button.pressed.connect(_join_game)
+		for button in [host_button, join_button]:
+			button.mouse_entered.connect(audio.play_ui.bind("ui_hover", -8.0, 1.0))
+			button.pressed.connect(audio.play_ui.bind("ui_press", -5.0, 1.0))
 	multiplayer.peer_connected.connect(_on_peer_connected)
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
 	multiplayer.connected_to_server.connect(_on_connected_to_server)
 	multiplayer.connection_failed.connect(_on_connection_failed)
 	hud.visible = false
-	var arguments := OS.get_cmdline_user_args()
-	if "--host-network-smoke" in arguments:
+	if dedicated_server:
+		$UI.visible = false
+		held_preview.set_process(false)
+		($UI/HUD/HeldObjectCard/Margin/VBox/Preview/Viewport as SubViewport).render_target_update_mode = SubViewport.UPDATE_DISABLED
+		call_deferred("_start_dedicated_server")
+	elif "--host-network-smoke" in arguments:
 		network_smoke_host = true
 		listen_port = PORT + 1
 		call_deferred("_host_game")
@@ -110,6 +131,12 @@ func _ready() -> void:
 		call_deferred("_host_game")
 	else:
 		for argument in arguments:
+			if argument.begins_with("--join-dedicated-network-smoke="):
+				dedicated_smoke_client = true
+				listen_port = PORT + 2
+				address_input.text = argument.trim_prefix("--join-dedicated-network-smoke=")
+				call_deferred("_join_game")
+				break
 			if argument.begins_with("--join-network-smoke="):
 				network_smoke_client = true
 				listen_port = PORT + 1
@@ -120,6 +147,32 @@ func _ready() -> void:
 				address_input.text = argument.trim_prefix("--join=")
 				call_deferred("_join_game")
 				break
+
+
+func _parse_network_arguments(arguments: PackedStringArray) -> bool:
+	for argument in arguments:
+		if argument.begins_with("--port="):
+			var value := argument.trim_prefix("--port=")
+			if not value.is_valid_int() or value.to_int() < 1 or value.to_int() > 65535:
+				push_error("Invalid UDP port: %s" % value)
+				return false
+			listen_port = value.to_int()
+		elif argument.begins_with("--bind="):
+			bind_address = argument.trim_prefix("--bind=").strip_edges()
+			if bind_address.is_empty():
+				push_error("Dedicated server bind address cannot be empty")
+				return false
+	if dedicated_smoke_host:
+		listen_port = PORT + 2
+	return true
+
+
+func _exit_tree() -> void:
+	var peer := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+	if peer:
+		peer.close()
+	if dedicated_server:
+		print("Dedicated server stopped")
 
 
 func _run_audio_smoke() -> void:
@@ -209,13 +262,17 @@ func _run_map_layout_smoke() -> void:
 
 
 func _smoke_pickup_direction(player: OfficePlayer, body: RigidBody3D) -> Vector3:
+	return (_smoke_pickup_target(body) - player.camera.global_position).normalized()
+
+
+func _smoke_pickup_target(body: RigidBody3D) -> Vector3:
 	var target := body.global_position
 	for node in body.find_children("*", "CollisionShape3D", true, false):
 		var collision := node as CollisionShape3D
 		if collision and not collision.disabled:
 			target = collision.global_position
 			break
-	return (target - player.camera.global_position).normalized()
+	return target
 
 
 func _smoke_visible_pickup_body(player: OfficePlayer, intended: RigidBody3D) -> RigidBody3D:
@@ -229,6 +286,8 @@ func _smoke_visible_pickup_body(player: OfficePlayer, intended: RigidBody3D) -> 
 
 
 func _process(delta: float) -> void:
+	if multiplayer.is_server() and not pending_registrations.is_empty():
+		_expire_pending_registrations()
 	if match_phase == MatchPhase.LOBBY:
 		return
 	phase_remaining = maxf(0.0, phase_remaining - delta)
@@ -250,6 +309,8 @@ func _process(delta: float) -> void:
 		if rigid_clock_initialized:
 			rigid_clock_offset_ms = move_toward(rigid_clock_offset_ms, rigid_clock_target_offset_ms, delta * 20.0)
 	match_time = phase_remaining if match_phase == MatchPhase.RUNNING else 0.0
+	if dedicated_server:
+		return
 	_update_audio_clock()
 	_update_hud()
 	_update_phase_ui()
@@ -427,20 +488,44 @@ func sync_rigid_world_baseline(body_round_id: int, server_time_ms: int, map_prop
 
 
 func _host_game() -> void:
-	var peer := ENetMultiplayerPeer.new()
-	var error := peer.create_server(listen_port, MAX_PLAYERS)
-	if error != OK:
-		status_label.text = "Could not host: %s" % error_string(error)
-		audio.play_ui("error")
+	if not _create_server(MAX_PLAYERS - 1):
 		return
-	multiplayer.multiplayer_peer = peer
-	_clear_corpses()
 	roster[1] = _nickname()
-	print("Hosting Hostile Work Environment on UDP %d" % listen_port)
+	print("Hosting Hostile Work Environment listen server on UDP %d" % listen_port)
 	_start_match()
 	spawn_player.rpc(1, roster[1], _spawn_position(0))
 	if network_smoke_host:
 		_prepare_network_smoke_baseline()
+
+
+func _start_dedicated_server() -> void:
+	if not _create_server(MAX_PLAYERS):
+		get_tree().quit(1)
+		return
+	roster.clear()
+	scores.clear()
+	match_phase = MatchPhase.LOBBY
+	match_running = false
+	print("Dedicated server ready on %s:%d; waiting for the first player" % [bind_address, listen_port])
+	if players.has_node("Player1") or roster.has(1):
+		push_error("Dedicated server incorrectly reserved peer 1 as a player")
+		get_tree().quit(1)
+
+
+func _create_server(max_remote_players: int) -> bool:
+	var peer := ENetMultiplayerPeer.new()
+	peer.set_bind_ip(bind_address)
+	var error := peer.create_server(listen_port, max_remote_players)
+	if error != OK:
+		var message := "Could not bind UDP %s:%d: %s" % [bind_address, listen_port, error_string(error)]
+		push_error(message)
+		if not dedicated_server:
+			status_label.text = message
+			audio.play_ui("error")
+		return false
+	multiplayer.multiplayer_peer = peer
+	_clear_corpses()
+	return true
 
 
 func _prepare_network_smoke_baseline() -> void:
@@ -471,17 +556,20 @@ func _join_game() -> void:
 
 
 func _start_match() -> void:
-	lobby.visible = false
-	hud.visible = true
-	recap.visible = false
 	match_phase = MatchPhase.RUNNING
 	phase_remaining = match_duration
 	match_time = phase_remaining
 	match_running = true
 	_set_players_gameplay(true)
-	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-	audio.set_ambience(true)
-	audio.play_ui("round_start", -4.0)
+	if not dedicated_server:
+		lobby.visible = false
+		hud.visible = true
+		recap.visible = false
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		audio.set_ambience(true)
+		audio.play_ui("round_start", -4.0)
+	else:
+		print("Dedicated match started with round %d" % round_id)
 
 
 func _begin_recap() -> void:
@@ -495,7 +583,8 @@ func _begin_recap() -> void:
 	for id in held_by_player.keys().duplicate():
 		_release_player_object(int(id))
 	match_phase_event.rpc(match_phase, phase_remaining, round_id, recap_scores, recap_roster)
-	audio.play_ui("round_end", -2.0)
+	if not dedicated_server:
+		audio.play_ui("round_end", -2.0)
 
 
 func _begin_countdown() -> void:
@@ -515,7 +604,8 @@ func _begin_running_round() -> void:
 	phase_remaining = match_duration
 	match_running = true
 	match_phase_event.rpc(match_phase, phase_remaining, round_id, scores, roster)
-	audio.play_ui("round_start", -2.0)
+	if not dedicated_server:
+		audio.play_ui("round_start", -2.0)
 
 
 @rpc("authority", "call_local", "reliable")
@@ -528,13 +618,16 @@ func match_phase_event(new_phase: int, remaining: float, new_round_id: int, scor
 	if match_phase == MatchPhase.RECAP:
 		recap_scores = score_snapshot.duplicate(true)
 		recap_roster = roster_snapshot.duplicate(true)
-		_render_leaderboard()
 	else:
 		roster = roster_snapshot.duplicate(true)
 	match_running = match_phase == MatchPhase.RUNNING
+	_set_players_gameplay(match_running)
+	if dedicated_server:
+		return
+	if match_phase == MatchPhase.RECAP:
+		_render_leaderboard()
 	lobby.visible = false
 	hud.visible = true
-	_set_players_gameplay(match_running)
 	_update_phase_ui()
 	audio.set_ambience(true)
 	last_countdown_second = -1
@@ -577,6 +670,9 @@ func _on_connection_failed() -> void:
 func _on_peer_connected(id: int) -> void:
 	if not multiplayer.is_server():
 		return
+	pending_registrations[id] = Time.get_ticks_msec() + REGISTRATION_TIMEOUT_MS
+	if dedicated_server:
+		print("Peer %d connected; awaiting registration" % id)
 	for existing_id in roster:
 		var existing := players.get_node_or_null("Player%d" % existing_id) as OfficePlayer
 		var position := existing.global_position if existing else _spawn_position(int(existing_id))
@@ -592,6 +688,7 @@ func _on_peer_connected(id: int) -> void:
 func _on_peer_disconnected(id: int) -> void:
 	if not multiplayer.is_server():
 		return
+	pending_registrations.erase(id)
 	_release_player_object(id)
 	roster.erase(id)
 	scores.erase(id)
@@ -599,6 +696,8 @@ func _on_peer_disconnected(id: int) -> void:
 	accepted_player_times.erase(id)
 	accepted_player_pitches.erase(id)
 	remove_player.rpc(id)
+	if dedicated_server:
+		print("Peer %d disconnected; %d player(s) remain" % [id, roster.size()])
 
 
 @rpc("any_peer", "reliable")
@@ -606,7 +705,19 @@ func register_name(nickname: String) -> void:
 	if not multiplayer.is_server():
 		return
 	var id := multiplayer.get_remote_sender_id()
-	roster[id] = nickname.left(18)
+	if roster.has(id):
+		return
+	pending_registrations.erase(id)
+	if roster.size() >= MAX_PLAYERS:
+		push_warning("Rejecting peer %d because the server is full" % id)
+		var server_peer := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+		if server_peer:
+			server_peer.disconnect_peer(id)
+		return
+	var clean_nickname := nickname.strip_edges().left(18)
+	roster[id] = clean_nickname if not clean_nickname.is_empty() else "Player %d" % id
+	if dedicated_server and match_phase == MatchPhase.LOBBY:
+		_start_match()
 	spawn_player.rpc(id, roster[id], _spawn_position(id % MAX_PLAYERS))
 	var snapshot_scores := recap_scores if match_phase == MatchPhase.RECAP else scores
 	var snapshot_roster := recap_roster if match_phase == MatchPhase.RECAP else roster
@@ -615,6 +726,22 @@ func register_name(nickname: String) -> void:
 	if network_smoke_host:
 		_send_rigid_world_baseline(id)
 	start_client_match.rpc_id(id)
+	if dedicated_server:
+		print("Registered peer %d as %s (%d/%d players)" % [id, roster[id], roster.size(), MAX_PLAYERS])
+
+
+func _expire_pending_registrations() -> void:
+	var now := Time.get_ticks_msec()
+	var server_peer := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+	if not server_peer:
+		pending_registrations.clear()
+		return
+	for id in pending_registrations.keys().duplicate():
+		if now < int(pending_registrations[id]):
+			continue
+		pending_registrations.erase(id)
+		push_warning("Disconnecting peer %d after registration timeout" % int(id))
+		server_peer.disconnect_peer(int(id))
 
 
 @rpc("authority", "call_local", "reliable")
@@ -625,6 +752,8 @@ func start_client_match() -> void:
 	audio.set_ambience(true)
 	if network_smoke_client:
 		call_deferred("_begin_client_network_smoke")
+	elif dedicated_smoke_client:
+		call_deferred("_begin_client_dedicated_smoke")
 
 
 func _begin_client_network_smoke() -> void:
@@ -662,6 +791,103 @@ func _begin_client_network_smoke() -> void:
 	print("Network smoke client jumped %.2fm and landed under real peer authority" % jump_rise)
 	print("Network smoke client reconstructed join-in-progress rigid state")
 	server_begin_network_smoke.rpc_id(1)
+
+
+func _begin_client_dedicated_smoke() -> void:
+	for frame in range(4):
+		await get_tree().physics_frame
+	var id := multiplayer.get_unique_id()
+	var local_player := players.get_node_or_null("Player%d" % id) as OfficePlayer
+	if not local_player or players.has_node("Player1") or roster.has(1):
+		push_error("Dedicated smoke client found a missing local player or a reserved Player1")
+		return
+	if match_phase != MatchPhase.RUNNING or not local_player.gameplay_enabled:
+		push_error("Dedicated smoke match did not start when the first player registered")
+		return
+	server_begin_dedicated_smoke.rpc_id(1)
+
+
+@rpc("any_peer", "reliable")
+func server_begin_dedicated_smoke() -> void:
+	if not multiplayer.is_server() or not dedicated_smoke_host:
+		return
+	var id := multiplayer.get_remote_sender_id()
+	var player := players.get_node_or_null("Player%d" % id) as OfficePlayer
+	var props := get_tree().get_nodes_in_group("destructible_prop")
+	if not player or props.is_empty() or players.has_node("Player1") or roster.has(1):
+		push_error("Dedicated smoke server did not preserve its server-only roster")
+		return
+	var prop := props[0] as RigidBody3D
+	var target := _smoke_pickup_target(prop)
+	var player_origin := Vector3(prop.global_position.x, maxf(0.9, target.y - 0.65), prop.global_position.z + 2.0)
+	var direction := (target - (player_origin + Vector3.UP * 0.65)).normalized()
+	var flat_direction := Vector3(direction.x, 0.0, direction.z).normalized()
+	var player_transform := Transform3D(Basis.looking_at(flat_direction, Vector3.UP), player_origin)
+	var pitch := asin(clampf(direction.y, -1.0, 1.0))
+	player.snap_to_state(player_transform, pitch)
+	accepted_player_states[id] = player_transform
+	accepted_player_pitches[id] = pitch
+	accepted_player_times[id] = Time.get_ticks_msec()
+	prop = _smoke_visible_pickup_body(player, prop)
+	client_run_dedicated_smoke.rpc_id(id, player_transform, pitch, prop.get_path())
+
+
+@rpc("authority", "call_remote", "reliable")
+func client_run_dedicated_smoke(player_transform: Transform3D, pitch: float, prop_path: NodePath) -> void:
+	var id := multiplayer.get_unique_id()
+	var player := players.get_node_or_null("Player%d" % id) as OfficePlayer
+	var prop := get_node_or_null(prop_path) as RigidBody3D
+	if not player or not prop:
+		push_error("Dedicated smoke client could not resolve its player and test prop")
+		return
+	player.snap_to_state(player_transform, pitch)
+	for frame in range(3):
+		await get_tree().physics_frame
+	player._update_hovered_object(true)
+	if player.hovered_object != prop or player.hover_mesh_overlays.is_empty():
+		push_error("Dedicated smoke client did not highlight the pickup candidate; mouse=%d candidate=%s expected=%s" % [Input.mouse_mode, player._get_pickup_candidate(), prop])
+		return
+	for mesh in player.hover_mesh_overlays:
+		if not is_instance_valid(mesh) or (mesh as MeshInstance3D).material_overlay != player.hover_material:
+			push_error("Dedicated smoke client did not apply the amber glow to every tracked mesh")
+			return
+	var restored_mesh := player.hover_mesh_overlays.keys()[0] as MeshInstance3D
+	var previous_overlay: Material = player.hover_mesh_overlays[restored_mesh]
+	player._clear_hovered_object()
+	if restored_mesh.material_overlay != previous_overlay:
+		push_error("Dedicated smoke client did not restore the prop's previous material overlay")
+		return
+	player._update_hovered_object(true)
+	player._toggle_pickup()
+	for frame in range(20):
+		await get_tree().physics_frame
+		if player.held_object == prop:
+			break
+	if player.held_object != prop or player.hovered_object or not player.hover_mesh_overlays.is_empty():
+		push_error("Dedicated smoke client did not clear hover state during authoritative pickup")
+		return
+	for node in prop.find_children("*", "MeshInstance3D", true, false):
+		var mesh := node as MeshInstance3D
+		if mesh and mesh.material_overlay == player.hover_material:
+			push_error("Dedicated smoke client leaked the world hover tint onto its held object")
+			return
+	print("Dedicated smoke client highlighted and picked up an authoritative prop")
+	server_complete_dedicated_smoke.rpc_id(1, prop_path)
+
+
+@rpc("any_peer", "reliable")
+func server_complete_dedicated_smoke(prop_path: NodePath) -> void:
+	if not multiplayer.is_server() or not dedicated_smoke_host:
+		return
+	var id := multiplayer.get_remote_sender_id()
+	var player := players.get_node_or_null("Player%d" % id) as OfficePlayer
+	if players.has_node("Player1") or roster.has(1) or roster.size() != 1 or match_phase != MatchPhase.RUNNING:
+		push_error("Dedicated smoke server lifecycle validation failed")
+		return
+	if not player or player.held_object != get_node_or_null(prop_path) or held_by_player.get(id, "") != str(prop_path):
+		push_error("Dedicated smoke server did not retain authoritative held ownership")
+		return
+	print("Dedicated network smoke passed without a local server player")
 
 
 @rpc("any_peer", "reliable")
@@ -1450,6 +1676,8 @@ func damage_state_event(victim_id: int, attacker_id: int, new_health: float, dam
 	var victim := players.get_node_or_null("Player%d" % victim_id) as OfficePlayer
 	if victim:
 		victim.set_authoritative_health(new_health, damage, direction)
+	if dedicated_server:
+		return
 	var local_id := multiplayer.get_unique_id()
 	if victim:
 		audio.play_damage(victim.global_position, clampf(damage / 75.0, 0.0, 1.0), lethal, local_id == victim_id, local_id == attacker_id)
@@ -1549,12 +1777,14 @@ func respawn_event(victim_id: int, spawn_position: Vector3, new_scores: Dictiona
 	var victim := players.get_node_or_null("Player%d" % victim_id) as OfficePlayer
 	if victim:
 		victim.respawn(spawn_position)
-		audio.play_respawn(victim_id == multiplayer.get_unique_id())
+		if not dedicated_server:
+			audio.play_respawn(victim_id == multiplayer.get_unique_id())
 		if multiplayer.is_server():
 			accepted_player_states[victim_id] = victim.global_transform
 			accepted_player_times[victim_id] = Time.get_ticks_msec()
 			accepted_player_pitches[victim_id] = 0.0
-	show_notice("%s eliminated" % roster.get(victim_id, "Player"))
+	if not dedicated_server:
+		show_notice("%s eliminated" % roster.get(victim_id, "Player"))
 
 
 func _spawn_position(index: int, excluded_body: CollisionObject3D = null) -> Vector3:
@@ -1653,11 +1883,15 @@ func _render_leaderboard() -> void:
 
 
 func show_notice(message: String) -> void:
+	if dedicated_server:
+		return
 	notice_label.text = message
 	notice_until = Time.get_ticks_msec() + 1600
 
 
 func show_damage(amount: float, direction := Vector3.ZERO, lethal := false) -> void:
+	if dedicated_server:
+		return
 	show_notice("-%.0f health" % amount)
 	damage_overlay.color = Color(0.72, 0.015, 0.01, 0.52 if lethal else 0.34)
 	var tween := create_tween()
@@ -1669,6 +1903,8 @@ func show_damage(amount: float, direction := Vector3.ZERO, lethal := false) -> v
 
 
 func show_hit_marker(lethal: bool) -> void:
+	if dedicated_server:
+		return
 	hit_marker.text = "X"
 	hit_marker.modulate = Color(1.0, 0.16, 0.1, 1.0) if lethal else Color(1.0, 1.0, 1.0, 1.0)
 	var tween := create_tween()
