@@ -83,6 +83,15 @@ func arm(peer_id: int) -> void:
 	sleeping = false
 
 
+func begin_hold() -> void:
+	thrown_by = 0
+	armed_at = 0
+	hit_players.clear()
+	previous_velocity = Vector3.ZERO
+	previous_position = global_position
+	sleeping = true
+
+
 func _on_body_entered(body: Node) -> void:
 	if body.has_method("take_projectile_hit"):
 		try_hit_player(body)

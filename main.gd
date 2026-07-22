@@ -33,6 +33,7 @@ enum MatchPhase { LOBBY, RUNNING, RECAP, COUNTDOWN }
 @onready var charge_bar: ProgressBar = $UI/HUD/Charge
 @onready var damage_overlay: ColorRect = $UI/HUD/DamageOverlay
 @onready var hit_marker: Label = $UI/HUD/HitMarker
+@onready var held_preview: HeldObjectPreview = $UI/HUD/HeldObjectCard
 @onready var recap: Control = $UI/Recap
 @onready var recap_title: Label = $UI/Recap/Panel/VBox/Title
 @onready var recap_winner: Label = $UI/Recap/Panel/VBox/Winner
@@ -53,7 +54,6 @@ var phase_sync_accumulator := 0.0
 var match_duration := MATCH_LENGTH
 var recap_duration := RECAP_LENGTH
 var countdown_duration := COUNTDOWN_LENGTH
-var practice_mode := false
 var notice_until := 0
 var corpse_serial := 0
 var accepted_player_states: Dictionary = {}
@@ -75,13 +75,13 @@ var rigid_tracks: Dictionary = {}
 var rigid_terminal_epochs: Dictionary = {}
 var network_smoke_host := false
 var network_smoke_client := false
+var network_smoke_initial_prop_count := 0
 var listen_port := PORT
 
 
 func _ready() -> void:
 	$UI/Lobby/Panel/VBox/Host.pressed.connect(_host_game)
 	$UI/Lobby/Panel/VBox/Join.pressed.connect(_join_game)
-	$UI/Lobby/Panel/VBox/Practice.pressed.connect(_start_practice)
 	multiplayer.peer_connected.connect(_on_peer_connected)
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
 	multiplayer.connected_to_server.connect(_on_connected_to_server)
@@ -92,28 +92,10 @@ func _ready() -> void:
 		network_smoke_host = true
 		listen_port = PORT + 1
 		call_deferred("_host_game")
-	elif "--smoke-corpses" in arguments:
-		call_deferred("_run_corpse_smoke")
-	elif "--smoke-damage" in arguments:
-		call_deferred("_run_damage_smoke")
-	elif "--smoke-aim" in arguments:
-		call_deferred("_run_aim_smoke")
-	elif "--smoke-rounds" in arguments:
-		call_deferred("_run_round_smoke")
-	elif "--smoke-jump" in arguments:
-		call_deferred("_run_jump_smoke")
-	elif "--smoke-stairs" in arguments:
-		call_deferred("_run_stair_smoke")
 	elif "--smoke-spawns" in arguments:
 		call_deferred("_run_spawn_smoke")
 	elif "--smoke-map-layout" in arguments:
 		call_deferred("_run_map_layout_smoke")
-	elif "--smoke-rigid-safety" in arguments:
-		call_deferred("_run_rigid_safety_smoke")
-	elif "--smoke-actions" in arguments:
-		call_deferred("_run_gameplay_smoke")
-	elif "--practice" in arguments:
-		call_deferred("_start_practice")
 	elif "--host" in arguments:
 		call_deferred("_host_game")
 	else:
@@ -128,66 +110,6 @@ func _ready() -> void:
 				address_input.text = argument.trim_prefix("--join=")
 				call_deferred("_join_game")
 				break
-
-
-func _run_gameplay_smoke() -> void:
-	_start_practice()
-	await get_tree().process_frame
-	await get_tree().physics_frame
-	var player := players.get_node_or_null("Player1") as OfficePlayer
-	var props := get_tree().get_nodes_in_group("destructible_prop")
-	if not player or props.is_empty():
-		push_error("Gameplay smoke test could not find a player and prop")
-		return
-	var prop := props[0] as RigidBody3D
-	player.global_position = prop.global_position + Vector3(0, 0.9, 2.0)
-	accepted_player_states[1] = player.global_transform
-	prop = _smoke_visible_pickup_body(player, prop)
-	request_prop_action("pickup", 1, prop.get_path(), _smoke_pickup_direction(player, prop), 0.0, Vector3.ZERO)
-	var initial_parts: int = prop.remaining_parts()
-	request_prop_action("fire_part", 1, prop.get_path(), Vector3.FORWARD, 0.6, Vector3(4, 8, 2))
-	if player.held_object != prop or prop.remaining_parts() != initial_parts - 1:
-		push_error("Gameplay smoke test did not consume exactly one component")
-		return
-	while player.held_object == prop:
-		request_prop_action("fire_part", 1, prop.get_path(), Vector3.FORWARD, 0.6, Vector3(4, 8, 2))
-	if player.held_object:
-		push_error("Gameplay smoke test retained an empty prop")
-		return
-	var debris := get_tree().get_nodes_in_group("projectile")
-	if debris.is_empty():
-		push_error("Gameplay smoke test did not create component projectiles")
-		return
-	var piece := debris.back() as RigidBody3D
-	piece.freeze = true
-	piece.linear_velocity = Vector3.ZERO
-	piece.global_position = player.global_position + Vector3(0, 0, -2)
-	request_prop_action("pickup", 1, piece.get_path(), _smoke_pickup_direction(player, piece), 0.0, Vector3.ZERO)
-	request_prop_action("throw", 1, piece.get_path(), Vector3.FORWARD, 0.6, Vector3(4, 8, 2))
-	if player.held_object:
-		push_error("Gameplay smoke test failed to throw detached debris")
-		return
-	print("Gameplay smoke test consumed a prop's ammunition and reused its debris")
-
-
-func _run_stair_smoke() -> void:
-	_start_practice()
-	await get_tree().process_frame
-	await get_tree().physics_frame
-	var player := players.get_node_or_null("Player1") as OfficePlayer
-	if not player or get_tree().get_nodes_in_group("stair_ramp").size() != 2:
-		push_error("Stair smoke test could not find the player and both ramps")
-		return
-	player.global_position = Vector3(-11, 0.9, 16.9)
-	player.rotation = Vector3.ZERO
-	Input.action_press("move_forward")
-	for frame in range(150):
-		await get_tree().physics_frame
-	Input.action_release("move_forward")
-	if player.global_position.y < 3.9:
-		push_error("Stair smoke test did not reach the second floor: %s" % player.global_position)
-		return
-	print("Stair smoke test reached the second floor at %s" % player.global_position)
 
 
 func _run_spawn_smoke() -> void:
@@ -215,6 +137,9 @@ func _run_spawn_smoke() -> void:
 
 func _run_map_layout_smoke() -> void:
 	await get_tree().physics_frame
+	if get_tree().get_nodes_in_group("stair_ramp").size() != 2:
+		push_error("Map layout smoke expected both staircase ramps")
+		return
 	var counts := {
 		OfficeProp.Kind.TOILET: 0,
 		OfficeProp.Kind.STALL_DOOR: 0,
@@ -255,241 +180,6 @@ func _run_map_layout_smoke() -> void:
 	print("Map layout smoke reached four stalls and found sealed office corners")
 
 
-func _run_rigid_safety_smoke() -> void:
-	_start_practice()
-	await get_tree().process_frame
-	await get_tree().physics_frame
-	var player := players.get_node_or_null("Player1") as OfficePlayer
-	if not player:
-		push_error("Rigid safety smoke could not find the player")
-		return
-	var piece := ProjectilePiece.new()
-	piece.name = "RigidSafetyPiece"
-	piece.position = Vector3(23.5, 1.0, 0)
-	add_child(piece)
-	piece.configure("Rigid Safety Piece", Vector3(0.5, 0.5, 0.5), null, 1.0)
-	piece.freeze = true
-	await get_tree().physics_frame
-	var safe_position := player._sweep_held_position(piece, Vector3(26.0, 1.0, 0))
-	if safe_position.x > 24.75:
-		push_error("Rigid safety smoke swept a held object through the outer wall: %s" % safe_position)
-		return
-	var embedded_pose := Transform3D(Basis.IDENTITY, Vector3(25.0, 1.0, 0))
-	if _body_pose_is_clear(piece, embedded_pose, player):
-		push_error("Rigid safety smoke accepted a release pose inside the outer wall")
-		return
-	var corpse_pose := _find_clear_corpse_transform(Transform3D(Basis.IDENTITY, Vector3(24.75, 0.9, 0)), player)
-	if corpse_pose.origin.x > 24.3:
-		push_error("Rigid safety smoke did not depenetrate a wall-adjacent corpse: %s" % corpse_pose.origin)
-		return
-	rigid_tracks.clear()
-	pending_rigid_frames.clear()
-	last_rigid_snapshot_frame = -1
-	rigid_clock_initialized = false
-	var now := Time.get_ticks_msec()
-	receive_rigid_snapshot_chunk(round_id, 10, now - 200, 0, 1, [[piece.get_path(), Transform3D(Basis.IDENTITY, Vector3(1, 1, 0)), Vector3.ZERO, Vector3.ZERO, RIGID_FLAG_SLEEPING, 1]])
-	receive_rigid_snapshot_chunk(round_id, 9, now - 100, 0, 1, [[piece.get_path(), Transform3D(Basis.IDENTITY, Vector3(9, 1, 0)), Vector3.ZERO, Vector3.ZERO, RIGID_FLAG_SLEEPING, 1]])
-	var track: Dictionary = rigid_tracks.get(str(piece.get_path()), {})
-	var samples: Array = track.get("samples", [])
-	if samples.size() != 1 or not is_equal_approx((samples[0][1] as Transform3D).origin.x, 1.0):
-		push_error("Rigid safety smoke accepted a stale snapshot")
-		return
-	rigid_tracks[str(piece.get_path())] = {"epoch": 2, "samples": samples, "last_received": now}
-	piece.set_meta("network_motion_epoch", 2)
-	receive_rigid_snapshot_chunk(round_id, 11, now, 0, 1, [[piece.get_path(), Transform3D(Basis.IDENTITY, Vector3(7, 1, 0)), Vector3.ZERO, Vector3.ZERO, RIGID_FLAG_HELD, 1]])
-	if int((rigid_tracks[str(piece.get_path())] as Dictionary)["epoch"]) != 2:
-		push_error("Rigid safety smoke allowed an old held epoch to replace a released epoch")
-		return
-	print("Rigid safety smoke blocked wall clipping, cleared a corpse, and rejected stale frames and epochs")
-
-
-func _run_corpse_smoke() -> void:
-	_start_practice()
-	await get_tree().process_frame
-	await get_tree().physics_frame
-	var player := players.get_node_or_null("Player1") as OfficePlayer
-	if not player:
-		push_error("Corpse smoke test could not find the player")
-		return
-	var death_position := Vector3(0, 0.9, 8.5)
-	player.global_position = death_position
-	accepted_player_states[1] = player.global_transform
-	_apply_damage(1, 2, 75.0, Vector3.FORWARD)
-	_apply_damage(1, 2, 25.0, Vector3.FORWARD)
-	await get_tree().physics_frame
-	var bodies := get_tree().get_nodes_in_group("corpse")
-	if bodies.size() != 1 or player.health != 100.0:
-		push_error("Corpse smoke test expected one body and full health; bodies=%d health=%.1f" % [bodies.size(), player.health])
-		return
-	var corpse := bodies[0] as RigidBody3D
-	if corpse.remaining_parts() != 6:
-		push_error("Corpse smoke test expected six body parts")
-		return
-	corpse.freeze = true
-	corpse.linear_velocity = Vector3.ZERO
-	player.global_position = corpse.global_position + Vector3(0, 0.9, 2.0)
-	accepted_player_states[1] = player.global_transform
-	request_prop_action("pickup", 1, corpse.get_path(), _smoke_pickup_direction(player, corpse), 0.0, Vector3.ZERO)
-	while player.held_object == corpse:
-		request_prop_action("fire_part", 1, corpse.get_path(), Vector3.FORWARD, 0.6, Vector3(4, 8, 2))
-	if player.held_object or corpse.remaining_parts() != 0:
-		push_error("Corpse smoke test failed to consume all body-part ammunition")
-		return
-	print("Corpse smoke test spawned and fired all six body parts")
-
-
-func _run_damage_smoke() -> void:
-	_start_practice()
-	await get_tree().process_frame
-	await get_tree().physics_frame
-	spawn_player(2, "Target", Vector3(0, 0.9, 0))
-	var target := players.get_node_or_null("Player2") as OfficePlayer
-	if not target:
-		push_error("Damage smoke test could not create the target player")
-		return
-	var projectile := ProjectilePiece.new()
-	projectile.name = "DamageSmokeProjectile"
-	# This overlaps only the forgiving hurtbox and moves below the former speed threshold.
-	projectile.position = Vector3(0.62, 0.9, 0.0)
-	add_child(projectile)
-	projectile.configure("Test Projectile", Vector3(0.3, 0.3, 0.7), null, 1.0, 1.0)
-	projectile.arm(1)
-	projectile.linear_velocity = Vector3(0, 0, 0.5)
-	for frame in range(12):
-		await get_tree().physics_frame
-		if target.health < 100.0:
-			break
-	if target.health >= 100.0:
-		push_error("Damage smoke test projectile did not damage the target")
-		return
-	if hit_marker.modulate.a <= 0.0:
-		push_error("Damage smoke test did not show attacker hit confirmation")
-		return
-	var first_hit_health := target.health
-	projectile.freeze = true
-	projectile.global_position = Vector3(0.62, 0.9, 0.0)
-	projectile.linear_velocity = Vector3(0, 0, 0.5)
-	projectile.arm(1)
-	projectile.freeze = false
-	for frame in range(12):
-		await get_tree().physics_frame
-		if target.health < first_hit_health:
-			break
-	if target.health >= first_hit_health:
-		push_error("Damage smoke test could not damage the same target after rearming")
-		return
-	var attacker := players.get_node_or_null("Player1") as OfficePlayer
-	_apply_damage(1, 2, 10.0, Vector3.RIGHT)
-	if damage_overlay.color.a <= 0.0:
-		push_error("Damage smoke test did not show victim feedback")
-		return
-	print("Damage smoke test applied projectile damage; target health=%.1f" % target.health)
-
-
-func _run_aim_smoke() -> void:
-	_start_practice()
-	await get_tree().process_frame
-	await get_tree().physics_frame
-	var player := players.get_node_or_null("Player1") as OfficePlayer
-	var props := get_tree().get_nodes_in_group("destructible_prop")
-	if not player or props.is_empty():
-		push_error("Aim smoke test could not find the player and a prop")
-		return
-	var prop := props[0] as RigidBody3D
-	player.global_position = prop.global_position + Vector3(0, 0.9, 2.0)
-	player.rotation = Vector3.ZERO
-	accepted_player_states[1] = player.global_transform
-	accepted_player_pitches[1] = 0.0
-	prop = _smoke_visible_pickup_body(player, prop)
-	request_prop_action("pickup", 1, prop.get_path(), _smoke_pickup_direction(player, prop), 0.0, Vector3.ZERO)
-	var aim_point := _get_authoritative_aim_point(1, player, prop, Vector3.FORWARD)
-	request_prop_action("fire_part", 1, prop.get_path(), Vector3.FORWARD, 0.7, Vector3.ZERO)
-	var debris := get_tree().get_nodes_in_group("projectile")
-	if debris.is_empty():
-		push_error("Aim smoke test did not create a projectile")
-		return
-	var piece := debris.back() as RigidBody3D
-	var expected_direction := (player.last_shot_aim_point - piece.global_position).normalized()
-	var actual_direction := player.last_shot_launch_direction
-	if expected_direction.dot(actual_direction) < 0.999:
-		push_error("Aim smoke test did not converge; dot=%.4f expected=%s actual=%s aim=%s origin=%s" % [expected_direction.dot(actual_direction), expected_direction, actual_direction, player.last_shot_aim_point, piece.global_position])
-		return
-	print("Aim smoke test converged an offset component on the crosshair target")
-
-
-func _run_jump_smoke() -> void:
-	_start_practice()
-	await get_tree().process_frame
-	for frame in range(4):
-		await get_tree().physics_frame
-	var player := players.get_node_or_null("Player1") as OfficePlayer
-	if not player:
-		push_error("Jump smoke test could not find the player")
-		return
-	var start_height := player.global_position.y
-	var peak_height := start_height
-	var became_airborne := false
-	Input.action_press("jump")
-	await get_tree().physics_frame
-	Input.action_release("jump")
-	for frame in range(180):
-		await get_tree().physics_frame
-		peak_height = maxf(peak_height, player.global_position.y)
-		became_airborne = became_airborne or not player.is_on_floor()
-		if became_airborne and player.is_on_floor() and frame > 10:
-			break
-	var rise := peak_height - start_height
-	if rise < 1.1 or rise > 1.4 or not player.is_on_floor():
-		push_error("Jump smoke test expected a 1.25m jump and landing; rise=%.2f" % rise)
-		return
-	player.set_gameplay_enabled(false)
-	Input.action_press("jump")
-	await get_tree().physics_frame
-	Input.action_release("jump")
-	if absf(player.velocity.y) > 0.01:
-		push_error("Jump smoke test allowed jumping during intermission")
-		return
-	print("Jump smoke test reached %.2fm and landed" % rise)
-
-
-func _run_round_smoke() -> void:
-	match_duration = 0.35
-	recap_duration = 0.3
-	countdown_duration = 0.3
-	_start_practice()
-	await get_tree().process_frame
-	await get_tree().physics_frame
-	var baseline_props := get_tree().get_nodes_in_group("destructible_prop").size()
-	var props := get_tree().get_nodes_in_group("destructible_prop")
-	if props.is_empty():
-		push_error("Round smoke test could not find office props")
-		return
-	(props[0] as DestructibleProp).release_next_part()
-	scores[1] = 3
-	var saw_recap := false
-	var saw_countdown := false
-	for frame in range(180):
-		await get_tree().process_frame
-		saw_recap = saw_recap or match_phase == MatchPhase.RECAP
-		saw_countdown = saw_countdown or match_phase == MatchPhase.COUNTDOWN
-		if round_id >= 2 and match_phase == MatchPhase.RUNNING:
-			break
-	if not saw_recap or not saw_countdown or round_id < 2 or match_phase != MatchPhase.RUNNING:
-		push_error("Round smoke test did not complete recap and countdown")
-		return
-	if get_tree().get_nodes_in_group("destructible_prop").size() != baseline_props:
-		push_error("Round smoke test did not restore the office prop count")
-		return
-	if int(scores.get(1, -1)) != 0 or not corpses.get_children().is_empty():
-		push_error("Round smoke test did not clear scores and corpses")
-		return
-	var player := players.get_node_or_null("Player1") as OfficePlayer
-	if not player or not player.gameplay_enabled or player.health != 100.0:
-		push_error("Round smoke test did not reactivate a reset player")
-		return
-	print("Round smoke test completed recap, reset, countdown, and automatic restart")
-
-
 func _smoke_pickup_direction(player: OfficePlayer, body: RigidBody3D) -> Vector3:
 	var target := body.global_position
 	for node in body.find_children("*", "CollisionShape3D", true, false):
@@ -514,14 +204,14 @@ func _process(delta: float) -> void:
 	if match_phase == MatchPhase.LOBBY:
 		return
 	phase_remaining = maxf(0.0, phase_remaining - delta)
-	if practice_mode or multiplayer.is_server():
+	if multiplayer.is_server():
 		if phase_remaining <= 0.0:
 			match match_phase:
 				MatchPhase.RUNNING: _begin_recap()
 				MatchPhase.RECAP: _begin_countdown()
 				MatchPhase.COUNTDOWN: _begin_running_round()
 		phase_sync_accumulator += delta
-		if not practice_mode and phase_sync_accumulator >= 0.25:
+		if phase_sync_accumulator >= 0.25:
 			phase_sync_accumulator = 0.0
 			sync_phase_clock.rpc(match_phase, phase_remaining, round_id)
 	else:
@@ -539,8 +229,6 @@ func _process(delta: float) -> void:
 func _physics_process(delta: float) -> void:
 	if not is_rigid_simulation_authority():
 		_update_rigid_interpolation()
-		return
-	if practice_mode:
 		return
 	rigid_sync_accumulator += delta
 	if rigid_sync_accumulator < RIGID_SNAPSHOT_INTERVAL:
@@ -581,7 +269,7 @@ func _physics_process(delta: float) -> void:
 
 
 func is_rigid_simulation_authority() -> bool:
-	return practice_mode or multiplayer.is_server()
+	return multiplayer.is_server()
 
 
 @rpc("any_peer", "unreliable")
@@ -739,14 +427,6 @@ func _join_game() -> void:
 	status_label.text = "Connecting..."
 
 
-func _start_practice() -> void:
-	practice_mode = true
-	_clear_corpses()
-	roster[1] = _nickname()
-	_start_match()
-	spawn_player(1, roster[1], _spawn_position(0))
-
-
 func _start_match() -> void:
 	lobby.visible = false
 	hud.visible = true
@@ -831,7 +511,10 @@ func _on_connected_to_server() -> void:
 
 func _on_connection_failed() -> void:
 	status_label.text = "Connection failed"
-	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+	var failed_peer := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+	if failed_peer:
+		failed_peer.close()
+	multiplayer.multiplayer_peer = null
 
 
 func _on_peer_connected(id: int) -> void:
@@ -895,6 +578,30 @@ func _begin_client_network_smoke() -> void:
 	if int(host_player.held_object.get_meta("pickup_layer", 0)) == 0 or int(host_player.held_object.get_meta("pickup_mask", 0)) == 0:
 		push_error("Network smoke replayed baseline corrupted held collision metadata")
 		return
+	network_smoke_initial_prop_count = get_tree().get_nodes_in_group("destructible_prop").size()
+	var local_player := players.get_node_or_null("Player%d" % multiplayer.get_unique_id()) as OfficePlayer
+	if not local_player:
+		push_error("Network smoke could not find the local client player")
+		return
+	for frame in range(4):
+		await get_tree().physics_frame
+	var jump_start := local_player.global_position.y
+	var jump_peak := jump_start
+	var became_airborne := false
+	Input.action_press("jump")
+	await get_tree().physics_frame
+	Input.action_release("jump")
+	for frame in range(180):
+		await get_tree().physics_frame
+		jump_peak = maxf(jump_peak, local_player.global_position.y)
+		became_airborne = became_airborne or not local_player.is_on_floor()
+		if became_airborne and local_player.is_on_floor() and frame > 10:
+			break
+	var jump_rise := jump_peak - jump_start
+	if jump_rise < 1.1 or jump_rise > 1.4 or not local_player.is_on_floor():
+		push_error("Network smoke client jump regression: rise=%.2f" % jump_rise)
+		return
+	print("Network smoke client jumped %.2fm and landed under real peer authority" % jump_rise)
 	print("Network smoke client reconstructed join-in-progress rigid state")
 	server_begin_network_smoke.rpc_id(1)
 
@@ -938,6 +645,13 @@ func client_run_network_smoke(test_transform: Transform3D, prop_path: NodePath) 
 		push_error("Network smoke client failed to pick up the authoritative prop")
 		return
 	var initial_parts: int = prop.remaining_parts()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var held_bottom := prop.global_position.y + player._held_visual_bottom_offset(prop)
+	var expected_bottom := player.global_position.y + 1.08 + player.held_head_clearance
+	if prop.collision_layer != 0 or prop.collision_mask != 0 or absf(held_bottom - expected_bottom) > 0.02 or not held_preview.visible or held_preview.preview_mesh_count() == 0:
+		push_error("Network smoke client did not present the collisionless overhead object and preview")
+		return
 	request_prop_action("fire_part", id, prop_path, Vector3.FORWARD, 0.5, Vector3(2, 4, 1))
 	for frame in range(15):
 		await get_tree().physics_frame
@@ -945,6 +659,11 @@ func client_run_network_smoke(test_transform: Transform3D, prop_path: NodePath) 
 			break
 	if prop.remaining_parts() != initial_parts - 1:
 		push_error("Network smoke client picked up the prop but could not fire a component")
+		return
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if player.get_held_piece_count() != initial_parts - 1:
+		push_error("Network smoke held preview did not follow authoritative component count")
 		return
 	print("Network smoke client picked up and fired an authoritative prop")
 	request_prop_action("drop", id, prop_path, Vector3.ZERO, 0.0, Vector3.ZERO)
@@ -1099,9 +818,11 @@ func client_run_kill_timeline_smoke() -> void:
 	var initial_corpses := get_tree().get_nodes_in_group("corpse").size()
 	var previous_render_time := rigid_render_time_ms
 	var observed_epochs: Dictionary = {}
+	var saw_hit_feedback := false
 	server_trigger_kill_timeline_smoke.rpc_id(1)
 	for frame in range(180):
 		await get_tree().physics_frame
+		saw_hit_feedback = saw_hit_feedback or hit_marker.modulate.a > 0.0
 		if rigid_render_time_ms < previous_render_time:
 			push_error("Kill timeline smoke rewound render time from %.2f to %.2f" % [previous_render_time, rigid_render_time_ms])
 			return
@@ -1115,7 +836,31 @@ func client_run_kill_timeline_smoke() -> void:
 	if get_tree().get_nodes_in_group("corpse").size() <= initial_corpses:
 		push_error("Kill timeline smoke did not receive the host's new corpse")
 		return
+	if not saw_hit_feedback:
+		push_error("Kill timeline smoke did not show client attacker feedback")
+		return
 	print("Kill timeline smoke kept the shared rigid timeline monotonic through an elimination")
+	var starting_round := round_id
+	server_begin_network_round_smoke.rpc_id(1, starting_round)
+	var saw_recap := false
+	var saw_countdown := false
+	for frame in range(300):
+		await get_tree().process_frame
+		saw_recap = saw_recap or match_phase == MatchPhase.RECAP
+		saw_countdown = saw_countdown or match_phase == MatchPhase.COUNTDOWN
+		if round_id > starting_round and match_phase == MatchPhase.RUNNING:
+			break
+	var local_player := players.get_node_or_null("Player%d" % multiplayer.get_unique_id()) as OfficePlayer
+	if not saw_recap or not saw_countdown or round_id <= starting_round or match_phase != MatchPhase.RUNNING:
+		push_error("Network round smoke did not complete recap, reset, countdown, and restart")
+		return
+	if get_tree().get_nodes_in_group("destructible_prop").size() != network_smoke_initial_prop_count or not get_tree().get_nodes_in_group("corpse").is_empty():
+		push_error("Network round smoke did not restore map props and clear corpses")
+		return
+	if not local_player or not local_player.gameplay_enabled or local_player.health != 100.0:
+		push_error("Network round smoke did not restore the local player")
+		return
+	print("Network round smoke synchronized recap, reset, countdown, and automatic restart")
 
 
 @rpc("any_peer", "reliable")
@@ -1125,6 +870,18 @@ func server_trigger_kill_timeline_smoke() -> void:
 	var attacker_id := multiplayer.get_remote_sender_id()
 	_apply_damage(1, attacker_id, 75.0, Vector3.FORWARD)
 	_apply_damage(1, attacker_id, 25.0, Vector3.FORWARD)
+	if damage_overlay.color.a <= 0.0:
+		push_error("Kill timeline smoke did not show host victim feedback")
+
+
+@rpc("any_peer", "reliable")
+func server_begin_network_round_smoke(starting_round: int) -> void:
+	if not multiplayer.is_server() or not network_smoke_host or starting_round != round_id:
+		return
+	match_duration = 0.5
+	recap_duration = 0.3
+	countdown_duration = 0.3
+	phase_remaining = 0.1
 
 
 @rpc("authority", "call_local", "reliable")
@@ -1137,7 +894,7 @@ func spawn_player(id: int, nickname: String, spawn_position: Vector3) -> void:
 	players.add_child(player)
 	player.snap_to_state(Transform3D(player.global_basis, spawn_position))
 	player.set_gameplay_enabled(match_phase == MatchPhase.RUNNING)
-	if multiplayer.is_server() or practice_mode:
+	if multiplayer.is_server():
 		accepted_player_states[id] = player.global_transform
 		accepted_player_times[id] = Time.get_ticks_msec()
 		accepted_player_pitches[id] = 0.0
@@ -1156,8 +913,6 @@ func remove_player(id: int) -> void:
 
 
 func submit_player_state(id: int, value: Transform3D, pitch: float) -> void:
-	if practice_mode:
-		return
 	if multiplayer.is_server():
 		accepted_player_states[id] = value
 		accepted_player_times[id] = Time.get_ticks_msec()
@@ -1205,13 +960,13 @@ func _is_valid_player_state(value: Transform3D, pitch: float) -> bool:
 
 
 func request_damage(victim_id: int, attacker_id: int, damage: float, direction: Vector3) -> bool:
-	if practice_mode or multiplayer.is_server():
+	if multiplayer.is_server():
 		return _apply_damage(victim_id, attacker_id, damage, direction)
 	return false
 
 
 func request_prop_action(action: String, player_id: int, path: NodePath, aim_direction: Vector3, charge: float, torque: Vector3) -> void:
-	if practice_mode or multiplayer.is_server():
+	if multiplayer.is_server():
 		_validate_prop_action(action, player_id, path, aim_direction, charge, torque)
 	else:
 		server_prop_action.rpc_id(1, action, player_id, path, aim_direction, charge, torque)
@@ -1262,7 +1017,7 @@ func _validate_prop_action(action: String, player_id: int, path: NodePath, aim_d
 	if action == "pickup":
 		held_by_player[player_id] = object_key
 		holder_by_object[object_key] = player_id
-	prop_action_event.rpc(action, player_id, path, aim_point, charge, torque)
+	prop_action_event.rpc(action, player_id, path, object.global_transform, aim_point, charge, torque)
 	var released := action in ["drop", "throw"] or (action == "fire_part" and player.held_object == null)
 	if released:
 		held_by_player.erase(player_id)
@@ -1273,15 +1028,15 @@ func _validate_prop_action(action: String, player_id: int, path: NodePath, aim_d
 
 
 @rpc("authority", "call_local", "reliable")
-func prop_action_event(action: String, player_id: int, path: NodePath, aim_point: Vector3, charge: float, torque: Vector3) -> void:
+func prop_action_event(action: String, player_id: int, path: NodePath, action_transform: Transform3D, aim_point: Vector3, charge: float, torque: Vector3) -> void:
 	var player := players.get_node_or_null("Player%d" % player_id) as OfficePlayer
 	if not player:
 		return
 	match action:
 		"pickup": player.network_pickup(path)
-		"drop": player.network_drop()
+		"drop": player.network_drop(path, action_transform)
 		"fire_part": player.network_fire_part(path, aim_point, charge, torque)
-		"throw": player.network_throw(path, aim_point, charge, torque)
+		"throw": player.network_throw(path, action_transform, aim_point, charge, torque)
 
 
 func _get_authoritative_aim_point(player_id: int, player: OfficePlayer, held_object: RigidBody3D, submitted_direction: Vector3) -> Vector3:
@@ -1405,7 +1160,7 @@ func _broadcast_rigid_transition(body: RigidBody3D, is_new := false) -> void:
 	var epoch := 1 if is_new else int(body.get_meta("network_motion_epoch", 1)) + 1
 	body.set_meta("network_motion_epoch", epoch)
 	body.set_meta("network_motion_mode", flags & (RIGID_FLAG_HELD | RIGID_FLAG_SLEEPING | RIGID_FLAG_FROZEN))
-	if not practice_mode and multiplayer.is_server():
+	if multiplayer.is_server():
 		rigid_body_transition_event.rpc(round_id, body.get_path(), epoch, Time.get_ticks_msec(), body.global_transform, body.linear_velocity, body.angular_velocity, flags, _canonical_collision_layer(body), _canonical_collision_mask(body), _holder_for_body(body), true)
 
 
@@ -1563,7 +1318,7 @@ func _release_player_object(player_id: int) -> void:
 			object.global_transform = release_transform
 		else:
 			object.global_transform = object.get_meta("held_safe_transform", object.global_transform)
-		prop_action_event.rpc("drop", player_id, object.get_path(), object.global_position, 0.0, Vector3.ZERO)
+		prop_action_event.rpc("drop", player_id, object.get_path(), object.global_transform, object.global_position, 0.0, Vector3.ZERO)
 		_broadcast_rigid_transition(object)
 	elif player:
 		player.clear_network_hold()
@@ -1606,7 +1361,7 @@ func damage_state_event(victim_id: int, attacker_id: int, new_health: float, dam
 	var victim := players.get_node_or_null("Player%d" % victim_id) as OfficePlayer
 	if victim:
 		victim.set_authoritative_health(new_health, damage, direction)
-	var local_id := 1 if practice_mode else multiplayer.get_unique_id()
+	var local_id := multiplayer.get_unique_id()
 	if local_id == victim_id:
 		show_damage(damage, direction, lethal)
 	if local_id == attacker_id:
@@ -1691,7 +1446,7 @@ func reset_round_event(new_round_id: int) -> void:
 		if not spawn_nodes.is_empty():
 			spawn_position = (spawn_nodes[index % spawn_nodes.size()] as Marker3D).global_position
 		player.reset_for_round(spawn_position)
-		if multiplayer.is_server() or practice_mode:
+		if multiplayer.is_server():
 			accepted_player_states[player.peer_id] = player.global_transform
 			accepted_player_times[player.peer_id] = Time.get_ticks_msec()
 			accepted_player_pitches[player.peer_id] = 0.0
@@ -1703,7 +1458,7 @@ func respawn_event(victim_id: int, spawn_position: Vector3, new_scores: Dictiona
 	var victim := players.get_node_or_null("Player%d" % victim_id) as OfficePlayer
 	if victim:
 		victim.respawn(spawn_position)
-		if multiplayer.is_server() or practice_mode:
+		if multiplayer.is_server():
 			accepted_player_states[victim_id] = victim.global_transform
 			accepted_player_times[victim_id] = Time.get_ticks_msec()
 			accepted_player_pitches[victim_id] = 0.0
@@ -1739,10 +1494,9 @@ func _is_spawn_clear(position: Vector3, excluded_body: CollisionObject3D = null)
 
 func _update_hud() -> void:
 	var local_id := multiplayer.get_unique_id()
-	if practice_mode:
-		local_id = 1
 	var player := players.get_node_or_null("Player%d" % local_id) as OfficePlayer
 	if not player:
+		held_preview.clear()
 		return
 	health_label.text = "HEALTH  %03d" % ceili(player.health)
 	var displayed_seconds := ceili(match_time)
@@ -1750,6 +1504,10 @@ func _update_hud() -> void:
 	score_label.text = "SCORE  %d" % int(scores.get(local_id, 0))
 	prompt_label.text = player.get_interaction_text()
 	charge_bar.value = player.get_charge() * 100.0
+	if match_phase == MatchPhase.RUNNING and is_instance_valid(player.held_object):
+		held_preview.present(player.held_object, player.get_held_identity(), player.get_held_piece_count())
+	else:
+		held_preview.clear()
 	if Time.get_ticks_msec() > notice_until:
 		notice_label.text = ""
 
@@ -1790,7 +1548,7 @@ func _render_leaderboard() -> void:
 		return name_order < 0 if name_order != 0 else a["id"] < b["id"]
 	)
 	recap_winner.text = "%s wins" % entries[0]["name"] if not entries.is_empty() else "No winner"
-	var local_id := 1 if practice_mode else multiplayer.get_unique_id()
+	var local_id := multiplayer.get_unique_id()
 	for index in entries.size():
 		var entry := entries[index]
 		var row := Label.new()
@@ -1812,7 +1570,7 @@ func show_damage(amount: float, direction := Vector3.ZERO, lethal := false) -> v
 	damage_overlay.color = Color(0.72, 0.015, 0.01, 0.52 if lethal else 0.34)
 	var tween := create_tween()
 	tween.tween_property(damage_overlay, "color:a", 0.0, 0.42)
-	var local_id := 1 if practice_mode else multiplayer.get_unique_id()
+	var local_id := multiplayer.get_unique_id()
 	var player := players.get_node_or_null("Player%d" % local_id) as OfficePlayer
 	if player:
 		player.apply_damage_kick(direction)

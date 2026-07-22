@@ -14,12 +14,11 @@ Open the repository in Godot 4.6 and run `Main.tscn`, or use:
 godot --path .
 ```
 
-The main menu supports practice, hosting, and joining by direct IP. The host must allow UDP port `7777` through the local firewall/router.
+The main menu supports hosting and joining by direct IP. Hosting immediately starts a real ENet listen-server match, even before another player joins. The host must allow UDP port `7777` through the local firewall/router.
 
 Useful development launch options:
 
 ```bash
-godot --path . -- --practice
 godot --path . -- --host
 godot --path . -- --join=127.0.0.1
 ```
@@ -41,22 +40,14 @@ Parse and import the project without opening the editor UI:
 godot --headless --editor --path . --quit
 ```
 
-Run a headless gameplay smoke test:
+Run the static map checks:
 
 ```bash
-timeout 10s godot --headless --path . -- --smoke-actions
-timeout 10s godot --headless --path . -- --smoke-stairs
 timeout 10s godot --headless --path . -- --smoke-spawns
 timeout 10s godot --headless --path . -- --smoke-map-layout
-timeout 10s godot --headless --path . -- --smoke-rigid-safety
-timeout 10s godot --headless --path . -- --smoke-corpses
-timeout 10s godot --headless --path . -- --smoke-damage
-timeout 10s godot --headless --path . -- --smoke-aim
-timeout 10s godot --headless --path . -- --smoke-rounds
-timeout 10s godot --headless --path . -- --smoke-jump
 ```
 
-Run the multiplayer pickup, corpse, clock, and elimination-timeline regressions with a host and client process:
+Run the online gameplay regressions with a host and client process. This covers peer-authoritative jumping, join-in-progress state, held previews, pickup/fire/drop, repeat pickup, damage feedback, corpse weapons, rigid timelines, clock synchronization, and automatic round reset:
 
 ```bash
 godot --headless --path . -- --host-network-smoke

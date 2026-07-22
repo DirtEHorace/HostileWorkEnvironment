@@ -13,7 +13,7 @@ const PLAYER_COLORS := [
 @export var acceleration := 22.0
 @export var mouse_sensitivity := 0.0025
 @export var pickup_range := 3.8
-@export var hold_distance := 2.0
+@export var held_head_clearance := 0.18
 @export var min_throw_force := 14.0
 @export var max_throw_force := 42.0
 @export var jump_height := 1.25
@@ -24,7 +24,7 @@ var gravity := ProjectSettings.get_setting("physics/3d/default_gravity") as floa
 var camera: Camera3D
 var held_object: RigidBody3D
 var health := 100.0
-var peer_id := 1
+var peer_id := 0
 var player_name := "Player"
 var player_color := PLAYER_COLORS[0]
 var charging := false
@@ -176,8 +176,11 @@ func _pickup_object(body: RigidBody3D) -> void:
 		return
 	held_object = body
 	held_object.freeze = true
+	held_object.sleeping = true
 	held_object.linear_velocity = Vector3.ZERO
 	held_object.angular_velocity = Vector3.ZERO
+	if held_object.has_method("begin_hold"):
+		held_object.begin_hold()
 	if not held_object.has_meta("pickup_layer") or int(held_object.get_meta("pickup_layer")) == 0:
 		held_object.set_meta("pickup_layer", _default_pickup_layer(held_object))
 	if not held_object.has_meta("pickup_mask") or int(held_object.get_meta("pickup_mask")) == 0:
@@ -186,6 +189,7 @@ func _pickup_object(body: RigidBody3D) -> void:
 	held_object.collision_mask = 0
 	charging = false
 	held_object.set_meta("held_safe_transform", held_object.global_transform)
+	_update_held_object(0.0)
 	if is_multiplayer_authority():
 		_notify("Holding %s" % _held_name())
 
@@ -244,10 +248,12 @@ func network_fire_part(path: NodePath, aim_point: Vector3, charge: float, torque
 		source.queue_free()
 
 
-func network_throw(path: NodePath, aim_point: Vector3, charge: float, torque: Vector3) -> void:
+func network_throw(path: NodePath, release_transform: Transform3D, aim_point: Vector3, charge: float, torque: Vector3) -> void:
 	var object := get_node_or_null(path) as RigidBody3D
 	if not object:
 		return
+	object.global_transform = release_transform
+	object.reset_physics_interpolation()
 	if held_object == object:
 		held_object = null
 	charging = false
@@ -280,7 +286,12 @@ func network_pickup(path: NodePath) -> void:
 		_pickup_object(object)
 
 
-func network_drop() -> void:
+func network_drop(path := NodePath(), release_transform := Transform3D.IDENTITY) -> void:
+	if not path.is_empty():
+		var object := get_node_or_null(path) as RigidBody3D
+		if object:
+			object.global_transform = release_transform
+			object.reset_physics_interpolation()
 	_drop_held_object(false)
 
 
@@ -312,38 +323,26 @@ func _request_prop_action(action: String, path: NodePath, aim_direction := Vecto
 		game.request_prop_action(action, peer_id, path, aim_direction, charge, torque)
 
 
-func _update_held_object(delta: float) -> void:
+func _update_held_object(_delta: float) -> void:
 	if not held_object:
 		return
-	var distance := hold_distance + minf(held_object.mass * 0.04, 0.35)
-	var target := camera.global_position - camera.global_basis.z * distance - Vector3.UP * 0.12
-	var desired := held_object.global_position.lerp(target, minf(1.0, 20.0 * delta))
-	held_object.global_position = _sweep_held_position(held_object, desired)
-	held_object.set_meta("held_safe_transform", held_object.global_transform)
+	var pose := held_object.global_transform
+	var bottom_offset := _held_visual_bottom_offset(held_object)
+	pose.origin = Vector3(global_position.x, global_position.y + 1.08 + held_head_clearance - bottom_offset, global_position.z)
+	held_object.global_transform = pose
 
 
-func _sweep_held_position(body: RigidBody3D, desired: Vector3) -> Vector3:
-	var motion := desired - body.global_position
-	if motion.length_squared() < 0.000001:
-		return desired
-	var safe_fraction := 1.0
-	for node in body.find_children("*", "CollisionShape3D", true, false):
-		var collision := node as CollisionShape3D
-		if not collision or collision.disabled or not collision.shape:
+func _held_visual_bottom_offset(body: RigidBody3D) -> float:
+	var bottom := INF
+	for node in body.find_children("*", "MeshInstance3D", true, false):
+		var mesh_instance := node as MeshInstance3D
+		if not mesh_instance or not mesh_instance.visible or mesh_instance.is_queued_for_deletion() or not mesh_instance.mesh:
 			continue
-		var query := PhysicsShapeQueryParameters3D.new()
-		query.shape = collision.shape
-		query.transform = body.global_transform * collision.transform
-		query.motion = motion
-		query.collision_mask = 1
-		query.collide_with_areas = false
-		query.collide_with_bodies = true
-		query.exclude = [get_rid(), body.get_rid()]
-		var result := get_world_3d().direct_space_state.cast_motion(query)
-		if result.size() >= 1:
-			safe_fraction = minf(safe_fraction, float(result[0]))
-	var clearance := minf(0.03 / motion.length(), 0.15)
-	return body.global_position + motion * maxf(0.0, safe_fraction - clearance)
+		var bounds := mesh_instance.get_aabb()
+		for corner in range(8):
+			var world_corner := mesh_instance.global_transform * bounds.get_endpoint(corner)
+			bottom = minf(bottom, world_corner.y - body.global_position.y)
+	return bottom if is_finite(bottom) else 0.0
 
 
 func take_projectile_hit(attacker_id: int, damage: float, direction: Vector3) -> bool:
@@ -426,9 +425,22 @@ func get_charge() -> float:
 func get_interaction_text() -> String:
 	if held_object:
 		if held_object.has_method("remaining_parts"):
-			return "E Drop  |  Hold LMB Throw  |  PARTS %d" % held_object.remaining_parts()
+			return "E Drop  |  Hold/release LMB Fire Part"
 		return "E Drop  |  Hold LMB Throw"
 	return "E Grab"
+
+
+func get_held_identity() -> String:
+	if not held_object:
+		return ""
+	var identity := str(held_object.get("display_name"))
+	return identity if not identity.is_empty() else held_object.name.capitalize()
+
+
+func get_held_piece_count() -> int:
+	if not held_object:
+		return 0
+	return int(held_object.remaining_parts()) if held_object.has_method("remaining_parts") else 1
 
 
 func _held_name() -> String:

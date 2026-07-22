@@ -29,7 +29,7 @@ The tone is mundane corporate life colliding with exaggerated physical chaos. A 
 | Hold and release left mouse | Charge and fire the next component |
 | `Esc` | Release the mouse cursor |
 
-Every intact prop has ammunition equal to its visible component count. Components fire in a consistent order defined by that prop. The assembly remains held as parts disappear, and the final shot consumes the empty parent. Loose components can be picked up and thrown once more. Heavy parts fly more slowly but carry more impact energy. Newly spawned players have brief protection.
+Every intact prop has ammunition equal to its visible component count. Components fire in a consistent order defined by that prop. The collisionless assembly is carried above the player's head, passes through the environment while held, and remains there as parts disappear. A rotating bottom-right HUD preview shows its identity and remaining pieces. The final shot consumes the empty parent. Loose components can be picked up and thrown once more. Heavy parts fly more slowly but carry more impact energy.
 
 Shots use an authoritative ray through the center crosshair. Because components originate at different points on a held object, each projectile converges from its actual spawn position toward the raycast target instead of traveling on a parallel offset path.
 
