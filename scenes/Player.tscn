@@ -1,0 +1,86 @@
+[gd_scene load_steps=9 format=3]
+
+[ext_resource type="Script" path="res://player.gd" id="1_player"]
+
+[sub_resource type="CapsuleShape3D" id="Capsule_player"]
+radius = 0.4
+height = 1.7
+
+[sub_resource type="CapsuleShape3D" id="Capsule_hurtbox"]
+radius = 0.58
+height = 1.95
+
+[sub_resource type="StandardMaterial3D" id="Material_avatar"]
+albedo_color = Color(0.18, 0.42, 0.82, 1)
+roughness = 0.65
+
+[sub_resource type="BoxMesh" id="Mesh_torso"]
+material = SubResource("Material_avatar")
+size = Vector3(0.72, 0.9, 0.38)
+
+[sub_resource type="BoxMesh" id="Mesh_head"]
+material = SubResource("Material_avatar")
+size = Vector3(0.5, 0.5, 0.5)
+
+[sub_resource type="BoxMesh" id="Mesh_arm"]
+material = SubResource("Material_avatar")
+size = Vector3(0.22, 0.82, 0.24)
+
+[sub_resource type="BoxMesh" id="Mesh_leg"]
+material = SubResource("Material_avatar")
+size = Vector3(0.28, 0.72, 0.3)
+
+[node name="Player" type="CharacterBody3D"]
+collision_layer = 2
+collision_mask = 13
+script = ExtResource("1_player")
+
+[node name="Collision" type="CollisionShape3D" parent="."]
+shape = SubResource("Capsule_player")
+
+[node name="Hurtbox" type="Area3D" parent="."]
+position = Vector3(0, 0.06, 0)
+collision_layer = 16
+collision_mask = 12
+monitoring = true
+monitorable = true
+
+[node name="Collision" type="CollisionShape3D" parent="Hurtbox"]
+shape = SubResource("Capsule_hurtbox")
+
+[node name="Avatar" type="Node3D" parent="."]
+
+[node name="Torso" type="MeshInstance3D" parent="Avatar"]
+position = Vector3(0, 0.08, 0)
+mesh = SubResource("Mesh_torso")
+
+[node name="Head" type="MeshInstance3D" parent="Avatar"]
+position = Vector3(0, 0.83, 0)
+mesh = SubResource("Mesh_head")
+
+[node name="LeftArm" type="MeshInstance3D" parent="Avatar"]
+position = Vector3(-0.48, 0.08, 0)
+mesh = SubResource("Mesh_arm")
+
+[node name="RightArm" type="MeshInstance3D" parent="Avatar"]
+position = Vector3(0.48, 0.08, 0)
+mesh = SubResource("Mesh_arm")
+
+[node name="LeftLeg" type="MeshInstance3D" parent="Avatar"]
+position = Vector3(-0.2, -0.48, 0)
+mesh = SubResource("Mesh_leg")
+
+[node name="RightLeg" type="MeshInstance3D" parent="Avatar"]
+position = Vector3(0.2, -0.48, 0)
+mesh = SubResource("Mesh_leg")
+
+[node name="Nameplate" type="Label3D" parent="."]
+position = Vector3(0, 1.65, 0)
+billboard = 1
+text = "Player"
+font_size = 32
+outline_size = 8
+
+[node name="Camera3D" type="Camera3D" parent="."]
+position = Vector3(0, 0.65, 0)
+fov = 78.0

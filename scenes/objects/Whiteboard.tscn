@@ -1,0 +1,13 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/objects/static_box.gd" id="1_static_box"]
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_whiteboard"]
+albedo_color = Color(0.92, 0.94, 0.92, 1)
+roughness = 0.25
+
+[node name="Whiteboard" type="StaticBody3D"]
+script = ExtResource("1_static_box")
+size = Vector3(3, 1.2, 0.06)
+material = SubResource("StandardMaterial3D_whiteboard")
+collide = false

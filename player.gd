@@ -1,108 +1,446 @@
+class_name OfficePlayer
 extends CharacterBody3D
 
-@export var move_speed := 7.0
-@export var acceleration := 18.0
+const PLAYER_COLORS := [
+	Color(0.18, 0.42, 0.82), Color(0.78, 0.2, 0.16),
+	Color(0.18, 0.62, 0.34), Color(0.68, 0.3, 0.78),
+	Color(0.9, 0.55, 0.12), Color(0.12, 0.64, 0.72),
+	Color(0.72, 0.68, 0.18), Color(0.65, 0.34, 0.16),
+]
+
+@export var move_speed := 7.5
+@export var sprint_speed := 11.0
+@export var acceleration := 22.0
 @export var mouse_sensitivity := 0.0025
-@export var max_look_angle := 1.35
-@export var pickup_range := 3.5
+@export var pickup_range := 3.8
 @export var hold_distance := 2.0
-@export var hold_height_offset := -0.15
-@export var hold_follow_speed := 18.0
-@export var throw_force := 18.0
+@export var min_throw_force := 14.0
+@export var max_throw_force := 42.0
+@export var jump_height := 1.25
+@export var coyote_time := 0.12
+@export var jump_buffer_time := 0.12
 
 var gravity := ProjectSettings.get_setting("physics/3d/default_gravity") as float
 var camera: Camera3D
 var held_object: RigidBody3D
+var health := 100.0
+var peer_id := 1
+var player_name := "Player"
+var player_color := PLAYER_COLORS[0]
+var charging := false
+var charge_started := 0
+var remote_target := Transform3D.IDENTITY
+var state_send_accumulator := 0.0
+var last_shot_aim_point := Vector3.ZERO
+var last_shot_launch_direction := Vector3.FORWARD
+var last_created_piece: RigidBody3D
+var gameplay_enabled := true
+var coyote_remaining := 0.0
+var jump_buffer_remaining := 0.0
 
 
 func _ready() -> void:
+	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	camera = $Camera3D
-	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	$Hurtbox.body_entered.connect(_on_hurtbox_body_entered)
+	remote_target = global_transform
+	var local := is_multiplayer_authority()
+	camera.current = local
+	$Avatar.visible = not local
+	if local:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _on_hurtbox_body_entered(body: Node3D) -> void:
+	if body.has_method("try_hit_player"):
+		body.try_hit_player(self)
+
+
+func setup(id: int, nickname: String) -> void:
+	peer_id = id
+	player_name = nickname
+	player_color = PLAYER_COLORS[(id - 1) % PLAYER_COLORS.size()]
+	name = "Player%d" % id
+	set_multiplayer_authority(id)
+	$Nameplate.text = nickname
+	_apply_avatar_colors()
+
+
+func _apply_avatar_colors() -> void:
+	var clothing := StandardMaterial3D.new()
+	clothing.albedo_color = player_color
+	clothing.roughness = 0.68
+	var skin := StandardMaterial3D.new()
+	skin.albedo_color = Color(0.72, 0.48, 0.34)
+	skin.roughness = 0.72
+	for child in $Avatar.get_children():
+		if child is MeshInstance3D:
+			child.material_override = skin if child.name == "Head" else clothing
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if not is_multiplayer_authority():
+		return
 	if event.is_action_pressed("ui_cancel"):
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		return
-
-	if event is InputEventMouseButton and event.pressed:
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	if not gameplay_enabled:
+		return
+	if event is InputEventMouseButton:
+		if event.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+			return
 		if event.button_index == MOUSE_BUTTON_LEFT:
-			_throw_held_object()
-
-	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_E:
-		_toggle_pickup()
-
-	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		rotate_y(-event.relative.x * mouse_sensitivity)
-		camera.rotate_x(-event.relative.y * mouse_sensitivity)
-		camera.rotation.x = clampf(camera.rotation.x, -max_look_angle, max_look_angle)
+			if event.pressed and held_object:
+				charging = true
+				charge_started = Time.get_ticks_msec()
+			elif not event.pressed and charging:
+				_throw_held_object()
 
 
 func _physics_process(delta: float) -> void:
+	if not is_multiplayer_authority():
+		global_transform = global_transform.interpolate_with(remote_target, minf(1.0, delta * 14.0))
+		_update_held_object(delta)
+		return
+	if not gameplay_enabled:
+		velocity = Vector3.ZERO
+		return
 	var input := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var direction := (global_basis.x * input.x) + (global_basis.z * input.y)
 	direction.y = 0.0
 	direction = direction.normalized()
-
-	var target_velocity := direction * move_speed
+	var speed := sprint_speed if Input.is_action_pressed("sprint") else move_speed
+	var target_velocity := direction * speed
 	velocity.x = move_toward(velocity.x, target_velocity.x, acceleration * delta)
 	velocity.z = move_toward(velocity.z, target_velocity.z, acceleration * delta)
-
-	if not is_on_floor():
+	var grounded := is_on_floor()
+	if grounded:
+		coyote_remaining = coyote_time
+	else:
+		coyote_remaining = maxf(0.0, coyote_remaining - delta)
+	if Input.is_action_just_pressed("jump"):
+		jump_buffer_remaining = jump_buffer_time
+	else:
+		jump_buffer_remaining = maxf(0.0, jump_buffer_remaining - delta)
+	if jump_buffer_remaining > 0.0 and coyote_remaining > 0.0:
+		velocity.y = sqrt(2.0 * gravity * jump_height)
+		jump_buffer_remaining = 0.0
+		coyote_remaining = 0.0
+	elif not grounded:
 		velocity.y -= gravity * delta
 	else:
 		velocity.y = 0.0
-
 	move_and_slide()
 	_update_held_object(delta)
+	state_send_accumulator += delta
+	if state_send_accumulator >= 0.05:
+		state_send_accumulator = 0.0
+		var game := get_tree().current_scene
+		if game.has_method("submit_player_state"):
+			game.submit_player_state(peer_id, global_transform, camera.rotation.x)
+
+
+func _input(event: InputEvent) -> void:
+	if not is_multiplayer_authority() or Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		return
+	if event is InputEventMouseMotion:
+		rotate_y(-event.relative.x * mouse_sensitivity)
+		camera.rotate_x(-event.relative.y * mouse_sensitivity)
+		camera.rotation.x = clampf(camera.rotation.x, -1.35, 1.35)
+	if gameplay_enabled and event.is_action_pressed("interact"):
+		_toggle_pickup()
 
 
 func _toggle_pickup() -> void:
+	if not gameplay_enabled:
+		return
 	if held_object:
 		_drop_held_object()
 		return
-
-	var query := PhysicsRayQueryParameters3D.create(camera.global_position, camera.global_position + -camera.global_basis.z * pickup_range)
+	var query := PhysicsRayQueryParameters3D.create(camera.global_position, camera.global_position - camera.global_basis.z * pickup_range)
 	query.exclude = [get_rid()]
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
 	if hit.is_empty():
 		return
-
 	var body := hit["collider"] as RigidBody3D
 	if not body or not body.is_in_group("pickupable"):
 		return
+	_request_prop_action("pickup", body.get_path(), -camera.global_basis.z)
 
+
+func _pickup_object(body: RigidBody3D) -> void:
+	if held_object == body:
+		return
+	if held_object:
+		return
 	held_object = body
 	held_object.freeze = true
 	held_object.linear_velocity = Vector3.ZERO
 	held_object.angular_velocity = Vector3.ZERO
+	if not held_object.has_meta("pickup_layer") or int(held_object.get_meta("pickup_layer")) == 0:
+		held_object.set_meta("pickup_layer", _default_pickup_layer(held_object))
+	if not held_object.has_meta("pickup_mask") or int(held_object.get_meta("pickup_mask")) == 0:
+		held_object.set_meta("pickup_mask", _default_pickup_mask(held_object))
+	held_object.collision_layer = 0
+	held_object.collision_mask = 0
+	charging = false
+	held_object.set_meta("held_safe_transform", held_object.global_transform)
+	if is_multiplayer_authority():
+		_notify("Holding %s" % _held_name())
 
 
-func _drop_held_object() -> void:
+func _drop_held_object(request_network := true) -> void:
 	if not held_object:
 		return
-
-	held_object.freeze = false
+	if request_network:
+		_request_prop_action("drop", held_object.get_path())
+		return
+	held_object.freeze = not _is_rigid_simulation_authority()
+	_restore_pickup_collision(held_object)
 	held_object = null
+	charging = false
 
 
 func _throw_held_object() -> void:
-	if not held_object:
+	if not gameplay_enabled:
+		charging = false
 		return
-
+	if not held_object:
+		charging = false
+		return
+	var charge := clampf(float(Time.get_ticks_msec() - charge_started) / 1100.0, 0.0, 1.0)
 	var object := held_object
+	var aim_direction := -camera.global_basis.z
+	var torque_strength := lerpf(min_throw_force, max_throw_force, charge) * 0.32
+	var torque := Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)) * torque_strength
+	charging = false
+	var action := "fire_part" if object.has_method("release_next_part") else "throw"
+	_request_prop_action(action, object.get_path(), aim_direction, charge, torque)
+
+
+func network_fire_part(path: NodePath, aim_point: Vector3, charge: float, torque: Vector3) -> void:
+	last_created_piece = null
+	var source := get_node_or_null(path) as RigidBody3D
+	if not source or not source.has_method("release_next_part"):
+		return
+	var piece: RigidBody3D = source.release_next_part()
+	if not piece:
+		return
+	last_created_piece = piece
+	charging = false
+	last_shot_aim_point = aim_point
+	var simulates := _is_rigid_simulation_authority()
+	piece.freeze = not simulates
+	if simulates:
+		piece.linear_velocity = velocity * 0.45
+		piece.angular_velocity = Vector3.ZERO
+		if piece.has_method("arm"):
+			piece.arm(peer_id)
+		_launch_at_aim_point(piece, aim_point, charge, torque)
+	if source.remaining_parts() == 0:
+		if held_object == source:
+			held_object = null
+		source.queue_free()
+
+
+func network_throw(path: NodePath, aim_point: Vector3, charge: float, torque: Vector3) -> void:
+	var object := get_node_or_null(path) as RigidBody3D
+	if not object:
+		return
+	if held_object == object:
+		held_object = null
+	charging = false
+	last_shot_aim_point = aim_point
+	var simulates := _is_rigid_simulation_authority()
+	object.freeze = not simulates
+	_restore_pickup_collision(object)
+	if simulates:
+		object.linear_velocity = velocity * 0.45
+		object.angular_velocity = Vector3.ZERO
+		if object.has_method("arm"):
+			object.arm(peer_id)
+		_launch_at_aim_point(object, aim_point, charge, torque)
+
+
+func _launch_at_aim_point(object: RigidBody3D, aim_point: Vector3, charge: float, torque: Vector3) -> void:
+	var direction := aim_point - object.global_position
+	if direction.length_squared() < 0.01:
+		direction = -camera.global_basis.z
+	var force := lerpf(min_throw_force, max_throw_force, clampf(charge, 0.0, 1.0))
+	var mass_scale := clampf(1.6 / sqrt(maxf(object.mass, 0.2)), 0.65, 2.2)
+	last_shot_launch_direction = direction.normalized()
+	object.apply_central_impulse(last_shot_launch_direction * force * mass_scale)
+	object.apply_torque_impulse(torque)
+
+
+func network_pickup(path: NodePath) -> void:
+	var object := get_node_or_null(path) as RigidBody3D
+	if object:
+		_pickup_object(object)
+
+
+func network_drop() -> void:
+	_drop_held_object(false)
+
+
+func clear_network_hold() -> void:
+	if held_object:
+		_restore_pickup_collision(held_object)
 	held_object = null
-	object.freeze = false
-	object.linear_velocity = Vector3.ZERO
-	object.angular_velocity = Vector3.ZERO
-	object.apply_central_impulse(-camera.global_basis.z * throw_force)
-	object.apply_torque_impulse(Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)) * throw_force * 0.25)
+	charging = false
+
+
+func _restore_pickup_collision(body: RigidBody3D) -> void:
+	body.collision_layer = int(body.get_meta("pickup_layer", _default_pickup_layer(body)))
+	body.collision_mask = int(body.get_meta("pickup_mask", _default_pickup_mask(body)))
+
+
+func _default_pickup_layer(body: RigidBody3D) -> int:
+	return 8 if body.is_in_group("projectile") else 4 if body.is_in_group("destructible_prop") else 1
+
+
+func _default_pickup_mask(body: RigidBody3D) -> int:
+	return 7 if body.is_in_group("projectile") else 15 if body.is_in_group("destructible_prop") else 1
+
+
+func _request_prop_action(action: String, path: NodePath, aim_direction := Vector3.ZERO, charge := 0.0, torque := Vector3.ZERO) -> void:
+	if not gameplay_enabled:
+		return
+	var game := get_tree().current_scene
+	if game.has_method("request_prop_action"):
+		game.request_prop_action(action, peer_id, path, aim_direction, charge, torque)
 
 
 func _update_held_object(delta: float) -> void:
 	if not held_object:
 		return
+	var distance := hold_distance + minf(held_object.mass * 0.04, 0.35)
+	var target := camera.global_position - camera.global_basis.z * distance - Vector3.UP * 0.12
+	var desired := held_object.global_position.lerp(target, minf(1.0, 20.0 * delta))
+	held_object.global_position = _sweep_held_position(held_object, desired)
+	held_object.set_meta("held_safe_transform", held_object.global_transform)
 
-	var target_position := camera.global_position + -camera.global_basis.z * hold_distance + Vector3.UP * hold_height_offset
-	held_object.global_position = held_object.global_position.lerp(target_position, minf(1.0, hold_follow_speed * delta))
+
+func _sweep_held_position(body: RigidBody3D, desired: Vector3) -> Vector3:
+	var motion := desired - body.global_position
+	if motion.length_squared() < 0.000001:
+		return desired
+	var safe_fraction := 1.0
+	for node in body.find_children("*", "CollisionShape3D", true, false):
+		var collision := node as CollisionShape3D
+		if not collision or collision.disabled or not collision.shape:
+			continue
+		var query := PhysicsShapeQueryParameters3D.new()
+		query.shape = collision.shape
+		query.transform = body.global_transform * collision.transform
+		query.motion = motion
+		query.collision_mask = 1
+		query.collide_with_areas = false
+		query.collide_with_bodies = true
+		query.exclude = [get_rid(), body.get_rid()]
+		var result := get_world_3d().direct_space_state.cast_motion(query)
+		if result.size() >= 1:
+			safe_fraction = minf(safe_fraction, float(result[0]))
+	var clearance := minf(0.03 / motion.length(), 0.15)
+	return body.global_position + motion * maxf(0.0, safe_fraction - clearance)
+
+
+func take_projectile_hit(attacker_id: int, damage: float, direction: Vector3) -> bool:
+	if attacker_id == peer_id:
+		return false
+	var game := get_tree().current_scene
+	if game.has_method("request_damage"):
+		return game.request_damage(peer_id, attacker_id, damage, direction)
+	return false
+
+
+func set_authoritative_health(value: float, damage: float, direction: Vector3) -> void:
+	health = clampf(value, 0.0, 100.0)
+	velocity += direction * minf(damage * 0.12, 6.0)
+
+
+func apply_damage_kick(direction: Vector3) -> void:
+	if not is_multiplayer_authority():
+		return
+	var local_direction := camera.global_basis.inverse() * direction
+	camera.rotation.z = clampf(-local_direction.x * 0.1, -0.1, 0.1)
+	var tween := create_tween()
+	tween.tween_property(camera, "rotation:z", 0.0, 0.24)
+
+
+func respawn(at: Vector3) -> void:
+	_drop_held_object(false)
+	health = 100.0
+	global_position = at
+	remote_target = global_transform
+	velocity = Vector3.ZERO
+	coyote_remaining = 0.0
+	jump_buffer_remaining = 0.0
+	reset_physics_interpolation()
+
+
+func snap_to_state(value: Transform3D, pitch := 0.0) -> void:
+	global_transform = value
+	remote_target = value
+	camera.rotation.x = pitch
+	velocity = Vector3.ZERO
+	reset_physics_interpolation()
+
+
+func set_gameplay_enabled(enabled: bool) -> void:
+	gameplay_enabled = enabled
+	if not enabled:
+		charging = false
+		velocity = Vector3.ZERO
+		coyote_remaining = 0.0
+		jump_buffer_remaining = 0.0
+
+
+func reset_for_round(at: Vector3) -> void:
+	held_object = null
+	charging = false
+	health = 100.0
+	gameplay_enabled = false
+	global_position = at
+	remote_target = global_transform
+	velocity = Vector3.ZERO
+	camera.rotation = Vector3.ZERO
+	coyote_remaining = 0.0
+	jump_buffer_remaining = 0.0
+	reset_physics_interpolation()
+
+
+func set_remote_state(value: Transform3D, pitch: float) -> void:
+	remote_target = value
+	if not is_multiplayer_authority():
+		camera.rotation.x = pitch
+
+
+func get_charge() -> float:
+	if not charging:
+		return 0.0
+	return clampf(float(Time.get_ticks_msec() - charge_started) / 1100.0, 0.0, 1.0)
+
+
+func get_interaction_text() -> String:
+	if held_object:
+		if held_object.has_method("remaining_parts"):
+			return "E Drop  |  Hold LMB Throw  |  PARTS %d" % held_object.remaining_parts()
+		return "E Drop  |  Hold LMB Throw"
+	return "E Grab"
+
+
+func _held_name() -> String:
+	return str(held_object.get("display_name")) if held_object else "Object"
+
+
+func _notify(message: String) -> void:
+	var game := get_tree().current_scene
+	if game.has_method("show_notice"):
+		game.show_notice(message)
+
+
+func _is_rigid_simulation_authority() -> bool:
+	var game := get_tree().current_scene
+	return game.has_method("is_rigid_simulation_authority") and game.is_rigid_simulation_authority()

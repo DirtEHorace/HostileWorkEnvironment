@@ -1,0 +1,16 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/objects/chair.gd" id="1_chair"]
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_chair"]
+albedo_color = Color(0.08, 0.09, 0.1, 1)
+roughness = 0.6
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_metal"]
+albedo_color = Color(0.42, 0.44, 0.46, 1)
+roughness = 0.45
+
+[node name="Chair" type="RigidBody3D"]
+script = ExtResource("1_chair")
+chair_material = SubResource("StandardMaterial3D_chair")
+leg_material = SubResource("StandardMaterial3D_metal")

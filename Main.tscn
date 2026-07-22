@@ -1,80 +1,296 @@
-[gd_scene load_steps=12 format=3 uid="uid://main3dscene"]
+[gd_scene load_steps=4 format=3 uid="uid://main3dscene"]
 
-[ext_resource type="Script" path="res://player.gd" id="1_player"]
-[ext_resource type="Script" path="res://office_builder.gd" id="2_office"]
+[ext_resource type="Script" path="res://main.gd" id="1_main"]
+[ext_resource type="PackedScene" path="res://scenes/maps/OfficeMap.tscn" id="2_map"]
 
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ground"]
-albedo_color = Color(0.34, 0.35, 0.36, 1)
-roughness = 0.9
-
-[sub_resource type="PlaneMesh" id="PlaneMesh_ground"]
-size = Vector2(120, 120)
-subdivide_width = 12
-subdivide_depth = 12
-material = SubResource("StandardMaterial3D_ground")
-
-[sub_resource type="BoxShape3D" id="BoxShape3D_ground"]
-size = Vector3(120, 0.2, 120)
-
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_body"]
-albedo_color = Color(0.18, 0.32, 0.82, 1)
-roughness = 0.55
-
-[sub_resource type="CapsuleMesh" id="CapsuleMesh_body"]
-material = SubResource("StandardMaterial3D_body")
-radius = 0.4
-height = 1.6
-
-[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_player"]
-radius = 0.4
-height = 1.6
-
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_face"]
-albedo_color = Color(0.95, 0.82, 0.58, 1)
-roughness = 0.5
-
-[sub_resource type="SphereMesh" id="SphereMesh_face"]
-material = SubResource("StandardMaterial3D_face")
-radius = 0.22
-height = 0.44
-
-[sub_resource type="Environment" id="Environment_world"]
-background_mode = 1
-background_color = Color(0.08, 0.085, 0.09, 1)
-ambient_light_source = 2
-ambient_light_color = Color(0.7, 0.68, 0.62, 1)
-ambient_light_energy = 0.25
+[sub_resource type="StyleBoxFlat" id="Style_panel"]
+bg_color = Color(0.035, 0.045, 0.06, 0.96)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.92, 0.62, 0.12, 1)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
 
 [node name="Main" type="Node3D"]
+script = ExtResource("1_main")
 
-[node name="Office" type="Node3D" parent="."]
-script = ExtResource("2_office")
+[node name="OfficeMap" parent="." instance=ExtResource("2_map")]
 
-[node name="Ground" type="StaticBody3D" parent="."]
+[node name="Players" type="Node3D" parent="."]
 
-[node name="GroundMesh" type="MeshInstance3D" parent="Ground"]
-mesh = SubResource("PlaneMesh_ground")
+[node name="Corpses" type="Node3D" parent="."]
 
-[node name="GroundCollision" type="CollisionShape3D" parent="Ground"]
-position = Vector3(0, -0.1, 0)
-shape = SubResource("BoxShape3D_ground")
+[node name="UI" type="CanvasLayer" parent="."]
 
-[node name="Player" type="CharacterBody3D" parent="."]
-position = Vector3(0, 0.9, 0)
-script = ExtResource("1_player")
+[node name="Lobby" type="Control" parent="UI"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
 
-[node name="CollisionShape3D" type="CollisionShape3D" parent="Player"]
-shape = SubResource("CapsuleShape3D_player")
+[node name="Backdrop" type="ColorRect" parent="UI/Lobby"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.015, 0.02, 0.03, 0.9)
 
-[node name="Camera3D" type="Camera3D" parent="Player"]
-position = Vector3(0, 0.65, 0)
-current = true
-fov = 75.0
+[node name="Panel" type="PanelContainer" parent="UI/Lobby"]
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -230.0
+offset_top = -260.0
+offset_right = 230.0
+offset_bottom = 260.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_styles/panel = SubResource("Style_panel")
 
-[node name="Sun" type="DirectionalLight3D" parent="."]
-rotation = Vector3(-0.85, -0.55, -0.35)
-light_energy = 0.15
-shadow_enabled = true
+[node name="VBox" type="VBoxContainer" parent="UI/Lobby/Panel"]
+layout_mode = 2
+theme_override_constants/separation = 14
 
-[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
-environment = SubResource("Environment_world")
+[node name="Title" type="Label" parent="UI/Lobby/Panel/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.96, 0.67, 0.14, 1)
+theme_override_font_sizes/font_size = 38
+text = "HOSTILE WORK ENVIRONMENT"
+horizontal_alignment = 1
+
+[node name="Subtitle" type="Label" parent="UI/Lobby/Panel/VBox"]
+layout_mode = 2
+text = "Turn the office into projectiles."
+horizontal_alignment = 1
+
+[node name="Name" type="LineEdit" parent="UI/Lobby/Panel/VBox"]
+layout_mode = 2
+placeholder_text = "Player name"
+max_length = 18
+
+[node name="Address" type="LineEdit" parent="UI/Lobby/Panel/VBox"]
+layout_mode = 2
+text = "127.0.0.1"
+placeholder_text = "Host IP address"
+
+[node name="Host" type="Button" parent="UI/Lobby/Panel/VBox"]
+layout_mode = 2
+text = "HOST FFA  (PORT 7777)"
+
+[node name="Join" type="Button" parent="UI/Lobby/Panel/VBox"]
+layout_mode = 2
+text = "JOIN BY IP"
+
+[node name="Practice" type="Button" parent="UI/Lobby/Panel/VBox"]
+layout_mode = 2
+text = "PRACTICE ALONE"
+
+[node name="Controls" type="Label" parent="UI/Lobby/Panel/VBox"]
+layout_mode = 2
+text = "WASD move  |  Shift sprint  |  Space jump  |  E grab/drop\nHold LMB and release to fire the next part"
+horizontal_alignment = 1
+
+[node name="Status" type="Label" parent="UI/Lobby/Panel/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.94, 0.4, 0.3, 1)
+text = "Up to 8 players."
+horizontal_alignment = 1
+
+[node name="HUD" type="Control" parent="UI"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="DamageOverlay" type="ColorRect" parent="UI/HUD"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(0.72, 0.015, 0.01, 0)
+
+[node name="Health" type="Label" parent="UI/HUD"]
+layout_mode = 0
+offset_left = 24.0
+offset_top = 20.0
+offset_right = 220.0
+offset_bottom = 60.0
+theme_override_colors/font_color = Color(0.96, 0.3, 0.22, 1)
+theme_override_font_sizes/font_size = 24
+text = "HEALTH  100"
+
+[node name="Score" type="Label" parent="UI/HUD"]
+layout_mode = 0
+offset_left = 24.0
+offset_top = 56.0
+offset_right = 220.0
+offset_bottom = 96.0
+theme_override_font_sizes/font_size = 20
+text = "SCORE  0"
+
+[node name="Timer" type="Label" parent="UI/HUD"]
+layout_mode = 1
+anchors_preset = 10
+anchor_right = 1.0
+offset_bottom = 56.0
+grow_horizontal = 2
+theme_override_colors/font_color = Color(0.96, 0.67, 0.14, 1)
+theme_override_font_sizes/font_size = 30
+text = "05:00"
+horizontal_alignment = 1
+
+[node name="Crosshair" type="Label" parent="UI/HUD"]
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -10.0
+offset_top = -18.0
+offset_right = 10.0
+offset_bottom = 18.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_font_sizes/font_size = 24
+text = "+"
+horizontal_alignment = 1
+
+[node name="HitMarker" type="Label" parent="UI/HUD"]
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -18.0
+offset_top = -22.0
+offset_right = 18.0
+offset_bottom = 22.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 28
+text = "X"
+horizontal_alignment = 1
+vertical_alignment = 1
+modulate = Color(1, 1, 1, 0)
+
+[node name="Notice" type="Label" parent="UI/HUD"]
+layout_mode = 1
+anchors_preset = 10
+anchor_right = 1.0
+offset_top = 110.0
+offset_bottom = 155.0
+grow_horizontal = 2
+theme_override_colors/font_color = Color(1, 0.65, 0.12, 1)
+theme_override_font_sizes/font_size = 26
+horizontal_alignment = 1
+
+[node name="Prompt" type="Label" parent="UI/HUD"]
+layout_mode = 1
+anchors_preset = 12
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_top = -72.0
+offset_bottom = -34.0
+grow_horizontal = 2
+grow_vertical = 0
+text = "E Grab"
+horizontal_alignment = 1
+
+[node name="Charge" type="ProgressBar" parent="UI/HUD"]
+layout_mode = 1
+anchors_preset = 12
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 320.0
+offset_top = -30.0
+offset_right = -320.0
+offset_bottom = -14.0
+grow_horizontal = 2
+grow_vertical = 0
+show_percentage = false
+
+[node name="Recap" type="Control" parent="UI"]
+visible = false
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="Backdrop" type="ColorRect" parent="UI/Recap"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.015, 0.02, 0.03, 0.9)
+
+[node name="Panel" type="PanelContainer" parent="UI/Recap"]
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -280.0
+offset_top = -300.0
+offset_right = 280.0
+offset_bottom = 300.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_styles/panel = SubResource("Style_panel")
+
+[node name="VBox" type="VBoxContainer" parent="UI/Recap/Panel"]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="Title" type="Label" parent="UI/Recap/Panel/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.96, 0.67, 0.14, 1)
+theme_override_font_sizes/font_size = 38
+text = "MATCH RESULTS"
+horizontal_alignment = 1
+
+[node name="Winner" type="Label" parent="UI/Recap/Panel/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 24
+horizontal_alignment = 1
+
+[node name="Divider" type="HSeparator" parent="UI/Recap/Panel/VBox"]
+layout_mode = 2
+
+[node name="Leaderboard" type="VBoxContainer" parent="UI/Recap/Panel/VBox"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 8
+
+[node name="Countdown" type="Label" parent="UI/Recap/Panel/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.96, 0.67, 0.14, 1)
+theme_override_font_sizes/font_size = 32
+horizontal_alignment = 1

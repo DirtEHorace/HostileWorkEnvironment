@@ -1,0 +1,17 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/objects/stapler.gd" id="1_stapler"]
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_body"]
+albedo_color = Color(0.06, 0.055, 0.05, 1)
+roughness = 0.45
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_metal"]
+albedo_color = Color(0.62, 0.64, 0.64, 1)
+metallic = 0.45
+roughness = 0.22
+
+[node name="Stapler" type="RigidBody3D"]
+script = ExtResource("1_stapler")
+body_material = SubResource("StandardMaterial3D_body")
+metal_material = SubResource("StandardMaterial3D_metal")

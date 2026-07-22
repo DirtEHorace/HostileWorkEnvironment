@@ -1,0 +1,12 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/objects/static_box.gd" id="1_static_box"]
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ceiling"]
+albedo_color = Color(0.58, 0.6, 0.62, 1)
+roughness = 0.8
+
+[node name="CeilingPanel" type="StaticBody3D"]
+script = ExtResource("1_static_box")
+size = Vector3(8, 0.12, 8)
+material = SubResource("StandardMaterial3D_ceiling")

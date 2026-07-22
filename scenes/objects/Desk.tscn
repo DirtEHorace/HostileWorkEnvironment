@@ -1,0 +1,12 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/objects/throwable_box.gd" id="1_throwable_box"]
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_desk"]
+albedo_color = Color(0.35, 0.22, 0.12, 1)
+roughness = 0.55
+
+[node name="Desk" type="RigidBody3D"]
+script = ExtResource("1_throwable_box")
+size = Vector3(2.4, 0.16, 1)
+material = SubResource("StandardMaterial3D_desk")
