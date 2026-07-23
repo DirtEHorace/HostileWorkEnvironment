@@ -228,12 +228,31 @@ func _run_map_layout_smoke() -> void:
 		OfficeProp.Kind.MIRROR: 0,
 		OfficeProp.Kind.DISPENSER: 0,
 	}
+	var fixtures: Array[OfficeProp] = []
 	for child in office_map.get_children():
 		var prop := child as OfficeProp
-		if prop and counts.has(prop.kind):
-			counts[prop.kind] += 1
+		if prop:
+			if counts.has(prop.kind):
+				counts[prop.kind] += 1
+			if prop.kind == OfficeProp.Kind.FLUORESCENT_FIXTURE:
+				fixtures.append(prop)
 	if counts[OfficeProp.Kind.TOILET] != 4 or counts[OfficeProp.Kind.STALL_DOOR] != 4 or counts[OfficeProp.Kind.SINK_COUNTER] != 1 or counts[OfficeProp.Kind.MIRROR] != 2 or counts[OfficeProp.Kind.DISPENSER] != 2:
 		push_error("Map layout smoke found incorrect bathroom fixture counts: %s" % counts)
+		return
+	if fixtures.size() != 32:
+		push_error("Map layout smoke expected 32 removable fluorescent fixtures, found %d" % fixtures.size())
+		return
+	for fixture in fixtures:
+		var fixture_light := fixture.get_node_or_null("Illumination") as OmniLight3D
+		if fixture.remaining_parts() != 3 or not fixture_light or not fixture.powered or not fixture.freeze or fixture.collision_layer != 4 or not fixture.is_in_group("pickupable"):
+			push_error("Map layout smoke found an invalid fluorescent fixture at %s" % fixture.get_path())
+			return
+		var ceiling_y := 6.95 if fixture.global_position.y > 3.6 else 3.6
+		if fixture.global_position.y + 0.04 >= ceiling_y - 0.09:
+			push_error("Map layout smoke found a fluorescent fixture overlapping its ceiling at %s" % fixture.global_position)
+			return
+	if not office_map.find_children("OfficeLight", "OmniLight3D", true, false).is_empty():
+		push_error("Map layout smoke found orphaned legacy office lights")
 		return
 	var entrance_query := PhysicsRayQueryParameters3D.create(Vector3(19, 1.0, 6.5), Vector3(19, 1.0, 9.0))
 	entrance_query.collision_mask = 1
@@ -258,7 +277,17 @@ func _run_map_layout_smoke() -> void:
 			if get_world_3d().direct_space_state.intersect_ray(seam_query).is_empty():
 				push_error("Map layout smoke found an office-front seam at x=%.1f y=%.1f" % [x, floor_y])
 				return
-	print("Map layout smoke reached four stalls and found sealed office corners")
+	var fixture := fixtures[0]
+	fixture.begin_hold()
+	if fixture.powered or (fixture.get_node("Illumination") as OmniLight3D).visible:
+		push_error("Map layout smoke did not deenergize a removed fluorescent fixture")
+		return
+	fixture.apply_network_state({"powered": true})
+	fixture.sync_remaining_parts(2)
+	if fixture.powered or fixture.remaining_parts() != 2:
+		push_error("Map layout smoke did not deenergize a stripped fluorescent fixture")
+		return
+	print("Map layout smoke reached four stalls, sealed office corners, and validated 32 removable lights")
 
 
 func _smoke_pickup_direction(player: OfficePlayer, body: RigidBody3D) -> Vector3:
@@ -411,7 +440,8 @@ func _send_rigid_world_baseline(peer_id: int) -> void:
 			continue
 		var epoch := int(body.get_meta("network_motion_epoch", 1))
 		var remaining: int = int(body.remaining_parts()) if body.has_method("remaining_parts") else -1
-		body_states.append([body.get_path(), body.global_transform, body.linear_velocity, body.angular_velocity, _rigid_flags(body), epoch, remaining, _canonical_collision_layer(body), _canonical_collision_mask(body), _holder_for_body(body)])
+		var custom_state: Dictionary = body.network_state() if body.has_method("network_state") else {}
+		body_states.append([body.get_path(), body.global_transform, body.linear_velocity, body.angular_velocity, _rigid_flags(body), epoch, remaining, _canonical_collision_layer(body), _canonical_collision_mask(body), _holder_for_body(body), custom_state])
 		if body is DestructibleProp and not body.is_in_group("corpse"):
 			map_props.append(body.get_path())
 		if body is ProjectilePiece:
@@ -444,6 +474,9 @@ func sync_rigid_world_baseline(body_round_id: int, server_time_ms: int, map_prop
 		material.albedo_color = descriptor.get("color", Color(0.42, 0.44, 0.46))
 		material.roughness = float(descriptor.get("roughness", 0.5))
 		material.metallic = float(descriptor.get("metallic", 0.0))
+		material.emission_enabled = bool(descriptor.get("emission_enabled", false))
+		material.emission = descriptor.get("emission", Color.BLACK)
+		material.emission_energy_multiplier = float(descriptor.get("emission_energy", 1.0))
 		var projectile := ProjectilePiece.new()
 		projectile.name = str(descriptor_state[1])
 		parent.add_child(projectile)
@@ -464,6 +497,8 @@ func sync_rigid_world_baseline(body_round_id: int, server_time_ms: int, map_prop
 			continue
 		if body.has_method("sync_remaining_parts") and int(state[6]) >= 0:
 			body.sync_remaining_parts(int(state[6]))
+		if state.size() >= 11 and body.has_method("apply_network_state"):
+			body.apply_network_state(state[10])
 		body.global_transform = state[1]
 		body.reset_physics_interpolation()
 		body.freeze = true
@@ -542,6 +577,11 @@ func _prepare_network_smoke_baseline() -> void:
 	host_player.network_pickup(held_prop.get_path())
 	held_by_player[1] = str(held_prop.get_path())
 	holder_by_object[str(held_prop.get_path())] = 1
+	for node in props:
+		var fixture := node as OfficeProp
+		if fixture and fixture.kind == OfficeProp.Kind.FLUORESCENT_FIXTURE:
+			fixture.apply_network_state({"powered": false})
+			break
 
 
 func _join_game() -> void:
@@ -765,6 +805,15 @@ func _begin_client_network_smoke() -> void:
 	if int(host_player.held_object.get_meta("pickup_layer", 0)) == 0 or int(host_player.held_object.get_meta("pickup_mask", 0)) == 0:
 		push_error("Network smoke replayed baseline corrupted held collision metadata")
 		return
+	var reconstructed_unpowered_fixture := false
+	for node in get_tree().get_nodes_in_group("destructible_prop"):
+		var fixture := node as OfficeProp
+		if fixture and fixture.kind == OfficeProp.Kind.FLUORESCENT_FIXTURE and not fixture.powered:
+			reconstructed_unpowered_fixture = true
+			break
+	if not reconstructed_unpowered_fixture:
+		push_error("Network smoke client did not reconstruct fluorescent fixture power state")
+		return
 	network_smoke_initial_prop_count = get_tree().get_nodes_in_group("destructible_prop").size()
 	var local_player := players.get_node_or_null("Player%d" % multiplayer.get_unique_id()) as OfficePlayer
 	if not local_player:
@@ -818,8 +867,14 @@ func server_begin_dedicated_smoke() -> void:
 		push_error("Dedicated smoke server did not preserve its server-only roster")
 		return
 	var prop := props[0] as RigidBody3D
+	for node in props:
+		var fixture := node as OfficeProp
+		if fixture and fixture.kind == OfficeProp.Kind.FLUORESCENT_FIXTURE:
+			prop = fixture
+			break
 	var target := _smoke_pickup_target(prop)
-	var player_origin := Vector3(prop.global_position.x, maxf(0.9, target.y - 0.65), prop.global_position.z + 2.0)
+	var floor_height := 4.55 if target.y > 3.6 else 0.9
+	var player_origin := Vector3(prop.global_position.x, floor_height, prop.global_position.z + 2.0)
 	var direction := (target - (player_origin + Vector3.UP * 0.65)).normalized()
 	var flat_direction := Vector3(direction.x, 0.0, direction.z).normalized()
 	var player_transform := Transform3D(Basis.looking_at(flat_direction, Vector3.UP), player_origin)
@@ -866,6 +921,11 @@ func client_run_dedicated_smoke(player_transform: Transform3D, pitch: float, pro
 	if player.held_object != prop or player.hovered_object or not player.hover_mesh_overlays.is_empty():
 		push_error("Dedicated smoke client did not clear hover state during authoritative pickup")
 		return
+	if prop is OfficeProp and (prop as OfficeProp).kind == OfficeProp.Kind.FLUORESCENT_FIXTURE:
+		var fixture := prop as OfficeProp
+		if fixture.powered or (fixture.get_node("Illumination") as OmniLight3D).visible:
+			push_error("Dedicated smoke client picked up a fluorescent fixture without deenergizing it")
+			return
 	for node in prop.find_children("*", "MeshInstance3D", true, false):
 		var mesh := node as MeshInstance3D
 		if mesh and mesh.material_overlay == player.hover_material:
@@ -907,11 +967,28 @@ func server_begin_network_smoke() -> void:
 	accepted_player_states[id] = test_transform
 	accepted_player_times[id] = Time.get_ticks_msec()
 	prop = _smoke_visible_pickup_body(player, prop)
-	client_run_network_smoke.rpc_id(id, test_transform, prop.get_path())
+	var knocked_fixture: OfficeProp
+	for node in props:
+		var fixture := node as OfficeProp
+		if fixture and fixture.kind == OfficeProp.Kind.FLUORESCENT_FIXTURE and fixture.powered:
+			knocked_fixture = fixture
+			break
+	if not knocked_fixture:
+		push_error("Network smoke host could not find a powered fluorescent fixture")
+		return
+	var knock_source := ProjectilePiece.new()
+	knock_source.name = "FixtureKnockSmokeSource"
+	add_child(knock_source)
+	knock_source._on_body_entered(knocked_fixture)
+	knock_source.queue_free()
+	if knocked_fixture.powered or knocked_fixture.freeze:
+		push_error("Network smoke host did not knock loose and deenergize the fluorescent fixture")
+		return
+	client_run_network_smoke.rpc_id(id, test_transform, prop.get_path(), knocked_fixture.get_path())
 
 
 @rpc("authority", "call_remote", "reliable")
-func client_run_network_smoke(test_transform: Transform3D, prop_path: NodePath) -> void:
+func client_run_network_smoke(test_transform: Transform3D, prop_path: NodePath, knocked_fixture_path: NodePath) -> void:
 	var id := multiplayer.get_unique_id()
 	var player := players.get_node_or_null("Player%d" % id) as OfficePlayer
 	var prop := get_node_or_null(prop_path) as RigidBody3D
@@ -920,6 +997,10 @@ func client_run_network_smoke(test_transform: Transform3D, prop_path: NodePath) 
 		return
 	player.snap_to_state(test_transform)
 	await get_tree().physics_frame
+	var knocked_fixture := get_node_or_null(knocked_fixture_path) as OfficeProp
+	if not knocked_fixture or knocked_fixture.powered:
+		push_error("Network smoke client did not receive the knocked fixture's power state")
+		return
 	request_prop_action("pickup", id, prop_path, _smoke_pickup_direction(player, prop), 0.0, Vector3.ZERO)
 	for frame in range(15):
 		await get_tree().physics_frame
@@ -1144,6 +1225,11 @@ func client_run_kill_timeline_smoke() -> void:
 	if not local_player or not local_player.gameplay_enabled or local_player.health != 100.0:
 		push_error("Network round smoke did not restore the local player")
 		return
+	for node in get_tree().get_nodes_in_group("destructible_prop"):
+		var fixture := node as OfficeProp
+		if fixture and fixture.kind == OfficeProp.Kind.FLUORESCENT_FIXTURE and not fixture.powered:
+			push_error("Network round smoke did not restore fluorescent fixture power")
+			return
 	print("Network round smoke synchronized recap, reset, countdown, and automatic restart")
 
 
@@ -1152,9 +1238,39 @@ func server_trigger_kill_timeline_smoke() -> void:
 	if not multiplayer.is_server() or not network_smoke_host:
 		return
 	var attacker_id := multiplayer.get_remote_sender_id()
-	_apply_damage(1, attacker_id, 75.0, Vector3.FORWARD)
-	_apply_damage(1, attacker_id, 25.0, Vector3.FORWARD)
-	if damage_overlay.color.a <= 0.0:
+	var victim := players.get_node_or_null("Player1") as OfficePlayer
+	if not victim:
+		push_error("Kill timeline smoke could not find the host victim")
+		return
+	var death_position := victim.global_position
+	var impactor := RigidBody3D.new()
+	impactor.name = "CorpsePlacementImpactor"
+	impactor.freeze = true
+	impactor.collision_layer = 8
+	var impact_shape := CollisionShape3D.new()
+	var impact_box := BoxShape3D.new()
+	impact_box.size = Vector3(1.2, 1.2, 1.2)
+	impact_shape.shape = impact_box
+	impactor.add_child(impact_shape)
+	add_child(impactor)
+	impactor.global_position = death_position
+	_apply_damage(1, attacker_id, 75.0, Vector3.FORWARD, impactor)
+	_apply_damage(1, attacker_id, 25.0, Vector3.FORWARD, impactor)
+	var showed_damage_overlay := damage_overlay.color.a > 0.0
+	var corpse := corpses.get_node_or_null("Corpse%04d" % corpse_serial) as PlayerCorpse
+	if not corpse or corpse.linear_velocity.length() > 2.21:
+		push_error("Kill timeline smoke moved the corpse away from its death point: death=%s corpse=%s velocity=%s" % [death_position, corpse.global_position if corpse else Vector3.INF, corpse.linear_velocity if corpse else Vector3.INF])
+		impactor.queue_free()
+		return
+	for frame in range(30):
+		await get_tree().physics_frame
+	if corpse.global_position.distance_to(death_position) > 1.5:
+		push_error("Kill timeline smoke displaced the corpse after physics: death=%s corpse=%s" % [death_position, corpse.global_position])
+		impactor.queue_free()
+		return
+	print("Network corpse placement smoke kept the body %.2fm from the death point" % corpse.global_position.distance_to(death_position))
+	impactor.queue_free()
+	if not showed_damage_overlay:
 		push_error("Kill timeline smoke did not show host victim feedback")
 
 
@@ -1243,9 +1359,9 @@ func _is_valid_player_state(value: Transform3D, pitch: float) -> bool:
 	return value.basis.x.is_finite() and value.basis.y.is_finite() and value.basis.z.is_finite()
 
 
-func request_damage(victim_id: int, attacker_id: int, damage: float, direction: Vector3) -> bool:
+func request_damage(victim_id: int, attacker_id: int, damage: float, direction: Vector3, source: CollisionObject3D = null) -> bool:
 	if multiplayer.is_server():
-		return _apply_damage(victim_id, attacker_id, damage, direction)
+		return _apply_damage(victim_id, attacker_id, damage, direction, source)
 	return false
 
 
@@ -1347,6 +1463,18 @@ func _body_audio_material(body: Object) -> String:
 func report_impact_audio(at: Vector3, material: String, strength: float) -> void:
 	if multiplayer.is_server():
 		impact_audio_event.rpc(at, material, clampf(strength, 0.0, 1.0))
+
+
+func broadcast_prop_state(body: RigidBody3D) -> void:
+	if multiplayer.is_server() and body and body.has_method("network_state"):
+		prop_state_event.rpc(body.get_path(), body.network_state())
+
+
+@rpc("authority", "call_remote", "reliable")
+func prop_state_event(path: NodePath, state: Dictionary) -> void:
+	var body := get_node_or_null(path) as RigidBody3D
+	if body and body.has_method("apply_network_state"):
+		body.apply_network_state(state)
 
 
 @rpc("authority", "call_local", "unreliable")
@@ -1639,7 +1767,7 @@ func _release_player_object(player_id: int) -> void:
 		player.clear_network_hold()
 
 
-func _apply_damage(victim_id: int, attacker_id: int, damage: float, direction: Vector3) -> bool:
+func _apply_damage(victim_id: int, attacker_id: int, damage: float, direction: Vector3, source: CollisionObject3D = null) -> bool:
 	if match_phase != MatchPhase.RUNNING:
 		return false
 	var victim := players.get_node_or_null("Player%d" % victim_id) as OfficePlayer
@@ -1656,16 +1784,21 @@ func _apply_damage(victim_id: int, attacker_id: int, damage: float, direction: V
 		direction = direction.normalized()
 	var new_health := maxf(0.0, victim.health - damage)
 	var will_die := new_health <= 0.0
+	var death_transform := victim.global_transform
 	damage_state_event.rpc(victim_id, attacker_id, new_health, damage, direction, will_die)
 	if will_die:
 		_release_player_object(victim_id)
 		corpse_serial += 1
-		var angular_velocity := Vector3(1.8, 0.6, -1.2) * (-1.0 if corpse_serial % 2 == 0 else 1.0)
-		var corpse_transform := _find_clear_corpse_transform(victim.global_transform, victim)
-		spawn_corpse_event.rpc(corpse_serial, roster.get(victim_id, "Player"), victim.player_color, corpse_transform, victim.velocity, angular_velocity, 6)
+		var angular_velocity := Vector3(0.8, 0.3, -0.6) * (-1.0 if corpse_serial % 2 == 0 else 1.0)
+		var corpse_transform := _find_clear_corpse_transform(death_transform, victim, source)
+		var corpse_velocity := (direction * 1.15 + Vector3.UP * 0.35).limit_length(1.45)
+		spawn_corpse_event.rpc(corpse_serial, roster.get(victim_id, "Player"), victim.player_color, corpse_transform, Vector3.ZERO, Vector3.ZERO, 6)
 		var spawned_corpse := corpses.get_node_or_null("Corpse%04d" % corpse_serial) as RigidBody3D
 		if spawned_corpse:
+			spawned_corpse.freeze = true
+			_protect_new_corpse(spawned_corpse, victim, source)
 			_broadcast_rigid_transition(spawned_corpse, true)
+			_activate_new_corpse(spawned_corpse, corpse_velocity, angular_velocity)
 		scores[attacker_id] = int(scores.get(attacker_id, 0)) + 1
 		respawn_event.rpc(victim_id, _spawn_position(randi() % MAX_PLAYERS, victim), scores)
 	return true
@@ -1706,27 +1839,82 @@ func spawn_corpse_event(serial: int, victim_name: String, color: Color, death_tr
 		corpse.sleeping = true
 
 
-func _find_clear_corpse_transform(desired: Transform3D, victim: CollisionObject3D) -> Transform3D:
+func _find_clear_corpse_transform(desired: Transform3D, victim: CollisionObject3D, source: CollisionObject3D = null) -> Transform3D:
 	var offsets := [
 		Vector3.ZERO, Vector3.UP * 0.2, Vector3.UP * 0.45, Vector3.UP * 0.7,
 		Vector3(0.45, 0.25, 0), Vector3(-0.45, 0.25, 0), Vector3(0, 0.25, 0.45), Vector3(0, 0.25, -0.45),
 		Vector3(0.8, 0.35, 0), Vector3(-0.8, 0.35, 0), Vector3(0, 0.35, 0.8), Vector3(0, 0.35, -0.8),
+		Vector3(1.2, 0.5, 0), Vector3(-1.2, 0.5, 0), Vector3(0, 0.5, 1.2), Vector3(0, 0.5, -1.2),
 	]
 	var shape := BoxShape3D.new()
 	shape.size = Vector3(1.2, 1.9, 0.62)
+	var excluded: Array[RID] = [victim.get_rid()]
+	if source and is_instance_valid(source):
+		excluded.append(source.get_rid())
+	var best_local_candidate := desired
+	var fewest_dynamic_blockers := 1000000
 	for offset in offsets:
 		var candidate := desired
 		candidate.origin += offset
-		var query := PhysicsShapeQueryParameters3D.new()
-		query.shape = shape
-		query.transform = candidate * Transform3D(Basis.IDENTITY, Vector3(0, 0.12, 0))
-		query.collision_mask = 15
-		query.collide_with_areas = false
-		query.collide_with_bodies = true
-		query.exclude = [victim.get_rid()]
-		if get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty():
+		if not _corpse_pose_hits(shape, candidate, 1, excluded, 1).is_empty():
+			continue
+		var dynamic_blockers := _corpse_pose_hits(shape, candidate, 14, excluded, 32)
+		if dynamic_blockers.is_empty():
 			return candidate
-	return Transform3D(desired.basis, _spawn_position(randi() % MAX_PLAYERS, victim))
+		if dynamic_blockers.size() < fewest_dynamic_blockers:
+			fewest_dynamic_blockers = dynamic_blockers.size()
+			best_local_candidate = candidate
+	return best_local_candidate
+
+
+func _corpse_pose_hits(shape: Shape3D, pose: Transform3D, collision_mask: int, excluded: Array[RID], max_results: int) -> Array[Dictionary]:
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = shape
+	query.transform = pose * Transform3D(Basis.IDENTITY, Vector3(0, 0.12, 0))
+	query.collision_mask = collision_mask
+	query.collide_with_areas = false
+	query.collide_with_bodies = true
+	query.exclude = excluded
+	return get_world_3d().direct_space_state.intersect_shape(query, max_results)
+
+
+func _protect_new_corpse(corpse: RigidBody3D, victim: CollisionObject3D, source: CollisionObject3D) -> void:
+	var blockers: Array[PhysicsBody3D] = []
+	if source is PhysicsBody3D and is_instance_valid(source):
+		blockers.append(source as PhysicsBody3D)
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(1.2, 1.9, 0.62)
+	var excluded: Array[RID] = [corpse.get_rid(), victim.get_rid()]
+	for hit in _corpse_pose_hits(shape, corpse.global_transform, 14, excluded, 32):
+		var blocker := hit.get("collider") as PhysicsBody3D
+		if blocker and blocker != corpse and blocker not in blockers:
+			blockers.append(blocker)
+	for blocker in blockers:
+		if is_instance_valid(blocker):
+			corpse.add_collision_exception_with(blocker)
+			blocker.add_collision_exception_with(corpse)
+	_remove_corpse_collision_exceptions(corpse, blockers)
+
+
+func _remove_corpse_collision_exceptions(corpse: RigidBody3D, blockers: Array[PhysicsBody3D]) -> void:
+	await get_tree().create_timer(0.75).timeout
+	if not is_instance_valid(corpse):
+		return
+	for blocker in blockers:
+		if is_instance_valid(blocker):
+			corpse.remove_collision_exception_with(blocker)
+			blocker.remove_collision_exception_with(corpse)
+
+
+func _activate_new_corpse(corpse: RigidBody3D, linear_velocity: Vector3, angular_velocity: Vector3) -> void:
+	await get_tree().create_timer(0.22).timeout
+	if not is_instance_valid(corpse) or _holder_for_body(corpse) > 0:
+		return
+	corpse.freeze = false
+	corpse.sleeping = false
+	corpse.linear_velocity = linear_velocity
+	corpse.angular_velocity = angular_velocity
+	_broadcast_rigid_transition(corpse)
 
 
 func _clear_corpses() -> void:

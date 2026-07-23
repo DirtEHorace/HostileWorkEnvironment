@@ -14,7 +14,6 @@ var break_floor_material: StandardMaterial3D
 var glass_material: StandardMaterial3D
 var ceiling_material: StandardMaterial3D
 var stair_material: StandardMaterial3D
-var light_material: StandardMaterial3D
 var prop_serial := 0
 
 
@@ -55,10 +54,6 @@ func _create_materials() -> void:
 	glass_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	ceiling_material = _material(Color(0.76, 0.77, 0.74), 0.9)
 	stair_material = _material(Color(0.28, 0.3, 0.33), 0.85)
-	light_material = _material(Color(1.0, 0.9, 0.68), 0.25)
-	light_material.emission_enabled = true
-	light_material.emission = Color(1.0, 0.82, 0.52)
-	light_material.emission_energy_multiplier = 2.4
 
 
 func _create_shell() -> void:
@@ -396,15 +391,7 @@ func _add_sloped_stair_rails(side: String, x: float) -> void:
 
 
 func _add_ceiling_light(light_position: Vector3) -> void:
-	_add_static_box("FluorescentFixture", light_position, Vector3(2.4, 0.07, 0.55), light_material, false)
-	var light := OmniLight3D.new()
-	light.name = "OfficeLight"
-	light.position = light_position - Vector3.UP * 0.22
-	light.light_color = Color(1.0, 0.91, 0.76)
-	light.light_energy = 1.65
-	light.omni_range = 8.2
-	light.shadow_enabled = false
-	add_child(light)
+	_add_prop(OfficeProp.Kind.FLUORESCENT_FIXTURE, light_position, 0.0, "Fluorescent Fixture", Color(0.42, 0.44, 0.46))
 
 
 func _add_static_box(box_name: String, box_position: Vector3, box_size: Vector3, material: Material, collide := true) -> Node3D:

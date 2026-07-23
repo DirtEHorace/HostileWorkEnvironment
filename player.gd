@@ -486,12 +486,12 @@ func _held_visual_bottom_offset(body: RigidBody3D) -> float:
 	return bottom if is_finite(bottom) else 0.0
 
 
-func take_projectile_hit(attacker_id: int, damage: float, direction: Vector3) -> bool:
+func take_projectile_hit(attacker_id: int, damage: float, direction: Vector3, source: CollisionObject3D = null) -> bool:
 	if attacker_id == peer_id:
 		return false
 	var game := get_tree().current_scene
 	if game.has_method("request_damage"):
-		return game.request_damage(peer_id, attacker_id, damage, direction)
+		return game.request_damage(peer_id, attacker_id, damage, direction, source)
 	return false
 
 

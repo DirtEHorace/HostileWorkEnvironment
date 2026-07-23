@@ -33,7 +33,7 @@ Every intact prop has ammunition equal to its visible component count. Component
 
 Shots use an authoritative ray through the center crosshair. Because components originate at different points on a held object, each projectile converges from its actual spawn position toward the raycast target instead of traveling on a parallel offset path.
 
-Eliminated players leave a persistent six-part body at their death position while the live player respawns. Bodies use both legs, both arms, the head, and the torso as ammunition. Fired body parts belong to the current thrower for damage and elimination credit, regardless of whose body supplied them.
+Eliminated players leave a persistent six-part body at their authoritative death position while the live player respawns. Bodies retain a small capped impact kick but cannot be relocated to a distant spawn by clearance fallback. Bodies use both legs, both arms, the head, and the torso as ammunition. Fired body parts belong to the current thrower for damage and elimination credit, regardless of whose body supplied them.
 
 ## Office Building
 
@@ -64,7 +64,9 @@ Wide room entrances, looping hallways, and two independent stair routes reduce d
 
 ## Prop Families
 
-Props are procedural low-poly assemblies built from individually named physical parts. Each part is one round of ammunition and visibly disappears from the held assembly when fired. Current families include chairs, desks, reception desks, conference tables, monitors, keyboards, staplers, cabinets, cubicle walls, couches, plants, lamps, water coolers, coffee machines, microwaves, fridges, copy machines, server racks, bins, whiteboards, toilets, sinks, stall doors, mirrors, dispensers, and fire extinguishers.
+Props are procedural low-poly assemblies built from individually named physical parts. Each part is one round of ammunition and visibly disappears from the held assembly when fired. Current families include chairs, desks, reception desks, conference tables, monitors, keyboards, staplers, cabinets, cubicle walls, couches, plants, lamps, water coolers, coffee machines, microwaves, fridges, copy machines, server racks, bins, whiteboards, toilets, sinks, stall doors, mirrors, dispensers, fire extinguishers, and fluorescent ceiling fixtures.
+
+The 32 fluorescent fixtures are three-piece weapons made from two emissive glass tubes and a metal housing. Grabbing, stripping, or knocking a fixture loose permanently deenergizes its local light until the office resets for the next round. The four stairwell fill lights remain fixed to keep traversal readable.
 
 `DestructibleProp` owns the component queue and ammunition behavior. `OfficeProp` defines each recipe and therefore its firing order. `ProjectilePiece` represents fired reusable debris. New prop families should normally be added as another `OfficeProp.Kind` recipe rather than as a separate interaction implementation.
 

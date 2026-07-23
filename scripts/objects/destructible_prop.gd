@@ -154,6 +154,8 @@ func _on_body_entered(body: Node) -> void:
 		_report_impact_audio(body)
 	if _is_rigid_simulation_authority() and body is RigidBody3D and body.freeze and body.is_in_group("pickupable"):
 		body.freeze = false
+		if body.has_method("knock_loose"):
+			body.knock_loose()
 
 
 func _report_impact_audio(body: Node) -> void:
@@ -188,7 +190,7 @@ func try_hit_player(body: Node) -> void:
 	var direction := impact_velocity.normalized()
 	if direction.length_squared() < 0.001 and body is Node3D:
 		direction = ((body as Node3D).global_position - global_position).normalized()
-	if body.take_projectile_hit(thrown_by, clampf(mass * impact_velocity.length() * throw_damage_multiplier, 8.0, 75.0), direction):
+	if body.take_projectile_hit(thrown_by, clampf(mass * impact_velocity.length() * throw_damage_multiplier, 8.0, 75.0), direction, self):
 		hit_players[victim_id] = true
 
 

@@ -58,7 +58,9 @@ Standard output includes readiness, registration, disconnect, and match-start me
 - Hold/release left mouse: charge and fire the next component
 - `Esc`: release mouse capture
 
-Pickupable objects under the crosshair receive a local amber glow and identify themselves in the grab prompt.
+Pickupable objects under the crosshair receive a local amber glow and identify themselves in the grab prompt. Fluorescent ceiling fixtures can be ripped down and used as three-piece weapons: two glowing tubes followed by the metal housing. Removing or knocking one loose turns off its room light until the next round.
+
+Eliminated players leave their pickupable body at the authoritative death location. Bodies retain only a small capped impact kick so they remain close enough to recover and use as weapons.
 
 ## Validation
 

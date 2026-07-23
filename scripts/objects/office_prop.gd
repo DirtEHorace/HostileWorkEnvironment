@@ -7,6 +7,7 @@ enum Kind {
 	TRASH_BIN, LAMP, COPY_MACHINE, FRIDGE, MICROWAVE, WHITEBOARD,
 	RECEPTION_DESK, SERVER_RACK, FIRE_EXTINGUISHER, KEYBOARD,
 	STALL_DOOR, SINK_COUNTER, MIRROR, DISPENSER,
+	FLUORESCENT_FIXTURE,
 }
 
 @export var kind := Kind.CHAIR
@@ -16,6 +17,8 @@ var primary: StandardMaterial3D
 var secondary: StandardMaterial3D
 var dark: StandardMaterial3D
 var light: StandardMaterial3D
+var powered := true
+var illumination: OmniLight3D
 
 
 func _build_parts() -> void:
@@ -52,13 +55,14 @@ func _build_parts() -> void:
 		Kind.SINK_COUNTER: _sink_counter()
 		Kind.MIRROR: _mirror()
 		Kind.DISPENSER: _dispenser()
+		Kind.FLUORESCENT_FIXTURE: _fluorescent_fixture()
 
 
 func _audio_material_for_kind() -> String:
 	match kind:
 		Kind.DESK, Kind.RECEPTION_DESK, Kind.CONFERENCE_TABLE, Kind.WHITEBOARD: return "wood"
 		Kind.CHAIR, Kind.COUCH, Kind.CUBICLE_DIVIDER: return "soft"
-		Kind.CABINET, Kind.STAPLER, Kind.SERVER_RACK, Kind.FIRE_EXTINGUISHER, Kind.STALL_DOOR: return "metal"
+		Kind.CABINET, Kind.STAPLER, Kind.SERVER_RACK, Kind.FIRE_EXTINGUISHER, Kind.STALL_DOOR, Kind.FLUORESCENT_FIXTURE: return "metal"
 		Kind.TOILET, Kind.SINK, Kind.SINK_COUNTER: return "ceramic"
 		Kind.MIRROR, Kind.WATER_COOLER: return "glass"
 		Kind.PLANT: return "plant"
@@ -67,7 +71,7 @@ func _audio_material_for_kind() -> String:
 
 func _part_audio_material(part_name: String) -> String:
 	var lower := part_name.to_lower()
-	if lower.contains("screen") or lower.contains("mirror") or lower.contains("jug") or lower.contains("carafe"):
+	if lower.contains("screen") or lower.contains("mirror") or lower.contains("jug") or lower.contains("carafe") or lower.contains("tube"):
 		return "glass"
 	if lower.contains("faucet") or lower.contains("hinge") or lower.contains("rail") or lower.contains("frame") or lower.contains("valve") or lower.contains("pole"):
 		return "metal"
@@ -254,6 +258,66 @@ func _mirror() -> void:
 func _dispenser() -> void:
 	add_box_part("Reservoir", Vector3(0, 0.3, 0), Vector3(0.28, 0.56, 0.2), light, 1.4)
 	add_box_part("Pump", Vector3(0, 0.62, -0.04), Vector3(0.18, 0.12, 0.22), dark, 2.1)
+
+
+func _fluorescent_fixture() -> void:
+	powered = true
+	var tube_material := _material(Color(1.0, 0.9, 0.68), 0.22)
+	tube_material.emission_enabled = true
+	tube_material.emission = Color(1.0, 0.82, 0.52)
+	tube_material.emission_energy_multiplier = 2.4
+	add_box_part("Housing", Vector3.ZERO, Vector3(2.4, 0.08, 0.55), secondary, 1.4)
+	add_box_part("LeftTube", Vector3(0, -0.07, -0.15), Vector3(2.1, 0.06, 0.1), tube_material, 1.8)
+	add_box_part("RightTube", Vector3(0, -0.07, 0.15), Vector3(2.1, 0.06, 0.1), tube_material, 1.8)
+	illumination = OmniLight3D.new()
+	illumination.name = "Illumination"
+	illumination.position = Vector3(0, -0.22, 0)
+	illumination.light_color = Color(1.0, 0.91, 0.76)
+	illumination.light_energy = 1.65
+	illumination.omni_range = 8.2
+	illumination.shadow_enabled = false
+	add_child(illumination)
+
+
+func begin_hold() -> void:
+	super.begin_hold()
+	if kind == Kind.FLUORESCENT_FIXTURE:
+		_set_fixture_powered(false)
+
+
+func _on_part_released(_part_name: String, _piece: RigidBody3D, _size: Vector3) -> void:
+	if kind == Kind.FLUORESCENT_FIXTURE:
+		_set_fixture_powered(false)
+
+
+func _on_part_removed(_part_name: String) -> void:
+	if kind == Kind.FLUORESCENT_FIXTURE:
+		_set_fixture_powered(false)
+
+
+func knock_loose() -> void:
+	if kind != Kind.FLUORESCENT_FIXTURE or not powered:
+		return
+	_set_fixture_powered(false)
+	if multiplayer.is_server():
+		var game := get_tree().current_scene
+		if game.has_method("broadcast_prop_state"):
+			game.broadcast_prop_state(self)
+
+
+func network_state() -> Dictionary:
+	return {"powered": powered} if kind == Kind.FLUORESCENT_FIXTURE else {}
+
+
+func apply_network_state(state: Dictionary) -> void:
+	if kind == Kind.FLUORESCENT_FIXTURE and state.has("powered"):
+		_set_fixture_powered(bool(state["powered"]))
+
+
+func _set_fixture_powered(value: bool) -> void:
+	powered = value
+	if illumination:
+		illumination.visible = powered
 
 
 func _material(color: Color, roughness: float) -> StandardMaterial3D:

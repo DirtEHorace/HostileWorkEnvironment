@@ -14,6 +14,9 @@ var network_size := Vector3.ONE
 var network_color := Color(0.42, 0.44, 0.46)
 var network_roughness := 0.5
 var network_metallic := 0.0
+var network_emission_enabled := false
+var network_emission := Color.BLACK
+var network_emission_energy := 1.0
 var last_impact_audio_at := 0
 
 
@@ -33,6 +36,9 @@ func configure(piece_name: String, piece_size: Vector3, piece_material: Material
 		network_color = standard.albedo_color
 		network_roughness = standard.roughness
 		network_metallic = standard.metallic
+		network_emission_enabled = standard.emission_enabled
+		network_emission = standard.emission
+		network_emission_energy = standard.emission_energy_multiplier
 	damage_multiplier = multiplier
 	audio_material = piece_audio_material
 	mass = maxf(0.15, piece_mass)
@@ -72,6 +78,9 @@ func network_descriptor() -> Dictionary:
 		"color": network_color,
 		"roughness": network_roughness,
 		"metallic": network_metallic,
+		"emission_enabled": network_emission_enabled,
+		"emission": network_emission,
+		"emission_energy": network_emission_energy,
 		"mass": mass,
 		"damage_multiplier": damage_multiplier,
 		"audio_material": audio_material,
@@ -103,6 +112,8 @@ func _on_body_entered(body: Node) -> void:
 		_report_impact_audio(body)
 	if _is_rigid_simulation_authority() and body is RigidBody3D and body.freeze and body.is_in_group("pickupable"):
 		body.freeze = false
+		if body.has_method("knock_loose"):
+			body.knock_loose()
 
 
 func get_audio_material() -> String:
@@ -144,7 +155,7 @@ func try_hit_player(body: Node) -> void:
 	var direction := impact_velocity.normalized()
 	if direction.length_squared() < 0.001 and body is Node3D:
 		direction = ((body as Node3D).global_position - global_position).normalized()
-	if body.take_projectile_hit(thrown_by, clampf(mass * speed * damage_multiplier, 6.0, 65.0), direction):
+	if body.take_projectile_hit(thrown_by, clampf(mass * speed * damage_multiplier, 6.0, 65.0), direction, self):
 		hit_players[victim_id] = true
 
 
