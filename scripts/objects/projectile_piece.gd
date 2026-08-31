@@ -1,6 +1,8 @@
 class_name ProjectilePiece
 extends RigidBody3D
 
+const MIN_DAMAGE_SPEED := 2.0
+
 var display_name := "Debris"
 var damage_multiplier := 1.0
 var audio_material := "plastic"
@@ -21,6 +23,8 @@ var last_impact_audio_at := 0
 
 
 func _physics_process(_delta: float) -> void:
+	if thrown_by != 0 and sleeping:
+		_disarm()
 	if multiplayer.is_server() and thrown_by != 0 and not sleeping:
 		_check_swept_hurtbox()
 		_check_overlapping_hurtboxes()
@@ -97,9 +101,7 @@ func arm(peer_id: int) -> void:
 
 
 func begin_hold() -> void:
-	thrown_by = 0
-	armed_at = 0
-	hit_players.clear()
+	_disarm()
 	previous_velocity = Vector3.ZERO
 	previous_position = global_position
 	sleeping = true
@@ -145,8 +147,12 @@ func try_hit_player(body: Node) -> void:
 		return
 	if thrown_by == 0:
 		return
-	var impact_velocity := previous_velocity if previous_velocity.length_squared() > linear_velocity.length_squared() else linear_velocity
+	# Only pre-contact object motion can hurt a player. This prevents a player
+	# from creating their own "impact" by running into resting debris.
+	var impact_velocity := previous_velocity
 	var speed := impact_velocity.length()
+	if speed < MIN_DAMAGE_SPEED:
+		return
 	if not body.has_method("take_projectile_hit"):
 		return
 	var victim_id := int(body.get("peer_id"))
@@ -157,6 +163,12 @@ func try_hit_player(body: Node) -> void:
 		direction = ((body as Node3D).global_position - global_position).normalized()
 	if body.take_projectile_hit(thrown_by, clampf(mass * speed * damage_multiplier, 6.0, 65.0), direction, self):
 		hit_players[victim_id] = true
+
+
+func _disarm() -> void:
+	thrown_by = 0
+	armed_at = 0
+	hit_players.clear()
 
 
 func _check_swept_hurtbox() -> void:

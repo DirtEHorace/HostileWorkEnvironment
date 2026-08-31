@@ -276,6 +276,7 @@ func _pickup_object(body: RigidBody3D) -> void:
 		held_object.set_meta("pickup_mask", _default_pickup_mask(held_object))
 	held_object.collision_layer = 0
 	held_object.collision_mask = 0
+	held_object.set_meta("held_base_basis", held_object.global_basis)
 	charging = false
 	_stop_charge_audio()
 	held_object.set_meta("held_safe_transform", held_object.global_transform)
@@ -317,7 +318,7 @@ func _throw_held_object() -> void:
 	_request_prop_action(action, object.get_path(), aim_direction, charge, torque)
 
 
-func network_fire_part(path: NodePath, aim_point: Vector3, charge: float, torque: Vector3) -> void:
+func network_fire_part(path: NodePath, release_transform: Transform3D, aim_point: Vector3, charge: float, torque: Vector3) -> void:
 	last_created_piece = null
 	var source := get_node_or_null(path) as RigidBody3D
 	if not source or not source.has_method("release_next_part"):
@@ -325,6 +326,8 @@ func network_fire_part(path: NodePath, aim_point: Vector3, charge: float, torque
 	var piece: RigidBody3D = source.release_next_part()
 	if not piece:
 		return
+	piece.global_transform = release_transform
+	piece.reset_physics_interpolation()
 	last_created_piece = piece
 	charging = false
 	_stop_charge_audio()
@@ -426,10 +429,23 @@ func _request_prop_action(action: String, path: NodePath, aim_direction := Vecto
 func _update_held_object(_delta: float) -> void:
 	if not held_object:
 		return
-	var pose := held_object.global_transform
-	var bottom_offset := _held_visual_bottom_offset(held_object)
-	pose.origin = Vector3(global_position.x, global_position.y + 1.08 + held_head_clearance - bottom_offset, global_position.z)
-	held_object.global_transform = pose
+	var current_basis := held_object.global_basis
+	var base_basis: Basis = held_object.get_meta("held_base_basis", current_basis)
+	var bases: Array[Basis] = [current_basis]
+	for axis in [global_basis.x, global_basis.z]:
+		var rotated := Basis(axis.normalized(), PI * 0.5) * base_basis
+		if not bases.has(rotated):
+			bases.append(rotated)
+	var target_bottom := global_position.y + 1.08 + held_head_clearance
+	for basis in bases:
+		var pose := Transform3D(basis, Vector3(global_position.x, 0.0, global_position.z))
+		pose.origin.y = target_bottom - _held_visual_bottom_offset_at(held_object, pose)
+		if _held_pose_is_clear(held_object, pose):
+			held_object.global_transform = pose
+			held_object.set_meta("held_safe_transform", pose)
+			return
+	var safe_pose: Transform3D = held_object.get_meta("held_safe_transform", held_object.global_transform)
+	held_object.global_transform = safe_pose
 
 
 func _update_movement_audio(delta: float, moved: float, sprinting: bool, vertical_delta: float) -> void:
@@ -474,16 +490,40 @@ func _floor_audio_surface() -> String:
 
 
 func _held_visual_bottom_offset(body: RigidBody3D) -> float:
+	return _held_visual_bottom_offset_at(body, body.global_transform)
+
+
+func _held_visual_bottom_offset_at(body: RigidBody3D, pose: Transform3D) -> float:
 	var bottom := INF
+	var inverse_body := body.global_transform.affine_inverse()
 	for node in body.find_children("*", "MeshInstance3D", true, false):
 		var mesh_instance := node as MeshInstance3D
 		if not mesh_instance or not mesh_instance.visible or mesh_instance.is_queued_for_deletion() or not mesh_instance.mesh:
 			continue
 		var bounds := mesh_instance.get_aabb()
+		var relative_transform := inverse_body * mesh_instance.global_transform
 		for corner in range(8):
-			var world_corner := mesh_instance.global_transform * bounds.get_endpoint(corner)
-			bottom = minf(bottom, world_corner.y - body.global_position.y)
+			var world_corner := pose * relative_transform * bounds.get_endpoint(corner)
+			bottom = minf(bottom, world_corner.y - pose.origin.y)
 	return bottom if is_finite(bottom) else 0.0
+
+
+func _held_pose_is_clear(body: RigidBody3D, pose: Transform3D) -> bool:
+	var inverse_body := body.global_transform.affine_inverse()
+	for node in body.find_children("*", "CollisionShape3D", true, false):
+		var collision := node as CollisionShape3D
+		if not collision or collision.disabled or not collision.shape or collision.is_queued_for_deletion():
+			continue
+		var query := PhysicsShapeQueryParameters3D.new()
+		query.shape = collision.shape
+		query.transform = pose * inverse_body * collision.global_transform
+		query.collision_mask = 1
+		query.collide_with_areas = false
+		query.collide_with_bodies = true
+		query.exclude = [get_rid(), body.get_rid()]
+		if not get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty():
+			return false
+	return true
 
 
 func take_projectile_hit(attacker_id: int, damage: float, direction: Vector3, source: CollisionObject3D = null) -> bool:

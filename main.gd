@@ -960,13 +960,33 @@ func server_begin_network_smoke() -> void:
 	if not player or props.is_empty():
 		push_error("Network smoke host could not find the joining player and a prop")
 		return
-	var prop := props[0] as RigidBody3D
+	var prop: RigidBody3D
+	for node in props:
+		var rack := node as OfficeProp
+		if rack and rack.kind == OfficeProp.Kind.SERVER_RACK and not holder_by_object.has(str(rack.get_path())):
+			prop = rack
+			break
+	if not prop:
+		push_error("Network smoke host could not find an available server rack")
+		return
 	var test_transform := player.global_transform
 	test_transform.origin = prop.global_position + Vector3(0, 0.9, 2.0)
 	player.snap_to_state(test_transform)
 	accepted_player_states[id] = test_transform
 	accepted_player_times[id] = Time.get_ticks_msec()
 	prop = _smoke_visible_pickup_body(player, prop)
+	var resting_piece := ProjectilePiece.new()
+	resting_piece.name = "RestingDamageSmokePiece"
+	add_child(resting_piece)
+	resting_piece.configure("Resting Damage Smoke Piece", Vector3(0.3, 0.3, 0.3), null, 1.0)
+	resting_piece.arm(1)
+	resting_piece.previous_velocity = Vector3.ZERO
+	var health_before := player.health
+	resting_piece.try_hit_player(player)
+	resting_piece.queue_free()
+	if player.health != health_before:
+		push_error("Network smoke allowed resting debris contact to damage a player")
+		return
 	var knocked_fixture: OfficeProp
 	for node in props:
 		var fixture := node as OfficeProp
@@ -1001,6 +1021,7 @@ func client_run_network_smoke(test_transform: Transform3D, prop_path: NodePath, 
 	if not knocked_fixture or knocked_fixture.powered:
 		push_error("Network smoke client did not receive the knocked fixture's power state")
 		return
+	var pickup_position := prop.global_position
 	request_prop_action("pickup", id, prop_path, _smoke_pickup_direction(player, prop), 0.0, Vector3.ZERO)
 	for frame in range(15):
 		await get_tree().physics_frame
@@ -1014,7 +1035,7 @@ func client_run_network_smoke(test_transform: Transform3D, prop_path: NodePath, 
 	await get_tree().process_frame
 	var held_bottom := prop.global_position.y + player._held_visual_bottom_offset(prop)
 	var expected_bottom := player.global_position.y + 1.08 + player.held_head_clearance
-	if prop.collision_layer != 0 or prop.collision_mask != 0 or absf(held_bottom - expected_bottom) > 0.02 or not held_preview.visible or held_preview.preview_mesh_count() == 0:
+	if prop.collision_layer != 0 or prop.collision_mask != 0 or absf(held_bottom - expected_bottom) > 0.02 or not player._held_pose_is_clear(prop, prop.global_transform) or not held_preview.visible or held_preview.preview_mesh_count() == 0:
 		push_error("Network smoke client did not present the collisionless overhead object and preview")
 		return
 	request_prop_action("fire_part", id, prop_path, Vector3.FORWARD, 0.5, Vector3(2, 4, 1))
@@ -1024,6 +1045,9 @@ func client_run_network_smoke(test_transform: Transform3D, prop_path: NodePath, 
 			break
 	if prop.remaining_parts() != initial_parts - 1:
 		push_error("Network smoke client picked up the prop but could not fire a component")
+		return
+	if not is_instance_valid(player.last_created_piece):
+		push_error("Network smoke client consumed a rack part without creating clear debris")
 		return
 	await get_tree().process_frame
 	await get_tree().process_frame
@@ -1039,6 +1063,12 @@ func client_run_network_smoke(test_transform: Transform3D, prop_path: NodePath, 
 	if player.held_object:
 		push_error("Network smoke client could not drop the authoritative prop before corpse test")
 		return
+	var player_horizontal := Vector2(player.global_position.x, player.global_position.z)
+	var prop_horizontal := Vector2(prop.global_position.x, prop.global_position.z)
+	if prop_horizontal.distance_to(player_horizontal) > 1.0 or prop.global_position.distance_to(pickup_position) < 1.0:
+		push_error("Network smoke returned a dropped rack toward its pickup position: pickup=%s player=%s drop=%s" % [pickup_position, player.global_position, prop.global_position])
+		return
+	print("Network smoke kept the full-height rack clear and dropped it at the player")
 	server_begin_repeat_pickup_smoke.rpc_id(1, prop_path)
 
 
@@ -1406,18 +1436,25 @@ func _validate_prop_action(action: String, player_id: int, path: NodePath, aim_d
 			return
 	charge = clampf(charge, 0.0, 1.0)
 	torque = torque.limit_length(25.0)
+	var action_transform := object.global_transform
 	if action in ["drop", "throw"]:
 		var release_transform: Variant = _find_clear_release_transform(object, player)
 		if release_transform == null:
 			return
-		object.global_transform = release_transform
+		action_transform = release_transform
+		object.global_transform = action_transform
 	var aim_point := object.global_position
 	if action in ["fire_part", "throw"]:
 		aim_point = _get_authoritative_aim_point(player_id, player, object, aim_direction)
+	if action == "fire_part":
+		var part_transform: Variant = _find_clear_part_release_transform(object, player, aim_point)
+		if part_transform == null:
+			return
+		action_transform = part_transform
 	if action == "pickup":
 		held_by_player[player_id] = object_key
 		holder_by_object[object_key] = player_id
-	prop_action_event.rpc(action, player_id, path, object.global_transform, aim_point, charge, torque)
+	prop_action_event.rpc(action, player_id, path, action_transform, aim_point, charge, torque)
 	var released := action in ["drop", "throw"] or (action == "fire_part" and player.held_object == null)
 	if released:
 		held_by_player.erase(player_id)
@@ -1445,7 +1482,7 @@ func prop_action_event(action: String, player_id: int, path: NodePath, action_tr
 			player.network_drop(path, action_transform)
 			audio.play_drop(action_transform.origin, material)
 		"fire_part":
-			player.network_fire_part(path, aim_point, charge, torque)
+			player.network_fire_part(path, action_transform, aim_point, charge, torque)
 			var piece := player.last_created_piece
 			if piece:
 				audio.play_launch(piece.global_position, _body_audio_material(piece), charge, gore)
@@ -1515,45 +1552,66 @@ func _has_pickup_line_of_sight(player: OfficePlayer, accepted: Transform3D, obje
 
 func _find_clear_release_transform(object: RigidBody3D, player: OfficePlayer) -> Variant:
 	var candidates: Array[Transform3D] = [object.global_transform]
-	var fallback: Transform3D = object.get_meta("held_safe_transform", object.global_transform)
-	candidates.append(fallback)
-	for height in [0.5, 1.0]:
-		var raised := object.global_transform
-		raised.origin += Vector3.UP * height
-		candidates.append(raised)
-	var toward_player := player.global_position - object.global_position
-	toward_player.y = 0.0
-	if toward_player.length_squared() < 0.001:
-		toward_player = Vector3.BACK
-	toward_player = toward_player.normalized()
-	var sideways := Vector3(-toward_player.z, 0, toward_player.x)
-	for distance in [0.2, 0.45, 0.75, 1.1, 1.5]:
-		var candidate := object.global_transform
-		candidate.origin += toward_player * distance
-		candidates.append(candidate)
-		candidate.origin += Vector3.UP * 0.35
-		candidates.append(candidate)
-		candidate.origin += Vector3.UP * 0.5
-		candidates.append(candidate)
-	for distance in [0.5, 1.0]:
-		for sign_value in [-1.0, 1.0]:
+	for distance in [0.2, 0.45, 0.75]:
+		for direction in [Vector3.DOWN, -player.global_basis.z, player.global_basis.x, -player.global_basis.x]:
 			var candidate := object.global_transform
-			candidate.origin += sideways * distance * sign_value + Vector3.UP * 0.5
+			candidate.origin += direction * distance
 			candidates.append(candidate)
 	for candidate in candidates:
-		if _body_pose_is_clear(object, candidate, player):
+		var horizontal_offset := Vector2(candidate.origin.x - player.global_position.x, candidate.origin.z - player.global_position.z)
+		if horizontal_offset.length() <= 1.25 and _body_pose_is_clear(object, candidate, player):
+			return candidate
+	return null
+
+
+func _find_clear_part_release_transform(source: RigidBody3D, player: OfficePlayer, aim_point: Vector3) -> Variant:
+	if not source.has_method("next_part_descriptor"):
+		return null
+	var descriptor: Dictionary = source.next_part_descriptor()
+	if descriptor.is_empty():
+		return null
+	var shape := BoxShape3D.new()
+	shape.size = descriptor.get("size", Vector3.ONE)
+	var desired := source.global_transform * Transform3D(Basis.IDENTITY, descriptor.get("position", Vector3.ZERO))
+	var candidates: Array[Transform3D] = [desired]
+	for distance in [0.2, 0.4, 0.7, 1.0]:
+		var lowered := desired
+		lowered.origin += Vector3.DOWN * distance
+		candidates.append(lowered)
+	var direction := (aim_point - player.camera.global_position).normalized()
+	if direction.length_squared() < 0.9:
+		direction = -player.global_basis.z
+	var clearance := (shape.size as Vector3).length() * 0.5 + 0.65
+	for extra in [0.0, 0.35, 0.7]:
+		var forward := desired
+		forward.origin = player.camera.global_position + direction * (clearance + extra)
+		candidates.append(forward)
+		for side in [-0.45, 0.45]:
+			var offset := forward
+			offset.origin += player.global_basis.x * side
+			candidates.append(offset)
+	for candidate in candidates:
+		var query := PhysicsShapeQueryParameters3D.new()
+		query.shape = shape
+		query.transform = candidate
+		query.collision_mask = 7
+		query.collide_with_areas = false
+		query.collide_with_bodies = true
+		query.exclude = [source.get_rid()]
+		if get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty():
 			return candidate
 	return null
 
 
 func _body_pose_is_clear(body: RigidBody3D, pose: Transform3D, excluded_player: CollisionObject3D = null) -> bool:
+	var inverse_body := body.global_transform.affine_inverse()
 	for node in body.find_children("*", "CollisionShape3D", true, false):
 		var collision := node as CollisionShape3D
 		if not collision or collision.disabled or not collision.shape:
 			continue
 		var query := PhysicsShapeQueryParameters3D.new()
 		query.shape = collision.shape
-		query.transform = pose * collision.transform
+		query.transform = pose * inverse_body * collision.global_transform
 		query.collision_mask = 15
 		query.collide_with_areas = false
 		query.collide_with_bodies = true
@@ -1759,8 +1817,6 @@ func _release_player_object(player_id: int) -> void:
 		var release_transform: Variant = _find_clear_release_transform(object, player)
 		if release_transform != null:
 			object.global_transform = release_transform
-		else:
-			object.global_transform = object.get_meta("held_safe_transform", object.global_transform)
 		prop_action_event.rpc("drop", player_id, object.get_path(), object.global_transform, object.global_position, 0.0, Vector3.ZERO)
 		_broadcast_rigid_transition(object)
 	elif player:

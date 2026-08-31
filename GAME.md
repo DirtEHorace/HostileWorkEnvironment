@@ -29,9 +29,9 @@ The tone is mundane corporate life colliding with exaggerated physical chaos. A 
 | Hold and release left mouse | Charge and fire the next component |
 | `Esc` | Release the mouse cursor |
 
-Every intact prop has ammunition equal to its visible component count. Components fire in a consistent order defined by that prop. Pickupable objects under the local crosshair receive an amber emissive tint without changing their replicated state or source materials. The collisionless assembly is carried above the player's head, passes through the environment while held, and remains there as parts disappear. A rotating bottom-right HUD preview shows its identity and remaining pieces. The final shot consumes the empty parent. Loose components can be picked up and thrown once more. Heavy parts fly more slowly but carry more impact energy.
+Every intact prop has ammunition equal to its visible component count. Components fire in a consistent order defined by that prop. Pickupable objects under the local crosshair receive an amber emissive tint without changing their replicated state or source materials. The collisionless assembly is carried above the player's head and rotates to a clear full-size pose when overhead space is constrained. It remains there as parts disappear. A rotating bottom-right HUD preview shows its identity and remaining pieces. The final shot consumes the empty parent. Loose components can be picked up and thrown once more. Heavy parts fly more slowly but carry more impact energy.
 
-Shots use an authoritative ray through the center crosshair. Because components originate at different points on a held object, each projectile converges from its actual spawn position toward the raycast target instead of traveling on a parallel offset path.
+Shots use an authoritative ray through the center crosshair. Because components originate at different points on a held object, each projectile converges from its server-approved clear spawn position toward the raycast target instead of traveling on a parallel offset path.
 
 Eliminated players leave a persistent six-part body at their authoritative death position while the live player respawns. Bodies retain a small capped impact kick but cannot be relocated to a distant spawn by clearance fallback. Bodies use both legs, both arms, the head, and the torso as ammunition. Fired body parts belong to the current thrower for damage and elimination credit, regardless of whose body supplied them.
 
@@ -100,7 +100,7 @@ The direct-IP prototype has no matchmaking, NAT traversal, accounts, or reconnec
 
 The server owns the match clock and periodically corrects every client. Only the server can end a round or start the next one. The results screen shows one uninterrupted 17-second next-match countdown: 12 seconds of leaderboard recap followed by the five-second reset countdown. All connected players remain in the session while the office is rebuilt, and the next match starts automatically at zero.
 
-Every armed object impact against an enemy causes at least the configured minimum damage. Damage is applied once per victim per throw; picking up and throwing the same debris again resets that hit record. There is no post-spawn damage immunity.
+Every armed object moving at impact speed against an enemy causes at least the configured minimum damage. Resting objects disarm and cannot hurt players who run into or push them. Damage is applied once per victim per throw; picking up and throwing the same debris again resets that hit record. There is no post-spawn damage immunity.
 
 Projectile damage uses mass, speed, and a per-piece multiplier. Thin metal parts and compact office equipment are intentionally more dangerous than soft cushions and plant leaves.
 

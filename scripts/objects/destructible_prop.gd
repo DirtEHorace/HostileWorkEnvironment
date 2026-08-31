@@ -1,6 +1,8 @@
 class_name DestructibleProp
 extends RigidBody3D
 
+const MIN_DAMAGE_SPEED := 2.0
+
 @export var display_name := "Office Prop"
 @export var starts_frozen := true
 @export var throw_damage_multiplier := 1.0
@@ -15,6 +17,8 @@ var last_impact_audio_at := 0
 
 
 func _physics_process(_delta: float) -> void:
+	if thrown_by != 0 and sleeping:
+		_disarm()
 	previous_velocity = linear_velocity
 
 
@@ -103,6 +107,13 @@ func next_part_mass() -> float:
 	return _part_mass(_parts.back()["size"])
 
 
+func next_part_descriptor() -> Dictionary:
+	if _parts.is_empty():
+		return {}
+	var part: Dictionary = _parts.back()
+	return {"position": part["position"], "size": part["size"]}
+
+
 func next_part_audio_material() -> String:
 	return str(_parts.back()["audio_material"]) if not _parts.is_empty() else audio_material
 
@@ -140,9 +151,7 @@ func arm(peer_id: int) -> void:
 
 
 func begin_hold() -> void:
-	thrown_by = 0
-	armed_at = 0
-	hit_players.clear()
+	_disarm()
 	previous_velocity = Vector3.ZERO
 	sleeping = true
 
@@ -186,12 +195,22 @@ func try_hit_player(body: Node) -> void:
 	var victim_id := int(body.get("peer_id"))
 	if victim_id == thrown_by or hit_players.has(victim_id):
 		return
-	var impact_velocity := previous_velocity if previous_velocity.length_squared() > linear_velocity.length_squared() else linear_velocity
+	# Ignore velocity imparted by the player during this contact. Only an
+	# already-moving thrown prop is allowed to deal damage.
+	var impact_velocity := previous_velocity
+	if impact_velocity.length() < MIN_DAMAGE_SPEED:
+		return
 	var direction := impact_velocity.normalized()
 	if direction.length_squared() < 0.001 and body is Node3D:
 		direction = ((body as Node3D).global_position - global_position).normalized()
 	if body.take_projectile_hit(thrown_by, clampf(mass * impact_velocity.length() * throw_damage_multiplier, 8.0, 75.0), direction, self):
 		hit_players[victim_id] = true
+
+
+func _disarm() -> void:
+	thrown_by = 0
+	armed_at = 0
+	hit_players.clear()
 
 
 func _recalculate_mass() -> void:
