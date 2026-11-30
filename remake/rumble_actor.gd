@@ -1,0 +1,532 @@
+class_name RumbleActor
+extends Node3D
+## Main owns input, snapshots, damage, and respawning; this node drives physics motors.
+
+const WeaponCatalog = preload("res://remake/weapon_catalog.gd")
+const WALK_SPEED := 5.2
+const RUN_SPEED := 8.2
+const ActiveRagdoll = preload("res://remake/active_ragdoll.gd")
+
+var actor_id: int = 0
+var nickname: String = ""
+var is_bot: bool = false
+var is_local: bool = false
+var health: float = 100.0
+var score: int = 0
+var deaths: int = 0
+var weapon_kind: String = ""
+var remaining_parts: PackedStringArray = PackedStringArray()
+var ammo: int:
+	get:
+		return remaining_parts.size()
+var protected_until: float = 0.0
+var counter_until: float = 0.0
+var dead_until: float = 0.0
+var aim_yaw: float = 0.0
+var aim_pitch: float = 0.0
+var camera: Camera3D
+var motor_enabled: bool = true
+var simulation_enabled: bool = true:
+	set(value):
+		simulation_enabled = value
+		_simulation_explicit = true
+		if is_instance_valid(_rig):
+			_rig.set_authoritative(value)
+var velocity: Vector3:
+	get:
+		return _rig.bodies[0].linear_velocity if is_instance_valid(_rig) else Vector3.ZERO
+	set(value):
+		if is_instance_valid(_rig) and not _rig.bodies.is_empty():
+			_rig.bodies[0].linear_velocity = value
+var _simulation_explicit := false
+var _rig: ActiveRagdoll
+var _motor_input: Dictionary = {}
+var _camera_position := Vector3.ZERO
+
+var _avatar: Node3D
+var _head: Node3D
+var _arms: Array[Node3D] = []
+var _legs: Array[Node3D] = []
+var _view: Node3D
+var _world_carry: Node3D
+var _view_carry: Node3D
+var _nameplate: Label3D
+var _protection_ring: MeshInstance3D
+var _component_roots: Array[Dictionary] = []
+var _charge_material: StandardMaterial3D
+var _highlighted_component: String = ""
+var _phase: float = 0.0
+var _action: String = ""
+var _action_left: float = 0.0
+var _action_duration: float = 0.38
+var _charge_elapsed: float = 0.0
+var _charge_pose: float = 0.0
+var _impact: float = 0.0
+var _jump_held: bool = false
+var _settings_clock: float = 0.0
+var _base_fov: float = 78.0
+var _reduced_motion: bool = false
+
+
+func _ready() -> void:
+	if not _simulation_explicit:
+		simulation_enabled = multiplayer.is_server()
+	rotation.y = aim_yaw
+	_build_avatar()
+	_rig = ActiveRagdoll.new()
+	add_child(_rig)
+	_rig.build(self, simulation_enabled)
+	_bind_physical_art()
+	_camera_position = global_position + Vector3.UP * 1.53
+	camera = Camera3D.new()
+	camera.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	camera.position.y = 1.53
+	camera.near = 0.035
+	camera.fov = _base_fov
+	add_child(camera)
+	if is_local:
+		camera.make_current()
+	_view = Node3D.new()
+	camera.add_child(_view)
+	var shirt := _material(Color.from_hsv(fposmod(float(actor_id) * 0.173, 1.0), 0.43, 0.76))
+	var skin := _material(Color(0.82, 0.59, 0.40))
+	for side: float in [-1.0, 1.0]:
+		var sleeve := _rounded(_view, Vector3(0.24 + side * 0.14, -0.36, -0.61), Vector3(0.095, 0.105, 0.40), shirt)
+		sleeve.rotation = Vector3(-0.35, side * 0.18, -side * 0.12)
+		_rounded(_view, Vector3(0.24 + side * 0.13, -0.30, -0.79), Vector3(0.08, 0.085, 0.10), skin)
+	_view_carry = Node3D.new()
+	_view_carry.position = Vector3(0.24, -0.18, -0.84)
+	_view.add_child(_view_carry)
+	set_weapon(weapon_kind, remaining_parts)
+	rotation.y = aim_yaw
+	camera.rotation.x = aim_pitch
+	_update_settings()
+	_update_visibility()
+
+
+func simulate(delta: float, input: Dictionary) -> void:
+	if delta <= 0.0 or not is_inside_tree():
+		return
+	aim_yaw = float(input.get("yaw", aim_yaw))
+	aim_pitch = clampf(float(input.get("pitch", aim_pitch)), -1.45, 1.45)
+	rotation.y = aim_yaw
+	if is_instance_valid(camera):
+		camera.rotation.x = aim_pitch
+	if simulation_enabled:
+		_motor_input = input.duplicate()
+
+
+func _physics_process(delta: float) -> void:
+	if simulation_enabled:
+		var move: Vector2 = _motor_input.get("move", Vector2.ZERO)
+		move = move.limit_length()
+		var wish := Basis(Vector3.UP, aim_yaw) * Vector3(move.x, 0, move.y)
+		wish *= RUN_SPEED if bool(_motor_input.get("sprint", false)) else WALK_SPEED
+		var brace := bool(_motor_input.get("slide", false))
+		if brace:
+			wish *= 0.45
+		var jump: bool = _motor_input.get("jump", false)
+		_rig.step(delta, wish, aim_yaw, jump and not _jump_held, motor_enabled and health > 0.0 and dead_until <= Time.get_ticks_msec() * 0.001, brace)
+		_jump_held = jump
+	else:
+		# Replica floor queries serve UI/bots only; no client forces or integration.
+		_rig.step(delta, Vector3.ZERO, aim_yaw, false, false)
+	_sync_root()
+
+
+func _sync_root() -> void:
+	global_position = _rig.bodies[0].global_position - Vector3.UP * ActiveRagdoll.PELVIS_HEIGHT
+	rotation.y = aim_yaw
+
+
+func collision_rids() -> Array[RID]:
+	return _rig.collision_rids() if is_instance_valid(_rig) else []
+
+
+func is_on_floor() -> bool:
+	return is_instance_valid(_rig) and _rig.grounded
+
+
+func test_motion(motion: Vector3) -> bool:
+	if not is_inside_tree() or not motion.is_finite():
+		return false
+	var shape := CapsuleShape3D.new()
+	shape.radius = 0.34
+	shape.height = 1.6
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = shape
+	query.transform = Transform3D(Basis.IDENTITY, global_position + Vector3.UP * 0.86)
+	query.motion = motion
+	query.collision_mask = 1 | 2 | 4 | 8
+	query.exclude = collision_rids()
+	return get_world_3d().direct_space_state.cast_motion(query)[0] < 1.0
+
+
+func apply_impulse(impulse: Vector3, at: Vector3 = Vector3.INF) -> void:
+	if simulation_enabled and is_instance_valid(_rig) and impulse.is_finite():
+		_rig.impulse(impulse, at)
+
+
+func capture_physics() -> Array:
+	return _rig.capture() if is_instance_valid(_rig) else []
+
+
+func apply_physics(states: Array, snap: bool = false) -> void:
+	if not simulation_enabled and is_instance_valid(_rig):
+		_rig.receive(states, snap)
+		if snap:
+			_sync_root()
+
+
+func get_aim_direction() -> Vector3:
+	return (Basis(Vector3.UP, aim_yaw) * Basis(Vector3.RIGHT, aim_pitch) * Vector3.FORWARD).normalized()
+
+
+func set_pose(pos: Vector3, yaw: float, pitch: float) -> void:
+	global_position = pos
+	aim_yaw = yaw
+	aim_pitch = clampf(pitch, -1.45, 1.45)
+	rotation.y = aim_yaw
+	if is_instance_valid(_rig):
+		_rig.teleport(pos, yaw)
+	_camera_position = pos + Vector3.UP * 1.53
+	if is_instance_valid(camera):
+		camera.rotation = Vector3(aim_pitch, 0.0, 0.0)
+	reset_physics_interpolation()
+
+
+func reset_at(pos: Vector3) -> void:
+	health = 100.0
+	motor_enabled = true
+	_motor_input.clear()
+	dead_until = 0.0
+	protected_until = 0.0
+	counter_until = 0.0
+	velocity = Vector3.ZERO
+	_jump_held = false
+	_action_left = 0.0
+	_action = ""
+	_charge_elapsed = 0.0
+	_charge_pose = 0.0
+	remove_meta("charging")
+	remove_meta("charge_progress")
+	_impact = 0.0
+	_phase = 0.0
+	set_pose(pos, aim_yaw, 0.0)
+	if is_instance_valid(_avatar):
+		_update_visibility()
+
+
+func set_weapon(kind: String, remaining: Variant = null) -> void:
+	assert(remaining == null or remaining is PackedStringArray, "Weapon parts must be explicit component IDs")
+	var next_parts: PackedStringArray = WeaponCatalog.component_ids(kind) if remaining == null and not kind.is_empty() else PackedStringArray()
+	if remaining is PackedStringArray and not kind.is_empty():
+		next_parts = remaining.duplicate()
+	var changed := weapon_kind != kind
+	# Snapshots own removal; fire events only pose the hands, regardless of arrival order.
+	if not changed or (kind.is_empty() and remaining_parts.size() == 1):
+		for id: String in remaining_parts:
+			if not next_parts.has(id):
+				_detach_component(id)
+	weapon_kind = kind
+	remaining_parts = next_parts
+	if not is_instance_valid(_view_carry):
+		return
+	if not changed and (_view_carry.get_child_count() > 0 or kind.is_empty()):
+		_update_component_visuals()
+		return
+	_component_roots.clear()
+	_highlighted_component = ""
+	# Authored fronts face -Z; turn them back toward the local camera, not the target.
+	_view_carry.rotation = Vector3(-0.20, PI - 0.35, 0.06)
+	match kind:
+		"phone", "keyboard":
+			_view_carry.rotation = Vector3(-0.65, PI - 0.20, 0.06)
+		"desk", "table", "sink", "bin":
+			_view_carry.rotation = Vector3(-0.35, PI - 0.35, 0.06)
+	for mount: Node3D in [_world_carry, _view_carry]:
+		for child: Node in mount.get_children():
+			mount.remove_child(child)
+			child.queue_free()
+		if kind.is_empty():
+			continue
+		var model: Node3D = WeaponCatalog.make_model(kind)
+		if model == null:
+			continue
+		mount.add_child(model)
+		var bounds: AABB = WeaponCatalog.assembly_bounds(kind, WeaponCatalog.component_ids(kind))
+		var longest := maxf(bounds.size.x, maxf(bounds.size.y, bounds.size.z))
+		if longest > 0.001:
+			var fit := (0.46 if mount == _view_carry else 0.58) / longest
+			model.scale *= fit
+			model.position = model.position * fit - bounds.get_center() * fit
+		var roots: Dictionary = {}
+		for part: Node in model.find_children("*", "Node3D", true, false):
+			if part.has_meta("component_id"):
+				roots[String(part.get_meta("component_id"))] = part
+		_component_roots.append(roots)
+	_update_component_visuals()
+
+
+func get_next_component_name() -> String:
+	return remaining_parts[0] if not remaining_parts.is_empty() else ""
+
+
+func _update_component_visuals() -> void:
+	for roots: Dictionary in _component_roots:
+		for id: String in roots:
+			roots[id].visible = remaining_parts.has(id)
+
+
+func _highlight_component(id: String, charging: bool = false) -> void:
+	if _charge_material == null:
+		_charge_material = _material(Color(1.0, 0.64, 0.16, 0.08))
+		_charge_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_charge_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_charge_material.albedo_color.a = 0.32 if charging else 0.08
+	if id == _highlighted_component:
+		return
+	_highlighted_component = id
+	for roots: Dictionary in _component_roots:
+		for component_id: String in roots:
+			var root: Node3D = roots[component_id]
+			var meshes: Array[Node] = root.find_children("*", "MeshInstance3D", true, false)
+			if root is MeshInstance3D:
+				meshes.append(root)
+			for mesh: MeshInstance3D in meshes:
+				# Instance overlays never change the catalog's shared mesh materials.
+				mesh.material_overlay = _charge_material if component_id == id else null
+
+
+func _detach_component(id: String) -> void:
+	if bool(get_meta("physical_hold", false)) or not is_local or _component_roots.size() < 2 or not _component_roots[1].has(id):
+		return
+	var root: Node3D = _component_roots[1][id]
+	if not root.visible:
+		return
+	var outgoing := root.duplicate() as Node3D
+	_view.add_child(outgoing)
+	outgoing.global_transform = root.global_transform
+	for node: Node in outgoing.find_children("*", "CollisionObject3D", true, false):
+		node.queue_free()
+	var tween := outgoing.create_tween()
+	tween.set_parallel(true)
+	tween.tween_property(outgoing, "position", outgoing.position + Vector3(0.12, 0.045, -0.42), 0.08)
+	tween.tween_property(outgoing, "rotation", outgoing.rotation + Vector3(0.2, 0.3, -0.15), 0.08)
+	tween.chain().tween_callback(outgoing.queue_free)
+
+
+func animate_action(kind: String) -> void:
+	_action = kind
+	match kind:
+		"charge":
+			_charge_elapsed = 0.0
+			_action_duration = 0.0
+		"fire", "throw": _action_duration = 0.26
+		"shove": _action_duration = 0.32
+		"counter": _action_duration = 0.42
+		_: _action_duration = 0.0
+	_action_left = _action_duration
+
+
+func impact_feedback(strength: float) -> void:
+	_impact = clampf(_impact + maxf(strength, 0.0), 0.0, 1.0)
+
+
+func _process(delta: float) -> void:
+	if not simulation_enabled:
+		_rig.interpolate(1.0 - exp(-delta * 18.0))
+		_sync_root()
+	_update_visibility()
+	_settings_clock -= delta
+	if is_local and _settings_clock <= 0.0:
+		_update_settings()
+		_settings_clock = 0.35
+	_action_left = maxf(0.0, _action_left - delta)
+	_impact = move_toward(_impact, 0.0, delta * 3.5)
+	var speed := Vector2(velocity.x, velocity.z).length()
+	_phase = fposmod(_phase + delta * (3.0 + speed * 1.7), TAU)
+	var stride := clampf(speed / RUN_SPEED, 0.0, 1.0)
+	var wave := sin(_phase) * stride
+	var action := sin((1.0 - _action_left / _action_duration) * PI) if _action_left > 0.0 else 0.0
+	# Metadata is authoritative when present; charge events also work before main wires it.
+	var charging := bool(get_meta("charging", false)) if has_meta("charging") else _action == "charge"
+	charging = charging and health > 0.0 and dead_until <= Time.get_ticks_msec() * 0.001
+	_highlight_component(get_next_component_name(), charging)
+	_charge_elapsed = _charge_elapsed + delta if charging else 0.0
+	var progress := clampf(float(get_meta("charge_progress", _charge_elapsed / 0.8)), 0.0, 1.0)
+	var charge_target := 0.4 + 0.6 * progress if charging else 0.0
+	_charge_pose = lerpf(_charge_pose, charge_target, 1.0 - exp(-delta * 14.0))
+	var fire := action if _action in ["fire", "throw"] else 0.0
+	var shove := action if _action == "shove" else 0.0
+	var countering := counter_until > Time.get_ticks_msec() * 0.001 or (_action == "counter" and _action_left > 0.0)
+	var motion := 0.0 if _reduced_motion else 1.0
+	_camera_position = _camera_position.lerp(_rig.bodies[2].global_position + Vector3.UP * 0.05, 1.0 - exp(-delta * 16.0))
+	camera.global_position = _camera_position
+	# Feedback never modifies authoritative aim, and settles to the exact aim pose.
+	camera.rotation = Vector3(aim_pitch, 0.0, sin(_impact * 15.0) * _impact * 0.025 * motion)
+	camera.fov = lerpf(camera.fov, clampf(_base_fov + maxf(speed - WALK_SPEED, 0.0) * 1.1 * motion, 60.0, 120.0), 1.0 - exp(-delta * 8.0))
+	_view.position = Vector3(wave * 0.012, absf(cos(_phase)) * stride * 0.012, _impact * 0.045) * motion
+	_view.rotation = Vector3(0.0, 0.0, wave * 0.015 * motion)
+	# Keep readable held poses with reduced motion, without shake or camera aim changes.
+	var gesture := 0.35 if _reduced_motion else 1.0
+	_view.position += (Vector3(0.045, 0.015, 0.025) * _charge_pose + Vector3(-0.035, 0.025, -0.10) * fire + Vector3(-0.075, 0.015, -0.15) * shove) * gesture
+	_view.rotation += (Vector3(0.18, -0.22, -0.16) * _charge_pose + Vector3(-0.16, 0.12, 0.08) * fire + Vector3(-0.06, 0.0, -0.08) * shove) * gesture
+	if countering:
+		_view.position += Vector3(-0.07, 0.055, 0.015) * gesture
+		_view.rotation += Vector3(-0.12, 0.0, 0.28) * gesture
+	var size := get_viewport().get_visible_rect().size
+	var aspect := size.x / maxf(size.y, 1.0)
+	# The compact HUD occupies the bottom corners; lift the silhouette above it.
+	var compact := clampf((1.65 - aspect) / 0.32, 0.0, 1.0)
+	_view.position.y += 0.22 * compact
+	_view.rotation.x += 0.18 * compact
+	# Gestures pivot at the grip, not at the camera where yaw sweeps the prop offscreen.
+	_view.position += _view_carry.position - _view.basis * _view_carry.position
+	# Move the whole grip in depth: uniform scaling about the camera cannot change framing.
+	var distance_factor := maxf(0.95, tan(deg_to_rad(39.0)) / tan(deg_to_rad(camera.fov * 0.5)))
+	distance_factor *= maxf(1.0, 1.25 / maxf(aspect, 0.1))
+	_view.position.z -= 0.84 * (distance_factor - 1.0)
+
+
+func _update_visibility() -> void:
+	var alive := health > 0.0 and dead_until <= Time.get_ticks_msec() * 0.001
+	_avatar.visible = not is_local or not alive
+	for body: RigidBody3D in _rig.bodies:
+		for child: Node in body.get_children():
+			if child is Node3D and not child is CollisionShape3D:
+				child.visible = not is_local or not alive
+	_view.visible = alive and is_local
+	_world_carry.visible = alive and not is_local and not bool(get_meta("physical_hold", false))
+	_view_carry.visible = alive and not bool(get_meta("physical_hold", false))
+	_nameplate.visible = alive and not is_local
+	_nameplate.text = nickname
+	_protection_ring.visible = alive and protected_until > Time.get_ticks_msec() * 0.001
+	# The same collidable rig remains visible during KO; main owns respawn timing.
+
+
+func _update_settings() -> void:
+	var menu := get_tree().get_first_node_in_group("session_menu")
+	if menu == null:
+		return
+	var settings: Variant = menu.get("settings")
+	if settings is Dictionary:
+		_base_fov = clampf(float(settings.get("fov", 78.0)), 60.0, 110.0)
+		_reduced_motion = bool(settings.get("reduced_motion", false))
+
+
+func _build_avatar() -> void:
+	_avatar = Node3D.new()
+	add_child(_avatar)
+	var shirt := _material(Color.from_hsv(fposmod(float(actor_id) * 0.173, 1.0), 0.43, 0.76))
+	var pants := _material(Color(0.10, 0.14, 0.21))
+	var skin := _material(Color(0.82, 0.59, 0.40))
+	var dark := _material(Color(0.035, 0.045, 0.055))
+	var white := _material(Color(0.95, 0.94, 0.84))
+	var accent := _material(Color(1.0, 0.53, 0.19))
+	_rounded(_avatar, Vector3(0, 1.02, 0), Vector3(0.58, 0.62, 0.34), shirt)
+	_rounded(_avatar, Vector3(0, 0.71, 0), Vector3(0.46, 0.19, 0.30), pants)
+	_rounded(_avatar, Vector3(0, 1.05, -0.185), Vector3(0.075, 0.33, 0.035), accent)
+	_rounded(_avatar, Vector3(0, 1.24, -0.19), Vector3(0.11, 0.09, 0.05), accent)
+	_rounded(_avatar, Vector3(0.18, 1.08, -0.19), Vector3(0.12, 0.17, 0.035), white)
+	_rounded(_avatar, Vector3(0.18, 1.11, -0.213), Vector3(0.065, 0.05, 0.01), shirt)
+	_head = Node3D.new()
+	_head.position.y = 1.40
+	_avatar.add_child(_head)
+	_rounded(_head, Vector3(0, 0.06, 0), Vector3(0.43, 0.43, 0.39), skin)
+	_rounded(_head, Vector3(0, 0.23, 0.015), Vector3(0.45, 0.12, 0.40), dark)
+	_rounded(_head, Vector3(0, 0.025, -0.215), Vector3(0.08, 0.10, 0.07), skin)
+	_rounded(_head, Vector3(0, -0.065, -0.196), Vector3(0.12, 0.025, 0.022), dark)
+	for side: float in [-1.0, 1.0]:
+		_rounded(_head, Vector3(side * 0.10, 0.09, -0.185), Vector3(0.11, 0.105, 0.045), white)
+		_rounded(_head, Vector3(side * 0.10, 0.085, -0.212), Vector3(0.045, 0.055, 0.018), dark)
+		var brow := _rounded(_head, Vector3(side * 0.10, 0.166, -0.197), Vector3(0.12, 0.028, 0.025), dark)
+		brow.rotation.z = side * 0.16
+		var arm := Node3D.new()
+		arm.position = Vector3(side * 0.35, 1.22, 0)
+		_avatar.add_child(arm)
+		_arms.append(arm)
+		_rounded(arm, Vector3(0, -0.19, 0), Vector3(0.18, 0.40, 0.21), shirt)
+		_rounded(arm, Vector3(0, -0.43, 0), Vector3(0.16, 0.18, 0.18), skin)
+		var leg := Node3D.new()
+		leg.position = Vector3(side * 0.145, 0.72, 0)
+		_avatar.add_child(leg)
+		_legs.append(leg)
+		_rounded(leg, Vector3(0, -0.29, 0), Vector3(0.21, 0.58, 0.25), pants)
+		_rounded(leg, Vector3(0, -0.63, -0.055), Vector3(0.24, 0.17, 0.35), dark)
+	_world_carry = Node3D.new()
+	_world_carry.position = Vector3(0, -0.48, -0.13)
+	_arms[1].add_child(_world_carry)
+	_nameplate = Label3D.new()
+	_nameplate.position.y = 1.95
+	_nameplate.font_size = 32
+	_nameplate.pixel_size = 0.006
+	_nameplate.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_nameplate.modulate = Color(0.95, 0.94, 0.84)
+	add_child(_nameplate)
+	_protection_ring = MeshInstance3D.new()
+	var ring := TorusMesh.new()
+	ring.inner_radius = 0.43
+	ring.outer_radius = 0.46
+	ring.rings = 32
+	ring.ring_segments = 6
+	_protection_ring.mesh = ring
+	_protection_ring.position.y = 0.04
+	var protection := _material(Color(0.35, 0.72, 0.76) if is_local else Color(0.88, 0.64, 0.25))
+	protection.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_protection_ring.material_override = protection
+	_protection_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Normal depth testing, no emission or light: protection never shines through walls.
+	add_child(_protection_ring)
+
+
+func _bind_physical_art() -> void:
+	for child: Node in _avatar.get_children():
+		if child is MeshInstance3D:
+			child.reparent(_rig.bodies[0 if child.position.y < 0.85 else 1], true)
+	_head.reparent(_rig.bodies[2], true)
+	for i: int in range(2):
+		var arm := _arms[i]
+		var sleeve := arm.get_child(0) as MeshInstance3D
+		sleeve.position.y = -0.12
+		sleeve.scale.y = 0.27
+		for child: Node in arm.get_children():
+			child.reparent(_rig.bodies[3 + i * 2 + (1 if child.position.y < -0.3 else 0)], true)
+		var leg := _legs[i]
+		# Split the original trousers so the knee visibly articulates with its collider.
+		var trouser := leg.get_child(0) as MeshInstance3D
+		trouser.position.y = -0.16
+		trouser.scale.y = 0.32
+		var shin := trouser.duplicate() as MeshInstance3D
+		leg.add_child(shin)
+		shin.position.y = -0.49
+		for child: Node in leg.get_children():
+			child.reparent(_rig.bodies[7 + i * 2 + (1 if child.position.y < -0.3 else 0)], true)
+
+
+func _material(color: Color) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.albedo_color = color
+	material.roughness = 0.86
+	return material
+
+
+func _rounded(parent: Node3D, pos: Vector3, size: Vector3, material: Material) -> MeshInstance3D:
+	var mesh := SphereMesh.new()
+	mesh.radius = 0.5
+	mesh.height = 1.0
+	mesh.radial_segments = 12
+	mesh.rings = 6
+	var piece := MeshInstance3D.new()
+	piece.mesh = mesh
+	piece.material_override = material
+	piece.position = pos
+	piece.scale = size
+	parent.add_child(piece)
+	return piece
+
+
+func spawn_knockout(direction: Vector3) -> void:
+	if simulation_enabled:
+		motor_enabled = false
+		apply_impulse(direction.limit_length(1.0) * 45.0, _rig.bodies[1].global_position + Vector3.UP * 0.15)

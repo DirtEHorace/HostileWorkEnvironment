@@ -18,7 +18,7 @@ func setup(victim_name: String, color: Color) -> void:
 	display_name = "%s Body" % victim_name
 	player_color = color
 	starts_frozen = false
-	throw_damage_multiplier = 1.15
+	throw_damage_multiplier = 1.35
 
 
 func _build_parts() -> void:
@@ -28,8 +28,8 @@ func _build_parts() -> void:
 	blood_material = _material(Color(0.34, 0.005, 0.008), 0.82)
 
 	# Parts fire in reverse definition order: legs, arms, head, then torso.
-	add_box_part("Torso", Vector3(0, 0.08, 0), Vector3(0.72, 0.9, 0.38), clothing, 1.25)
-	add_box_part("Head", Vector3(0, 0.83, 0), Vector3(0.5, 0.5, 0.5), skin, 1.55)
+	add_box_part("Torso", Vector3(0, 0.08, 0), Vector3(0.72, 0.9, 0.38), clothing, 1.55)
+	add_box_part("Head", Vector3(0, 0.83, 0), Vector3(0.5, 0.5, 0.5), skin, 2.15)
 	add_box_part("LeftArm", Vector3(-0.48, 0.08, 0), Vector3(0.22, 0.82, 0.24), clothing, 1.35)
 	add_box_part("RightArm", Vector3(0.48, 0.08, 0), Vector3(0.22, 0.82, 0.24), clothing, 1.35)
 	add_box_part("LeftLeg", Vector3(-0.2, -0.48, 0), Vector3(0.28, 0.72, 0.3), clothing, 1.45)

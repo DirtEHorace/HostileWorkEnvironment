@@ -15,10 +15,14 @@ var glass_material: StandardMaterial3D
 var ceiling_material: StandardMaterial3D
 var stair_material: StandardMaterial3D
 var prop_serial := 0
+var blackout_active := false
+var sprinklers_active := false
 
 
 func _ready() -> void:
 	_build_map()
+	if "--smoke-map-layout" in OS.get_cmdline_user_args():
+		call_deferred("_smoke_break_room_routes")
 
 
 func reset_map() -> void:
@@ -26,6 +30,61 @@ func reset_map() -> void:
 		child.free()
 	prop_serial = 0
 	_build_map()
+
+
+func set_blackout(active: bool) -> void:
+	blackout_active = active
+	for child in get_children():
+		var fixture := child as OfficeProp
+		if fixture and fixture.kind == OfficeProp.Kind.FLUORESCENT_FIXTURE:
+			if active:
+				if not fixture.has_meta("pre_blackout_powered"):
+					fixture.set_meta("pre_blackout_powered", fixture.powered)
+				fixture.apply_network_state({"powered": false})
+			elif fixture.has_meta("pre_blackout_powered"):
+				var restore_power := bool(fixture.get_meta("pre_blackout_powered")) and fixture.remaining_parts() == 3 and fixture.freeze and fixture.collision_layer != 0
+				fixture.apply_network_state({"powered": restore_power})
+				fixture.remove_meta("pre_blackout_powered")
+		# Fixed stairwell lights stay on independently of office power.
+		elif child is WorldEnvironment:
+			var settings := (child as WorldEnvironment).environment
+			if settings:
+				settings.ambient_light_energy = 0.035 if active else 0.45
+				settings.background_color = Color(0.015, 0.018, 0.025) if active else Color(0.16, 0.17, 0.18)
+
+
+func set_sprinklers(active: bool) -> void:
+	sprinklers_active = active
+	var existing := get_node_or_null("ChaosSprinklers")
+	if existing:
+		existing.free()
+	if not active:
+		return
+	var root := Node3D.new()
+	root.name = "ChaosSprinklers"
+	add_child(root)
+	for floor_y in [0.0, SECOND_FLOOR_Y]:
+		for x in [-18.0, -6.0, 6.0, 18.0]:
+			for z in [-13.0, -5.0, 4.0, 13.0]:
+				var rain := GPUParticles3D.new()
+				rain.amount = 28
+				rain.lifetime = 1.0
+				rain.visibility_aabb = AABB(Vector3(-3, -3, -3), Vector3(6, 6, 6))
+				var process := ParticleProcessMaterial.new()
+				process.direction = Vector3.DOWN
+				process.spread = 18.0
+				process.initial_velocity_min = 4.0
+				process.initial_velocity_max = 7.0
+				process.gravity = Vector3(0, -3, 0)
+				process.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+				process.emission_box_extents = Vector3(3.0, 0.05, 3.0)
+				rain.process_material = process
+				var mesh := BoxMesh.new()
+				mesh.size = Vector3(0.018, 0.16, 0.018)
+				mesh.material = _material(Color(0.3, 0.72, 1.0, 0.72), 0.1)
+				rain.draw_pass_1 = mesh
+				rain.position = Vector3(x, floor_y + 3.05, z)
+				root.add_child(rain)
 
 
 func _build_map() -> void:
@@ -75,10 +134,12 @@ func _create_shell() -> void:
 
 func _create_rooms() -> void:
 	# South service rooms and reception entrances.
-	_wall_x("SouthBandLeft", -25, -5, 7)
+	_wall_x("SouthBandLeftA", -25, -20.5, 7)
+	_wall_x("SouthBandLeftB", -17.5, -5, 7)
 	_wall_x("SouthBandRightA", 5, 17.25, 7)
 	_wall_x("SouthBandRightB", 20.75, 25, 7)
-	_wall_z("BreakDivider", 7, 18, -13)
+	# The southeast exit opens behind the foot of the stairs, not under the ramp.
+	_wall_z("BreakDivider", 7, 15.4, -13)
 	_wall_z("BathroomDivider", 7, 18, 13)
 
 	# Conference rooms on both sides, with broad door gaps to prevent dead ends.
@@ -163,7 +224,44 @@ func _create_break_room() -> void:
 	_add_prop(OfficeProp.Kind.DESK, Vector3(-18.8, 0, 13), 0.0, "Break Table", Color(0.5, 0.38, 0.18))
 	for offset in [-2.0, 2.0]:
 		_add_prop(OfficeProp.Kind.CHAIR, Vector3(-18.8 + offset, 0, 14.2), PI, "Break Chair", Color(0.5, 0.18, 0.08))
-	_add_prop(OfficeProp.Kind.TRASH_BIN, Vector3(-14.2, 0, 16.8), 0.0, "Break Room Bin")
+	_add_prop(OfficeProp.Kind.TRASH_BIN, Vector3(-15.5, 0, 16.8), 0.0, "Break Room Bin")
+
+
+func _smoke_break_room_routes() -> void:
+	await get_tree().physics_frame
+	var capsule := CapsuleShape3D.new()
+	capsule.radius = 0.42
+	capsule.height = 1.7
+	# Sweep player clearance through each doorway and its furnished approaches.
+	var routes := [
+		[Vector3(-19, 0.9, 5.5), Vector3(-19, 0.9, 10.5)],
+		[Vector3(-14.2, 0.9, 14.5), Vector3(-14.2, 0.9, 17), Vector3(-9, 0.9, 17)],
+	]
+	for route_index in routes.size():
+		var route: Array = routes[route_index]
+		for index in range(route.size() - 1):
+			var query := PhysicsShapeQueryParameters3D.new()
+			query.shape = capsule
+			query.collision_mask = 5
+			query.transform = Transform3D(Basis.IDENTITY, route[index])
+			query.motion = route[index + 1] - route[index]
+			var space := get_world_3d().direct_space_state
+			if not space.intersect_shape(query, 1).is_empty() or space.cast_motion(query)[0] < 1.0:
+				push_error("Map layout smoke found break-room route %d blocked" % route_index)
+				get_tree().quit(1)
+				return
+	print("Map layout smoke validated two player-sized break-room routes")
+	set_blackout(true)
+	var fixed_light_count := 0
+	for child in get_children():
+		if child is OmniLight3D and child.visible and child.light_energy > 0.0:
+			fixed_light_count += 1
+	set_blackout(false)
+	if fixed_light_count != 4:
+		push_error("Map layout smoke expected four fixed stair lights during blackout")
+		get_tree().quit(1)
+		return
+	print("Map layout smoke preserved four fixed stair lights during blackout")
 
 
 func _create_bathrooms() -> void:

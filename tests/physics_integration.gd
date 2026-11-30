@@ -1,0 +1,278 @@
+extends SceneTree
+## Real main-loop acceptance; no per-frame transform writes or accelerated simulation.
+
+const Catalog = preload("res://remake/weapon_catalog.gd")
+var game: Node
+var failures := 0
+var checks := 0
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func check(value: bool, message: String) -> bool:
+	checks += 1
+	if not value:
+		failures += 1
+		push_error("Physics integration: " + message)
+	return value
+
+
+func wait_real(seconds: float) -> void:
+	var deadline := Time.get_ticks_msec() + int(seconds * 1000.0)
+	while Time.get_ticks_msec() < deadline:
+		await physics_frame
+	await process_frame
+
+
+func finish() -> void:
+	if is_instance_valid(game):
+		game.queue_free()
+		await process_frame
+	print("PHYSICS INTEGRATION: %s (%d checks, %d failures)" % ["PASS" if failures == 0 else "FAIL", checks, failures])
+	quit(0 if failures == 0 else 1)
+
+
+func box(at: Vector3, size: Vector3) -> StaticBody3D:
+	var body := StaticBody3D.new()
+	var collision := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = size
+	collision.shape = shape
+	body.add_child(collision)
+	body.position = at
+	game.add_child(body)
+	return body
+
+
+func _run() -> void:
+	var scene = load("res://remake/Rumble.tscn")
+	if not check(scene != null, "default game scene loads"):
+		await finish()
+		return
+	game = scene.instantiate()
+	root.add_child(game)
+	current_scene = game
+	var api_ok := true
+	for method in ["start_game", "perform_action", "_give_starter", "_drive_holds", "_release_hold", "_snapshot"]:
+		api_ok = check(game.has_method(method), "required Main helper " + method) and api_ok
+	if not api_ok:
+		await finish()
+		return
+	if not check(game.get("held_bodies") is Dictionary, "held_bodies is actor ID -> pickup ID dictionary"):
+		await finish()
+		return
+	await world_stability()
+	game.start_game()
+	# Keep Main's physics, timers, holds, projectiles, and respawn loop enabled.
+	# Only autonomous input is disabled for reproducible action fixtures.
+	for employee in game.actors.values():
+		employee.is_bot = false
+	game.phase = "running"
+	game.remaining = 120.0
+	if not check(game.actors.has(1) and game.actors.has(-1), "default session creates player and bots"):
+		await finish()
+		return
+	box(Vector3(0, 49.5, 0), Vector3(80, 1, 80))
+	var actor = game.actors[1]
+	var victim = game.actors[-1]
+	for employee in game.actors.values():
+		game._release_hold(employee.actor_id)
+		employee.set_weapon("")
+	actor.reset_at(Vector3(0, 50.05, 0))
+	victim.reset_at(Vector3(15, 50.05, 0))
+	await wait_real(0.3)
+	game._give_starter(actor)
+	var deadline := Time.get_ticks_msec() + 4000
+	while not game.held_bodies.has(1) and Time.get_ticks_msec() < deadline:
+		await wait_real(0.1)
+	check(game.held_bodies.has(1) and actor.weapon_kind == "chair", "clear-space starter becomes a physical chair within 4s")
+	var starter = game.pickups.get(game.held_bodies.get(1, -1))
+	game._release_hold(1)
+	actor.set_weapon("")
+	if is_instance_valid(starter):
+		starter.reset_home(Transform3D(Basis.IDENTITY, Vector3(30, 50.05, 20)), starter.remaining_parts)
+	await hold_and_fire(actor)
+	await debris_and_damage(actor, victim)
+	await knockout(actor, victim)
+	await finish()
+
+
+func world_stability() -> void:
+	check(game.pickups.size() == 277, "initial scene has exactly 277 authored world props, got %d" % game.pickups.size())
+	var identities := {}
+	for id in game.pickups:
+		var prop = game.pickups[id]
+		identities[id] = prop.get_instance_id()
+		check(prop is RigidBody3D and prop.simulation_enabled and not prop.freeze and prop.gravity_scale > 0.0,
+			"world prop %s is an authoritative gravity rigid" % id)
+	var initial: Dictionary = game._snapshot()
+	print("PHYSICS WORLD initial raw_snapshot_bytes=%d props=%d" % [var_to_bytes(initial).size(), game.pickups.size()])
+	var started := Time.get_ticks_msec()
+	var frames_before := Engine.get_physics_frames()
+	var max_speed := 0.0
+	var finite := true
+	var bounded := true
+	for sample in 30:
+		await wait_real(0.5)
+		for prop in game.pickups.values():
+			for body in [prop] + prop._bodies.values():
+				finite = finite and body.global_transform.is_finite() and body.linear_velocity.is_finite() and body.angular_velocity.is_finite()
+				bounded = bounded and body.global_position.y > -8.0 and body.global_position.length() < 200.0
+				max_speed = maxf(max_speed, body.linear_velocity.length())
+	var asleep := 0
+	var max_final_speed := 0.0
+	for id in identities:
+		var prop = game.pickups.get(id)
+		check(is_instance_valid(prop) and prop.get_instance_id() == identities[id], "world identity survives 15s: %s" % id)
+		if not is_instance_valid(prop):
+			continue
+		asleep += int(prop.sleeping)
+		max_final_speed = maxf(max_final_speed, prop.linear_velocity.length())
+	check(finite and bounded, "full world remains finite and inside arena bounds for 15s")
+	check(max_final_speed < 5.0, "settled world has no explosive motion: max %.3f m/s" % max_final_speed)
+	print("PHYSICS WORLD elapsed_ms=%d physics_ticks=%d sleeping=%d/277 peak_speed=%.3f final_speed=%.3f raw_snapshot_bytes=%d" % [
+		Time.get_ticks_msec() - started, Engine.get_physics_frames() - frames_before, asleep, max_speed, max_final_speed, var_to_bytes(game._snapshot()).size()])
+
+
+func hold_and_fire(actor: Node) -> void:
+	var prop: Node
+	for candidate in game.pickups.values():
+		if candidate.kind == "chair" and not candidate.dynamic_drop:
+			prop = candidate
+			break
+	if not check(prop != null, "authored chair fixture exists"):
+		return
+	var ids := Catalog.component_ids("chair")
+	prop.reset_home(Transform3D(Basis.IDENTITY, Vector3(0, 50.05, -1.6)), ids)
+	await wait_real(0.2)
+	var identity: int = prop.get_instance_id()
+	var pose: Transform3D = prop.global_transform
+	game.perform_action(1, "pickup", {"id": prop.pickup_id})
+	if not check(game.held_bodies.get(1, -1) == prop.pickup_id, "pickup registers the actual rigid identity"):
+		return
+	check(prop.global_transform.is_equal_approx(pose), "pickup does not teleport")
+	check(prop.visible and not prop.freeze and prop.holder_id == 1, "held pickup remains visible and simulated")
+	check(not actor._world_carry.visible and not actor._view_carry.visible, "no duplicate held meshes")
+	game._drive_holds(1.0 / Engine.physics_ticks_per_second)
+	check(prop.global_transform.is_equal_approx(pose), "Main hold driver applies forces, not transforms")
+	await wait_real(0.8)
+	pose = prop.global_transform
+	game.perform_action(1, "drop")
+	check(game.pickups.get(prop.pickup_id) == prop and prop.get_instance_id() == identity, "drop preserves same rigid body")
+	check(prop.remaining_parts == ids and actor.remaining_parts.is_empty(), "drop transfers exact parts")
+	check(prop.global_transform.is_equal_approx(pose) and not prop.freeze, "flat-floor drop does not teleport or freeze")
+	game.perform_action(1, "pickup", {"id": prop.pickup_id})
+	if not check(game.held_bodies.get(1, -1) == prop.pickup_id, "same body can be reacquired"):
+		return
+	# Explicit fixture reset, then only the live Main spring acts against this wall.
+	prop.reset_home(Transform3D(Basis.IDENTITY, Vector3(0, 50.3, -0.65)), ids)
+	prop.begin_hold(1, actor.collision_rids())
+	var wall := box(Vector3(0, 52, -1.3), Vector3(8, 4, 0.15))
+	await wait_real(1.2)
+	check(prop.global_position.z > -1.3, "blocked Main spring cannot teleport furniture through wall")
+	wall.free()
+	await wait_real(0.5)
+	for index in ids.size():
+		var deadline := Time.get_ticks_msec() + 2500
+		while game._now() < float(game.attack_ready.get(1, 0.0)) and Time.get_ticks_msec() < deadline:
+			await wait_real(0.05)
+		check(game._now() >= float(game.attack_ready.get(1, 0.0)), "fire recovery bounded")
+		var source: Transform3D = prop.component_world_transform(ids[index])
+		var bounds: AABB = Catalog.component("chair", ids[index]).bounds
+		var expected := Transform3D(source.basis, source * bounds.get_center())
+		var serial: int = game.projectile_serial + 1
+		game.perform_action(1, "charge")
+		game.perform_action(1, "fire")
+		if not check(game.projectiles.has(serial), "fire produces component " + ids[index]):
+			break
+		var shot = game.projectiles[serial]
+		check(shot.component_id == ids[index] and shot.global_transform.is_equal_approx(expected), "source component detaches at physical pose, not camera: " + ids[index])
+		check(prop.get_instance_id() == identity and prop.remaining_parts == ids.slice(index + 1), "same body loses exactly one component: " + ids[index])
+		if index + 1 < ids.size():
+			check(prop.visible and not prop.freeze and game.held_bodies.get(1, -1) == prop.pickup_id, "partial assembly stays physically held")
+		if index == 0:
+			pose = prop.global_transform
+			game.perform_action(1, "drop")
+			check(game.pickups.get(prop.pickup_id) == prop and prop.get_instance_id() == identity and prop.remaining_parts == ids.slice(1), "partial drop preserves same body and exact missing component")
+			check(prop.global_transform.is_equal_approx(pose) and not game.held_bodies.has(1), "partial drop releases in place")
+			game.perform_action(1, "pickup", {"id": prop.pickup_id})
+			if not check(game.held_bodies.get(1, -1) == prop.pickup_id and actor.remaining_parts == ids.slice(1), "partial reacquisition never restores fired component"):
+				break
+	check(actor.ammo == 0 and actor.remaining_parts.is_empty() and prop.remaining_parts.is_empty(), "full dismantling reaches zero without regenerated parts")
+	check(not game.held_bodies.has(1) and (not prop.visible or prop.is_queued_for_deletion()), "depletion releases hold and removes ghost geometry")
+
+
+func debris_and_damage(actor: Node, victim: Node) -> void:
+	game._release_hold(1)
+	actor.set_weapon("")
+	victim.protected_until = 0.0
+	var rids: Array[RID] = victim.collision_rids()
+	check(rids.size() == 11, "server victim has eleven collidable limbs")
+	game.projectile_serial += 1
+	var shot = game._spawn_shot(game.projectile_serial, 1, "chair", "seat", 0.0,
+		Transform3D(Basis.IDENTITY, Vector3(20, 51, 8)), Vector3.ZERO)
+	var serial: int = shot.projectile_id
+	var health: float = victim.health
+	# Deliver limb contacts through Main's real signal handler, including duplicates.
+	for limb in victim._rig.bodies:
+		game._shot_contact(shot, limb, limb.global_position, Vector3.UP)
+	check(is_equal_approx(victim.health, health - shot.damage), "one projectile damages same player only once across eleven limbs")
+	check(shot.has_hit(victim.actor_id), "Main records victim identity")
+	check(game.projectiles.get(serial) == shot and not shot.is_queued_for_deletion() and not shot.freeze,
+		"Main preserves physical projectile after hit")
+	if not is_instance_valid(shot) or shot.is_queued_for_deletion():
+		return
+	check(shot.life > 24.0 and shot.life <= 25.0, "hit does not shorten 25-second debris lifetime")
+	await wait_real(5.0)
+	if not check(is_instance_valid(shot) and game.projectiles.has(serial), "hit debris survives and settles for 5s"):
+		return
+	check(not shot.armed and not shot.freeze, "rest disarms debris without deleting physical body")
+	var pose: Transform3D = shot.global_transform
+	actor.reset_at(Vector3(pose.origin.x, 50.05, pose.origin.z + 1.5))
+	await wait_real(0.1)
+	pose = shot.global_transform
+	var existing: Array = game.pickups.keys()
+	game.perform_action(1, "pickup_piece", {"id": serial})
+	var recovered: Node
+	for id in game.pickups:
+		if id not in existing:
+			recovered = game.pickups[id]
+	check(not game.projectiles.has(serial), "pickup_piece consumes resting projectile identity")
+	if check(recovered != null, "pickup_piece creates one-component pickup"):
+		check(recovered.remaining_parts == PackedStringArray(["seat"]), "recovery retains exact single component")
+		var bounds: AABB = Catalog.component("chair", "seat").bounds
+		check((recovered.component_world_transform("seat") * bounds.get_center()).distance_to(pose.origin) < 0.001 and recovered.global_basis.is_equal_approx(pose.basis), "recovery preserves physical component world pose")
+	game.projectile_serial += 1
+	var timed = game._spawn_shot(game.projectile_serial, 1, "chair", "seat", 0.0,
+		Transform3D(Basis.IDENTITY, Vector3(-20, 51, 8)), Vector3.ZERO)
+	var timed_id: int = timed.projectile_id
+	await wait_real(23.0)
+	check(game.projectiles.has(timed_id), "contacted floor debris persists until near 25s, not first impact")
+	var deadline := Time.get_ticks_msec() + 4000
+	while game.projectiles.has(timed_id) and Time.get_ticks_msec() < deadline:
+		await wait_real(0.1)
+	check(not game.projectiles.has(timed_id), "Main cleans expired debris within bounded real physics time")
+
+
+func knockout(actor: Node, victim: Node) -> void:
+	victim.reset_at(Vector3(15, 50.05, 0))
+	victim.protected_until = 0.0
+	var identity: int = victim.get_instance_id()
+	var rids: Array[RID] = victim.collision_rids()
+	# Count actual bodies, including limbs outside actor's visual hierarchy.
+	var body_count := game.find_children("*", "RigidBody3D", true, false).size()
+	var started: float = game._now()
+	game._damage(victim, actor.actor_id, 1000.0, Vector3.RIGHT * 3.0, "chair")
+	check(victim.health == 0.0 and not victim.motor_enabled, "KO sets health zero and disables motors")
+	check(absf(victim.dead_until - started - 3.0) < 0.15, "Main KO duration is three seconds")
+	await wait_real(2.5)
+	check(victim.health == 0.0 and victim.collision_rids() == rids, "same rig remains physical throughout KO")
+	check(game.find_children("*", "RigidBody3D", true, false).size() <= body_count, "KO does not spawn duplicate ragdoll")
+	var deadline := Time.get_ticks_msec() + 2000
+	while victim.health <= 0.0 and Time.get_ticks_msec() < deadline:
+		await wait_real(0.05)
+	check(victim.health == 100.0 and victim.motor_enabled and victim.get_instance_id() == identity and victim.collision_rids() == rids, "Main respawn resets the same eleven bodies and restores motors")
+	for limb: Array in victim.capture_physics():
+		check(limb[0].is_finite() and limb[1].is_finite() and limb[2].is_finite(), "respawn body state finite")

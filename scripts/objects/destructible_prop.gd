@@ -67,6 +67,7 @@ func add_box_part(part_name: String, part_position: Vector3, part_size: Vector3,
 	add_child(collision)
 
 	_parts.append({
+		"index": index,
 		"name": part_name,
 		"position": part_position,
 		"size": part_size,
@@ -84,7 +85,8 @@ func release_next_part() -> RigidBody3D:
 
 	var part: Dictionary = _parts.pop_back()
 	var piece := ProjectilePiece.new()
-	piece.name = "%s_%s" % [name, part["name"]]
+	# Original build order survives late-join trimming and repeated part labels.
+	piece.name = "%s_%s_%d" % [name, part["name"], part["index"]]
 	get_parent().add_child(piece)
 	piece.global_transform = global_transform * Transform3D(Basis.IDENTITY, part["position"])
 	piece.reset_physics_interpolation()
@@ -156,11 +158,21 @@ func begin_hold() -> void:
 	sleeping = true
 
 
+func deflect(peer_id: int, direction: Vector3) -> void:
+	arm(peer_id)
+	if _is_rigid_simulation_authority():
+		freeze = false
+		sleeping = false
+		linear_velocity = direction.normalized() * maxf(12.0, previous_velocity.length() * 1.15)
+		angular_velocity += Vector3(4.0, 7.0, -5.0)
+
+
 func _on_body_entered(body: Node) -> void:
 	if body.has_method("take_projectile_hit"):
 		try_hit_player(body)
 	else:
 		_report_impact_audio(body)
+	_report_chaos_impact(body)
 	if _is_rigid_simulation_authority() and body is RigidBody3D and body.freeze and body.is_in_group("pickupable"):
 		body.freeze = false
 		if body.has_method("knock_loose"):
@@ -185,6 +197,20 @@ func _report_impact_audio(body: Node) -> void:
 	var game := get_tree().current_scene
 	if game.has_method("report_impact_audio"):
 		game.report_impact_audio(global_position, audio_material, clampf((speed - 2.0) / 12.0, 0.0, 1.0))
+
+
+func _report_chaos_impact(body: Node) -> void:
+	if not multiplayer.is_server():
+		return
+	var relative_velocity := previous_velocity
+	if body is RigidBody3D:
+		relative_velocity -= (body as RigidBody3D).linear_velocity
+	var speed := relative_velocity.length()
+	if speed < 4.0:
+		return
+	var game := get_tree().current_scene
+	if game.has_method("report_chaos_impact"):
+		game.report_chaos_impact(self, body, speed)
 
 
 func try_hit_player(body: Node) -> void:

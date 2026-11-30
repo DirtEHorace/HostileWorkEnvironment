@@ -107,11 +107,21 @@ func begin_hold() -> void:
 	sleeping = true
 
 
+func deflect(peer_id: int, direction: Vector3) -> void:
+	arm(peer_id)
+	if _is_rigid_simulation_authority():
+		freeze = false
+		sleeping = false
+		linear_velocity = direction.normalized() * maxf(15.0, previous_velocity.length() * 1.2)
+		angular_velocity += Vector3(6.0, 9.0, -7.0)
+
+
 func _on_body_entered(body: Node) -> void:
 	if body.has_method("take_projectile_hit"):
 		try_hit_player(body)
 	else:
 		_report_impact_audio(body)
+	_report_chaos_impact(body)
 	if _is_rigid_simulation_authority() and body is RigidBody3D and body.freeze and body.is_in_group("pickupable"):
 		body.freeze = false
 		if body.has_method("knock_loose"):
@@ -140,6 +150,20 @@ func _report_impact_audio(body: Node) -> void:
 	var game := get_tree().current_scene
 	if game.has_method("report_impact_audio"):
 		game.report_impact_audio(global_position, audio_material, clampf((speed - 2.0) / 12.0, 0.0, 1.0))
+
+
+func _report_chaos_impact(body: Node) -> void:
+	if not multiplayer.is_server():
+		return
+	var relative_velocity := previous_velocity
+	if body is RigidBody3D:
+		relative_velocity -= (body as RigidBody3D).linear_velocity
+	var speed := relative_velocity.length()
+	if speed < 4.0:
+		return
+	var game := get_tree().current_scene
+	if game.has_method("report_chaos_impact"):
+		game.report_chaos_impact(self, body, speed)
 
 
 func try_hit_player(body: Node) -> void:

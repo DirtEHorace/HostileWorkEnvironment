@@ -1,136 +1,133 @@
-# Hostile Work Environment
+# Office Rumble: Implemented Game Spec
 
-## High Concept
-
-Hostile Work Environment is a fast, comedic first-person office brawler for up to eight players. The office itself is the arsenal: grab furniture and equipment, then fire its component parts as projectiles.
-
-The tone is mundane corporate life colliding with exaggerated physical chaos. A chair is not one weapon; it is a seat, backrest, two arms, and four high-velocity chair legs waiting to happen.
+This document describes the current `res://remake/Rumble.tscn` implementation, not a production wishlist. The project targets Godot 4.7.1 with Forward+ and Jolt. See [README.md](README.md) for launch commands, controls, settings, and validation; [LEGACY_GAME.md](LEGACY_GAME.md) preserves the earlier game's design.
 
 ## Core Loop
 
-1. Sprint through the office looking for useful objects or vulnerable players.
-2. Grab any highlighted physical office prop.
-3. Charge and fire one of its component parts.
-4. Keep holding the stripped assembly and fire its remaining parts as ammunition.
-5. Reuse detached debris as another single-use projectile.
-6. Use eliminated players' bodies as six-shot component weapons.
-7. Score eliminations during a five-minute free-for-all match.
-8. Respawn and continue until the timer expires.
+1. Spawn with 100 health and a five-component Executive Chair.
+2. Force-walk, sprint, jump, and brace around the two-floor office.
+3. Grab a highlighted physical furnishing or recover disarmed debris with `E`.
+4. Tap attack to throw the next visible component, or hold and release to boost that same piece, reaching maximum charge at 0.9 seconds.
+5. Counter an incoming projectile or shove at close range, then score KOs and rearm.
+6. Respawn after a KO, review the standings, and continue into the next round automatically.
 
-## Controls
+The 23 catalog kinds are authored component assemblies. Each successful throw removes exactly the next component in recipe order from the physical assembly. A component may contain several meshes, such as a chair arm plus its support. Remaining component IDs, not an independent ammo counter, define inventory, geometry, collision, and replicated state. The actor/pickup `ammo` name is a getter-only alias for `remaining_parts.size()`. Fired pieces remain physical debris and can be recovered once disarmed.
 
-| Input | Action |
-| --- | --- |
-| `WASD` or arrow keys | Move |
-| `Shift` | Sprint |
-| `Space` | Jump |
-| Mouse | Look |
-| `E` | Grab or drop |
-| Hold and release left mouse | Charge and fire the next component |
-| `Esc` | Release the mouse cursor |
+## Physical Players
 
-Every intact prop has ammunition equal to its visible component count. Components fire in a consistent order defined by that prop. Pickupable objects under the local crosshair receive an amber emissive tint without changing their replicated state or source materials. The collisionless assembly is carried above the player's head and rotates to a clear full-size pose when overhead space is constrained. It remains there as parts disappear. A rotating bottom-right HUD preview shows its identity and remaining pieces. The final shot consumes the empty parent. Loose components can be picked up and thrown once more. Heavy parts fly more slowly but carry more impact energy.
+`RumbleActor` is a `Node3D`, not a `CharacterBody3D` controller. Its always-physical rig has eleven `RigidBody3D` limbs connected by ten limited `ConeTwistJoint3D` joints. Ground-support springs, inertia-scaled angular PD torque, and a force-driven walking motor balance and move it; jumps apply impulses. Limbs exclude each other from collision but collide with the office, furniture, projectiles, and other actors. Art follows those bodies.
 
-Shots use an authoritative ray through the center crosshair. Because components originate at different points on a held object, each projectile converges from its server-approved clear spawn position toward the raycast target instead of traveling on a parallel offset path.
-
-Eliminated players leave a persistent six-part body at their authoritative death position while the live player respawns. Bodies retain a small capped impact kick but cannot be relocated to a distant spawn by clearance fallback. Bodies use both legs, both arms, the head, and the torso as ammunition. Fired body parts belong to the current thrower for damage and elimination credit, regardless of whose body supplied them.
-
-## Office Building
-
-The current level is a fully enclosed two-story, 50 by 36 meter office designed for an eight-player match. Two staircases connect the floors so neither route becomes the only vertical choke point.
-
-The first floor contains:
-
-- Reception desk and waiting area
-- Eight-workstation central cubicle farm
-- Two conference rooms
-- Four private offices
-- Break room and kitchenette
-- Large accessible restroom with four stalls, toilets, sink counter, mirrors, and dispensers
-- Copy/supply room
-- Server room
-
-The second floor contains:
-
-- A central hallway connecting both stair landings
-- Four private offices
-- An open-plan workstation area
-- Two meeting rooms
-- A lounge, copy area, and additional storage props
-
-Eight spawn locations are split evenly between the floors. The inter-floor slab has dedicated stair openings, allowing players and projectiles to move between levels. A solid roof encloses the building.
-
-Wide room entrances, looping hallways, and two independent stair routes reduce dead ends. Furniture provides temporary cover without allowing players to destroy the permanent outer shell, floors, stairs, or roof.
-
-## Prop Families
-
-Props are procedural low-poly assemblies built from individually named physical parts. Each part is one round of ammunition and visibly disappears from the held assembly when fired. Current families include chairs, desks, reception desks, conference tables, monitors, keyboards, staplers, cabinets, cubicle walls, couches, plants, lamps, water coolers, coffee machines, microwaves, fridges, copy machines, server racks, bins, whiteboards, toilets, sinks, stall doors, mirrors, dispensers, fire extinguishers, and fluorescent ceiling fixtures.
-
-The 32 fluorescent fixtures are three-piece weapons made from two emissive glass tubes and a metal housing. Grabbing, stripping, or knocking a fixture loose permanently deenergizes its local light until the office resets for the next round. The four stairwell fill lights remain fixed to keep traversal readable.
-
-`DestructibleProp` owns the component queue and ammunition behavior. `OfficeProp` defines each recipe and therefore its firing order. `ProjectilePiece` represents fired reusable debris. New prop families should normally be added as another `OfficeProp.Kind` recipe rather than as a separate interaction implementation.
-
-## Multiplayer Model
-
-Matches use Godot ENet over UDP port `7777`.
-
-godot --headless --path . -- --dedicated-server --bind=0.0.0.0 --port=7777
-
-- A player can host a listen server for up to seven remote players, or a headless dedicated server can host up to eight remote players without reserving a local roster slot.
-- Dedicated servers wait for the first player registration before starting round one.
-- The authoritative server validates player movement, prop distance, exclusive held-object ownership, component-fire/drop/throw requests, projectile contacts, damage, scores, eliminations, and respawns.
-- Local movement is client-predicted and sent through bounded snapshots for responsiveness.
-- Prop actions are reliable events performed in the same deterministic map on every peer.
-- Only the server simulates gameplay rigid bodies. Ordered snapshot frames, midpoint clock synchronization, monotonic buffered playback, and per-body motion epochs prevent client replay across spawn, throw, sleep, and elimination transitions.
-
-The direct-IP prototype has no matchmaking, NAT traversal, accounts, or reconnect support. Dedicated deployment uses the same deterministic map and RPC paths as listen hosting while suppressing local UI, input, preview rendering, and audio playback. Clients keep frozen collision proxies and render rigid bodies from a server-snapshot buffer. Join-in-progress peers receive consumed prop counts, detached debris, current body states, and held ownership before incremental snapshots begin.
+`Ctrl` / controller B now means **BRACE**: movement target speed falls to 45%, while angular balance and stagger recovery strength increase. It is not the timed projectile counter. The old `slide` input action and saved rebinding identity remain. KO sets `motor_enabled = false`; the same collidable bodies fall for three seconds, then reset with motors enabled. There is no separately spawned corpse or corpse weapon.
 
 ## Match Rules
 
-- Mode: timed free-for-all
-- Duration: five minutes
-- Players: one to eight
-- Health: 100
-- Score: one point per elimination
-- Respawn: immediate at a distributed spawn point
-- Jump height: 1.25 meters with coyote time and input buffering
-- Results recap: 12 seconds with a ranked score leaderboard
-- Next-round countdown: 5 seconds
-- Round reset: full office, debris, corpse, player-health, and score restoration
+| Rule | Implemented Value |
+| --- | --- |
+| Mode | Timed free-for-all, up to eight humans/bots combined |
+| Warmup | 5 seconds; movement allowed, combat actions disabled |
+| Regulation | 240 seconds |
+| Score | 1 point per KO; deaths tracked separately |
+| Overtime | Up to 30 seconds when the top score is tied and positive |
+| Overtime finish | After a KO produces an outright lead, or time expires |
+| Draw | Top scores still tied at final expiry; a 0-0 regulation tie skips overtime |
+| Recap | 12 seconds, then automatic reset and warmup |
+| Health | 100 |
+| Respawn delay | 3 seconds; same rig, motors disabled during KO |
+| Protection | 2 seconds on spawn/respawn; 6 seconds from round reset |
 
-The server owns the match clock and periodically corrects every client. Only the server can end a round or start the next one. The results screen shows one uninterrupted 17-second next-match countdown: 12 seconds of leaderboard recap followed by the five-second reset countdown. All connected players remain in the session while the office is rebuilt, and the next match starts automatically at zero.
+Firing, countering, or shoving ends the actor's protection. Damage does not hurt its current attacker. Spawns use capsule clearance and prefer separation from living opponents, penalizing nearby exposed positions. Round reset clears projectiles, drops, scores, deaths, counters, cooldowns, and pending supply returns, then restores supplies, health, and chair loadouts.
 
-Every armed object moving at impact speed against an enemy causes at least the configured minimum damage. Resting objects disarm and cannot hurt players who run into or push them. Damage is applied once per victim per throw; picking up and throwing the same debris again resets that hit record. There is no post-spawn damage immunity.
+Live standings and recap show names, scores, deaths, and successful counters. The recap includes employee/counter awards and Leave/Settings controls; the host or solo player can restart early. Display ordering uses score, then fewer deaths and name, but tied top scores still count as a draw, not a death-count tiebreak victory.
 
-Projectile damage uses mass, speed, and a per-piece multiplier. Thin metal parts and compact office equipment are intentionally more dangerous than soft cushions and plant leaves.
+## Weapons
 
-Players use a non-blocking damage hurtbox that is moderately wider than the movement capsule, making visible shoulders and limbs valid targets without affecting navigation. Confirmed hits produce a center hit marker for the attacker and a red screen flash, health-loss message, and directional camera kick for the victim.
+`remake/weapon_catalog.gd` defines each piece's ID, geometry/bounds, material, mass, damage, launch speed, knockback, recovery, physical-heavy flag, throw scale, and optional special behavior. Combat values derive from authored mass/material, not simulated impact energy. Larger/heavier parts generally hit harder, launch more slowly, and recover more slowly; fabric reduces damage. An object's role changes as pieces are removed.
 
-## Player Bodies
+| Furnishings | Example Roles And Pieces |
+| --- | --- |
+| Chair, keyboard, monitor, phone | Chair arms before back/base/seat; quick key rows and spacebar before keyboard case; CRT stand, glass, bezel, tube housing |
+| Desk, table, cabinet, copier, server rack | Removable furniture panels, drawers, and substantial chassis pieces; broad/heavy throws need clearance |
+| Cushion, couch, plant, bin, lamp, whiteboard | Soft upholstery, small fittings, and larger frames/panels provide varied cadence and displacement |
+| Extinguisher, water cooler, coffee machine, microwave, fridge | Appliance fittings and bodies; only the extinguisher's final pressurized tank has the rocket special |
+| Toilet, sink, dispenser | Sanitary fixtures are weapons too: toilet tank lid, seat lid, seat ring, flush lever, cistern, then bowl/pedestal |
 
-Player bodies remain until the match ends unless all six parts are fired. They inherit the victim's color, movement, and death transform, then settle as server-synchronized rigid bodies. Severed attachment points and fired body parts expose dark red surfaces and produce a short blood-particle burst. Bodies and detached parts participate in normal pickup, collision, spawn-clearance, and projectile-damage rules.
+Every successful throw, including a fully charged one, consumes exactly one next component. Charge is continuous: `clamp(held_seconds / 0.9, 0, 1)` scales damage from 1.0 to 1.5 times base, speed from 1.0 to 1.45, and knockback from 1.0 to 1.4. Holding longer adds no power or extra consumption. Recovery uses that piece's catalog value. Empty-handed attack shoves. The server measures charge, enforces recovery and a 64-piece flying/debris cap, and checks the physical source is within 4.5 metres and visible through architecture. A rejected release spends no piece; this is not a guaranteed swept muzzle-clearance test. The HUD names the next piece and remaining count.
+
+Physical heavy is independent of charge: a piece is heavy at mass >= 5 kg or authored longest extent >= 0.85 m. A charged small piece remains reflectable; an uncharged heavy piece remains heavy. Throws create full-size compound `RigidBody3D` components at the exact source position/orientation, with inherited point velocity (including the source's angular contribution) plus launch velocity and authored launch spin. They use gravity, CCD, contact reporting, rotation, impact bounce, and a 25-second lifetime, not manually advanced box-sweep projectiles. Sleep or at least 0.5 seconds below 2 m/s disarms them; waking does not automatically rearm them.
+
+Only the recipe's `rocket` piece, currently the extinguisher tank, gains powered flight and a one-time impact burst at charge >= 0.8 (0.72 seconds held). Thrust applies below 24 m/s. The burst affects other actors within 3.5 metres with line-of-sight checks and damage falling from 28 toward zero at the edge; it excludes that contact's direct victim. Other components arc under gravity without a burst. Direct hits deduplicate by actor ID across all limbs for each arming; reflection changes ownership and resets that hit history. Ordinary physical collisions do not imply health damage: armed projectile contacts/bursts and explicit shoves drive authoritative combat damage.
+
+### Counter And Shove
+
+Counter opens a 0.24-second facing-dependent window with a 1.1-second cooldown. Countering a physically light component changes ownership and redirects it along the defender's aim; countering a physically heavy component instead reduces damage to 30% and knockback to 35%. Charge does not select the counter outcome. Both count as successful counters. Shove has a 0.65-second recovery and deals 18 damage to eligible opponents within 2.1 metres in front, subject to line of sight.
+
+## Pickups And Drops
+
+`E` grabs an available, unheld pickup within 3.4 metres of a reachable point, with server distance and architecture/furniture line-of-sight checks. The actual same world body remains collidable and full-size while held: a spring capped at 2400 N and angular PD torque capped at 650 Nm drive it toward the grip. There is no fake scaled held-object substitute. Holder-limb collision exceptions apply to the assembly and articulated children and are removed on release. The grip can be lost when the object gets caught too far away.
+
+Dropping releases the body in place with its pose, motion, and remaining components intact; there is no floor-placement transaction. A validated swap releases the old body and holds the target. `E` can also recover an unarmed projectile within 3.4 metres with architecture line of sight, converting it to a one-component physical pickup at the same geometry pose with linear/angular velocity retained. Launch collision exceptions cover the thrower's limbs and remaining assembly, and expire after both 0.3 seconds and sufficient separation.
+
+All 277 originals begin under live gravity and can sleep, plus one runtime physical starter chair per actor when capacity permits. Pickups have compound shapes and authored mass distribution/materials, with assembly mass capped at 80 kg. Constructed articulation is one child per eligible assembly: limited hinges for toilet `seat_lid`, copier `scanner_lid`, and fridge/cabinet `door_0`; a 0-0.20-metre `SliderJoint3D` for desk `drawer_0` with rotation locked; and a free vertical-axis hinge swivel for chair `base`. Other doors/drawers remain compound root geometry, not independently jointed parts. Removing support wakes linked contents to fall physically, rather than teleporting them to a lower support.
+
+The 32-runtime-pickup budget includes held starters and recovered pieces, not just dropped items. Unheld runtime pickups expire once sleeping and past a 60-second deadline; release refreshes that deadline. Capacity reclamation can remove an unheld sleeper at least five metres from every actor. A full budget can block debris recovery or a new starter, not an ordinary in-place drop. Explicit `dynamic_drop` state separates runtime pickups from originals in `drops` and `supplies` snapshots.
+
+Empty originals become unavailable and schedule a return after eighteen seconds. Restoration checks the full home collision footprint; an occupied home retries after two seconds. The global restock starts after forty-two seconds of regulation, then every forty-five seconds, with a five-second warning. It skips available/held assemblies: it neither duplicates active originals nor repairs partial furniture. Round reset explicitly restores original home assemblies and clears runtime pickups/debris. Armed projectile impacts can detach authored furniture components as disarmed debris within the 64-piece budget; this is not arbitrary fracture. Permanent architecture and installed cover remain fixed.
+
+## Arena And Bots
+
+The procedural office has two floors separated by 3.6 metres, two staircase routes, eight spawn points, and 277 authored pickups spanning all 23 catalog kinds. Furnishings include 24 desks, 25 monitors and 25 keyboards, 13 tables, four copiers, and two server racks. Eight department offices, central workstations, four conference rooms, break/idea rooms, reception, and the upper lounge have distinct furniture and presentation details: charts, posters, acoustic ceiling strips, sockets, appliances, and seating.
+
+Both restroom areas are furnished rooms: six toilets total, four restroom sinks plus two break-room sinks, pickupable dispensers/bins, tiled floors and wall bands, numbered stalls, installed paper outlets, and framed mirror art. Mirrors are decorative geometry, not live reflections. Cream, petrol, mint, and orange geometry and paper-like UI form the presentation, with Forward+ SSAO and batched contact-shadow art. Loose desks and fixtures remain physical when collected; the shell, floors, stairs, installed counters, partitions, and decoration remain fixed.
+
+`office_arena.gd` builds a clearance-tested AStar3D navigation graph around authored furnishing envelopes. Bots select enemies, route between floors, seek objects when empty, aim with error using the next component's speed, throw quick/charged pieces, counter threats, shove, and recover from stuck navigation. Each bot randomizes its skill between 0.55 and 0.85. The UI selects bot count only, not difficulty.
+
+Solo and listen hosting start with one human plus 1-7 requested bots. Dedicated hosting starts immediately with 1-7 bots and no local player. Humans occupy empty slots and replace a bot at capacity, up to eight humans. On disconnect, missing requested bots can return if there is room. This is requested-bot replenishment, not a guarantee of eight actors at all times.
+
+## Authority And Network
+
+ENet direct-IP sessions use UDP 7777 by default. Listen hosting reserves one local slot and accepts seven remotes; dedicated hosting accepts eight. Registration checks remake protocol **4** and times out unregistered connections after twelve seconds. A reliable initial baseline includes actor rigs, held-body IDs, component inventories, projectiles, and original/runtime furniture state. Host departure returns clients to the lobby rather than migrating authority.
+
+The server owns all rigid-body simulation, bot decisions, charge timing, holds, contacts, damage, scoring, respawns, phases, and restocks. Clients submit bounded movement/aim commands at approximately 30 Hz and reliable action requests. Full world snapshots target 20 Hz, DEFLATE-compressed with a 262144-byte decoded budget and at most 64 fragments of 960 bytes each on unreliable channel 3. Oversized frames are rejected; frame ordering and stale incomplete-frame cleanup bound assembly.
+
+Clients are frozen physics replicas: they interpolate body transforms including orientation and copy authoritative linear/angular velocity and sleep state, including articulated furniture children. Initial baselines, new bodies, respawns, and resets can snap. Local aim responds immediately, but even local movement waits for server rig state. There is **no client movement/input prediction, replay, rollback, or lag compensation**. Removing prediction is an explicit responsiveness regression/latency tradeoff for single-authority rigid-body simulation, not a claim of equivalent predicted movement.
+
+Each compressed frame must arrive in full before any of it applies. Fragments are not independently useful entity updates; a lost fragment discards that frame, though later complete frames can proceed. Full-world bandwidth and loss amplification still need realistic WAN latency/jitter/loss tests. Jolt contacts drive projectile hit delivery, with catalog combat values rather than impact-energy health damage. Do not infer the legacy snapshot/clock system from shared dependencies.
 
 ## Architecture
 
-- `Main.tscn` and `main.gd`: lobby, peer lifecycle, authoritative match state, spawning, replication events, and HUD
-- `scenes/Player.tscn` and `player.gd`: first-person movement, interaction, component firing, charge throws, health, and remote interpolation
-- `scenes/maps/OfficeMap.tscn`: map entry scene
-- `scripts/maps/office_map.gd`: deterministic room construction and prop population
-- `scripts/objects/destructible_prop.gd`: component ammunition and intact assembly behavior
-- `scripts/objects/office_prop.gd`: office prop recipes
-- `scripts/objects/projectile_piece.gd`: detached debris physics and impact damage
-- `scripts/objects/player_corpse.gd`: persistent six-part body ammunition and gore effects
-- `scripts/audio/game_audio.gd`: pooled spatial effects, UI feedback, movement audio, charge loops, and office ambience
+```text
+project.godot                    Default remake scene; Forward+; Jolt
+remake/
+  Rumble.tscn                   Current entry scene
+  rumble_game.gd                Sessions, authority, rules, replication, orchestration
+  office_arena.gd               Procedural arena, supplies/spawns, navigation
+  rumble_actor.gd               Movement, actor presentation, held weapon, feedback
+  active_ragdoll.gd             Eleven rigid limbs, limited joints, force/PD motors
+  rumble_bot.gd                 Bot decisions and navigation/combat behavior
+  weapon_catalog.gd            23 component recipes, models, per-piece stats/bounds
+  rumble_pickup.gd              Compound rigid furniture, joints, spring holds, state
+  rumble_projectile.gd          CCD rigid pieces, contact delivery, disarming, debris
+  rumble_effects.gd             Cosmetic combat effects
+  rumble_ui.gd                  Lobby, HUD, standings, recap
+scripts/ui/session_menu.gd      Shared local menu, settings, rebinding
+scripts/audio/game_audio.gd     Shared audio playback
+tests/remake_*.gd               Gameplay, network, drops, endurance, capture checks
+tests/component_*.gd            Catalog, projectile, arena, integration, capture checks
+tests/bot_components.gd         Component-aware bot combat checks
+tests/room_capture.gd           Furnished-room rendered captures
+tools/run_physics_tests.py      Primary seven-suite physical-contract runner
+tools/run_remake_tests.py       Historical retired-kinematic-contract runner
+tools/run_remake_dedicated.py   Dedicated multi-client runner
+Main.tscn, main.gd, player.gd   Retained legacy entry/controller/player
+scenes/, scripts/              Retained legacy content and shared dependencies
+```
 
-## Visual Direction
+The remake is a new entry/controller stack, not a removal of the previous game. Run `res://Main.tscn` explicitly for legacy play; plain project launch now starts Office Rumble.
 
-The current art is intentionally procedural and low-poly: dark blue-gray office equipment, color-coded block player models, visible gore on severed body parts, warm-neutral fluorescent fixtures on both floors, muted corporate walls, and bright amber UI accents. The inter-floor ceiling and upper roof prevent the environment background from showing through normal playable spaces. Future authored assets should preserve clear silhouettes and readable detachable components rather than hiding gameplay seams.
+## Scope And Validation
 
-## Next Production Steps
+There are no accounts, matchmaking, relay/NAT traversal, replay, persistent progression, fully destructible shell/cover, or bot-difficulty UI. Legacy policies, disasters, and reusable corpse ammunition are not current features. Live office furniture and active ragdolls are implemented, not proof of finished feel or release readiness.
 
-- Tune the material-specific audio mix, then add particles, decals, hit stop, and stronger camera shake.
-- Add server-side lag compensation for high-latency projectile interactions.
-- Add a synchronized scoreboard and richer end-of-match results screen.
-- Add player model variation, animation, and clearer spawn protection feedback.
-- Profile network and physics load with eight real remote players.
-- Add matchmaking or relay/NAT traversal if internet play must work without port forwarding.
+Use [README.md](README.md) for commands. `tools/run_physics_tests.py` covers catalog, actor, furniture, rigid projectiles, integration, navigation, and replication in seven isolated suites. The updated dedicated runner supports `--clients 8` with the new physical state. Older kinematic suites remain historical, not primary acceptance checks. Isolated joint-stress samples and finite local ENet scenarios are not commercial benchmarks or eight-human/WAN validation; no pass result is asserted here.
+
+Known risks include active-ragdoll balance and stair/contact tuning, heavy holds and joint stress, fast rotating or thin-body CCD/contact reporting, query edge cases, and bandwidth/loss behavior of all-or-nothing snapshots. Manual checks remain necessary for server-delayed movement feel, controller mappings, audio, accessibility, visual readability, and complete human matches.

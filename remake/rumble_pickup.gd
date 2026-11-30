@@ -1,0 +1,419 @@
+class_name RumblePickup
+extends RigidBody3D
+
+const Catalog = preload("res://remake/weapon_catalog.gd")
+const HOLD_MAX_FORCE := 2400.0
+const HOLD_MAX_TORQUE := 650.0
+
+var pickup_id: int = 0
+var kind: String = "chair"
+var remaining_parts := PackedStringArray()
+var parts_initialized: bool = false
+var ammo: int:
+	get:
+		return remaining_parts.size()
+var available: bool = true:
+	set(value):
+		available = value
+		if is_node_ready():
+			_apply_availability()
+var dynamic_drop: bool = false
+var support_id: int = -1
+var home_position := Vector3.ZERO
+var holder_id: int = 0
+var simulation_enabled: bool = true:
+	set(value):
+		simulation_enabled = value
+		_simulation_explicit = true
+		if is_node_ready():
+			_apply_availability()
+
+var _simulation_explicit := false
+var _model: Node3D
+var _model_kind := ""
+var _shapes: Array[CollisionShape3D] = []
+var _bodies: Dictionary = {}
+var _joints: Dictionary = {}
+var _exclusions: Array[RID] = []
+var _target: Dictionary = {}
+var _highlighted := false
+var _selection_material: StandardMaterial3D
+var _highlighted_component := ""
+var _component_charging := false
+var _component_material: StandardMaterial3D
+
+
+func _init() -> void:
+	collision_layer = 4
+	collision_mask = 1 | 2 | 4 | 8
+	freeze_mode = RigidBody3D.FREEZE_MODE_STATIC
+	linear_damp = 0.15
+	angular_damp = 0.4
+	continuous_cd = true
+	can_sleep = true
+	set_meta("pickup_ref", self)
+
+
+func _ready() -> void:
+	if not _simulation_explicit:
+		simulation_enabled = multiplayer.is_server()
+	if not parts_initialized:
+		remaining_parts = Catalog.component_ids(kind)
+		parts_initialized = true
+	_selection_material = StandardMaterial3D.new()
+	_selection_material.albedo_color = Color(1.0, 0.68, 0.23, 0.32)
+	_selection_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_selection_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_component_material = _selection_material.duplicate()
+	_refresh_geometry()
+
+
+func set_parts(ids: PackedStringArray) -> void:
+	var canonical := PackedStringArray()
+	for id in Catalog.component_ids(kind):
+		if id in ids:
+			canonical.append(id)
+	if parts_initialized and remaining_parts == canonical and _model_kind == kind:
+		return
+	remaining_parts = canonical
+	parts_initialized = true
+	if is_node_ready():
+		_refresh_geometry()
+		sleeping = false
+
+
+func _set_mass(body: RigidBody3D, ids: PackedStringArray, factor: float) -> void:
+	body.mass = maxf(0.01, Catalog.physics_mass(kind, ids) * factor)
+	body.center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
+	body.center_of_mass = Catalog.physics_center(kind, ids)
+	body.inertia = Vector3.ZERO
+	body.physics_material_override = Catalog.physics_material(kind, ids)
+	body.gravity_scale = gravity_scale
+
+
+func _refresh_geometry() -> void:
+	var old_state := capture_physics()
+	for joint: Joint3D in _joints.values():
+		joint.free()
+	_joints.clear()
+	for body: RigidBody3D in _bodies.values():
+		body.free()
+	_bodies.clear()
+	for shape in _shapes:
+		shape.free()
+	_shapes.clear()
+	if is_instance_valid(_model):
+		_model.free()
+	_model = Node3D.new()
+	_model.name = "FurnitureModel"
+	add_child(_model)
+	_model_kind = kind
+	var articulated: String = {"toilet": "seat_lid", "copier": "scanner_lid", "fridge": "door_0", "cabinet": "door_0", "desk": "drawer_0", "chair": "base"}.get(kind, "")
+	if remaining_parts.size() < 2 or articulated not in remaining_parts:
+		articulated = ""
+	var root_ids := remaining_parts.duplicate()
+	if not articulated.is_empty():
+		root_ids.remove_at(root_ids.find(articulated))
+	var total := Catalog.physics_mass(kind, remaining_parts)
+	var factor := minf(1.0, 80.0 / maxf(total, 0.01))
+	_set_mass(self, root_ids, factor)
+	for id in remaining_parts:
+		var parent: Node3D = _model
+		if id == articulated:
+			var body := RigidBody3D.new()
+			body.name = "Articulated_" + id
+			body.top_level = true
+			body.collision_layer = 4
+			body.collision_mask = collision_mask
+			body.angular_damp = 1.5
+			body.linear_damp = 0.5
+			body.continuous_cd = true
+			body.set_meta("pickup_ref", self)
+			body.set_meta("component_id", id)
+			add_child(body)
+			body.global_transform = global_transform
+			body.linear_velocity = linear_velocity
+			body.angular_velocity = angular_velocity
+			_set_mass(body, PackedStringArray([id]), factor)
+			body.add_collision_exception_with(self)
+			add_collision_exception_with(body)
+			for rid in _exclusions:
+				PhysicsServer3D.body_add_collision_exception(body.get_rid(), rid)
+			_bodies[id] = body
+			parent = body
+		parent.add_child(Catalog.make_component_model(kind, id, false))
+	for descriptor: Dictionary in Catalog.physics_shapes(kind, remaining_parts):
+		var shape := CollisionShape3D.new()
+		shape.shape = descriptor.shape
+		shape.transform = descriptor.transform
+		shape.set_meta("component_id", descriptor.component_id)
+		var body: RigidBody3D = _bodies.get(str(descriptor.component_id), self)
+		body.add_child(shape)
+		if body == self:
+			_shapes.append(shape)
+	if not articulated.is_empty():
+		var spec := Catalog.joint_spec(kind, articulated)
+		var joint: Joint3D
+		if spec.type == "slider":
+			var slider := SliderJoint3D.new()
+			slider.basis = Basis(Quaternion(Vector3.RIGHT, spec.axis))
+			slider.set_param(SliderJoint3D.PARAM_LINEAR_LIMIT_LOWER, spec.limits.x)
+			slider.set_param(SliderJoint3D.PARAM_LINEAR_LIMIT_UPPER, spec.limits.y)
+			slider.set_param(SliderJoint3D.PARAM_ANGULAR_LIMIT_LOWER, 0.0)
+			slider.set_param(SliderJoint3D.PARAM_ANGULAR_LIMIT_UPPER, 0.0)
+			joint = slider
+		else:
+			var hinge := HingeJoint3D.new()
+			hinge.basis = Basis(Quaternion(Vector3.BACK, spec.axis))
+			# A swivel crosses the +/-PI seam without a mechanical stop.
+			hinge.set_flag(HingeJoint3D.FLAG_USE_LIMIT, kind != "chair")
+			hinge.set_param(HingeJoint3D.PARAM_LIMIT_LOWER, spec.limits.x)
+			hinge.set_param(HingeJoint3D.PARAM_LIMIT_UPPER, spec.limits.y)
+			joint = hinge
+		joint.name = spec.type.to_pascal_case() + "_" + articulated
+		joint.position = spec.anchor
+		add_child(joint)
+		# Hinge angles use child-to-root; slider displacement uses root-to-child.
+		joint.node_a = joint.get_path_to(self if spec.type == "slider" else _bodies[articulated])
+		joint.node_b = joint.get_path_to(_bodies[articulated] if spec.type == "slider" else self)
+		_joints[articulated] = joint
+		var previous: Dictionary = old_state.get("joints", {}).get(articulated, {})
+		if not previous.is_empty():
+			_write_state(_bodies[articulated], previous)
+	_apply_availability()
+
+
+func set_available(value: bool) -> void:
+	available = value
+
+
+func _apply_availability() -> void:
+	var usable := available and not remaining_parts.is_empty()
+	visible = usable
+	freeze = not usable or not simulation_enabled
+	collision_layer = 4 if usable else 0
+	collision_mask = 15 if usable else 0
+	for shape in _shapes:
+		shape.disabled = not usable
+	for body: RigidBody3D in _bodies.values():
+		body.visible = usable
+		body.freeze = freeze
+		body.collision_layer = collision_layer
+		body.collision_mask = collision_mask
+	if not usable:
+		end_hold()
+		_highlighted = false
+		linear_velocity = Vector3.ZERO
+		angular_velocity = Vector3.ZERO
+	_apply_highlight()
+
+
+func begin_hold(new_holder_id: int, exclusions: Array[RID]) -> void:
+	end_hold()
+	if not available or remaining_parts.is_empty() or new_holder_id == 0:
+		return
+	holder_id = new_holder_id
+	_exclusions = exclusions.duplicate()
+	for body: RigidBody3D in [self] + _bodies.values():
+		for rid in _exclusions:
+			PhysicsServer3D.body_add_collision_exception(body.get_rid(), rid)
+		body.sleeping = false
+	_apply_availability()
+
+
+func end_hold() -> void:
+	for body: RigidBody3D in [self] + _bodies.values():
+		for rid in _exclusions:
+			if rid.is_valid():
+				PhysicsServer3D.body_remove_collision_exception(body.get_rid(), rid)
+	_exclusions.clear()
+	holder_id = 0
+	set_component_highlight("", false)
+
+
+func drive_hold(target: Transform3D, delta: float) -> Vector3:
+	if not simulation_enabled or freeze or holder_id == 0 or delta <= 0.0:
+		return Vector3.ZERO
+	sleeping = false
+	var error := (target * center_of_mass - global_transform * center_of_mass).limit_length(4.0)
+	var gravity := Vector3.DOWN * float(ProjectSettings.get_setting("physics/3d/default_gravity", 9.8))
+	var state := PhysicsServer3D.body_get_direct_state(get_rid())
+	if state != null:
+		gravity = state.total_gravity
+	var assembly_mass := mass
+	for body: RigidBody3D in _bodies.values():
+		assembly_mass += body.mass
+	var force := (assembly_mass * (error * 42.0 - linear_velocity * 13.0 - gravity)).limit_length(HOLD_MAX_FORCE)
+	apply_central_force(force)
+	var rotation_error := (target.basis.orthonormalized() * global_basis.orthonormalized().inverse()).get_rotation_quaternion()
+	if rotation_error.w < 0.0:
+		rotation_error = -rotation_error
+	var angular_acceleration := (rotation_error.get_axis() * rotation_error.get_angle() * 35.0 - angular_velocity * 12.0).limit_length(100.0)
+	var inverse_inertia := get_inverse_inertia_tensor()
+	if absf(inverse_inertia.determinant()) > 0.000001:
+		apply_torque((inverse_inertia.inverse() * angular_acceleration).limit_length(HOLD_MAX_TORQUE))
+	return force
+
+
+func reset_home(pose: Transform3D, full_parts: PackedStringArray) -> void:
+	end_hold()
+	_target.clear()
+	freeze = true
+	global_transform = pose
+	home_position = pose.origin
+	linear_velocity = Vector3.ZERO
+	angular_velocity = Vector3.ZERO
+	set_parts(full_parts)
+	for body: RigidBody3D in _bodies.values():
+		body.freeze = true
+		body.global_transform = pose
+		body.linear_velocity = Vector3.ZERO
+		body.angular_velocity = Vector3.ZERO
+		body.sleeping = false
+		body.reset_physics_interpolation()
+	available = not remaining_parts.is_empty()
+	sleeping = false
+	reset_physics_interpolation()
+	_apply_availability()
+
+
+func capture_physics() -> Dictionary:
+	var state := {"t": global_transform, "v": linear_velocity, "w": angular_velocity, "sleep": sleeping}
+	var joints := {}
+	for id in _bodies:
+		var body: RigidBody3D = _bodies[id]
+		joints[id] = {"t": body.global_transform, "v": body.linear_velocity, "w": body.angular_velocity, "sleep": body.sleeping}
+	state["joints"] = joints
+	return state
+
+
+func _write_state(body: RigidBody3D, state: Dictionary) -> void:
+	body.global_transform = state.get("t", body.global_transform)
+	body.linear_velocity = state.get("v", Vector3.ZERO)
+	body.angular_velocity = state.get("w", Vector3.ZERO)
+	body.sleeping = state.get("sleep", false)
+	body.reset_physics_interpolation()
+
+
+func apply_physics(state: Dictionary, snap: bool = false) -> void:
+	if simulation_enabled:
+		return
+	_target = state.duplicate(true)
+	_apply_availability()
+	if snap:
+		_write_state(self, state)
+		for id in _bodies:
+			_write_state(_bodies[id], state.get("joints", {}).get(id, {"t": global_transform}))
+
+
+func _physics_process(delta: float) -> void:
+	# Jolt may leave a sleeper suspended when a static support is deleted.
+	# Stagger compound contact probes; never wake an entire resting map at once.
+	if simulation_enabled and sleeping and not freeze and (Engine.get_physics_frames() + get_instance_id()) % 30 == 0:
+		var query := PhysicsShapeQueryParameters3D.new()
+		var excluded: Array[RID] = [get_rid()]
+		for body: RigidBody3D in _bodies.values():
+			excluded.append(body.get_rid())
+		query.exclude = excluded
+		query.collision_mask = collision_mask
+		query.margin = 0.015
+		var supported := false
+		for body: RigidBody3D in [self] + _bodies.values():
+			for shape: Node in body.get_children():
+				if not shape is CollisionShape3D or shape.disabled:
+					continue
+				query.shape = shape.shape
+				query.transform = shape.global_transform
+				query.transform.origin += Vector3.DOWN * 0.04
+				if not get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty():
+					supported = true
+					break
+			if supported:
+				break
+		if not supported:
+			sleeping = false
+			for body: RigidBody3D in _bodies.values():
+				body.sleeping = false
+	if simulation_enabled or _target.is_empty():
+		return
+	var weight := 1.0 - exp(-18.0 * delta)
+	global_transform = global_transform.interpolate_with(_target.get("t", global_transform), weight)
+	linear_velocity = _target.get("v", Vector3.ZERO)
+	angular_velocity = _target.get("w", Vector3.ZERO)
+	sleeping = _target.get("sleep", false)
+	for id in _bodies:
+		var body: RigidBody3D = _bodies[id]
+		var state: Dictionary = _target.get("joints", {}).get(id, {})
+		body.global_transform = body.global_transform.interpolate_with(state.get("t", global_transform), weight)
+		body.linear_velocity = state.get("v", Vector3.ZERO)
+		body.angular_velocity = state.get("w", Vector3.ZERO)
+		body.sleeping = state.get("sleep", false)
+
+
+func component_world_transform(id: String) -> Transform3D:
+	# Assembly-local geometry (make_component_model(..., false)) uses this pose.
+	var body: RigidBody3D = _bodies.get(id, self)
+	return body.global_transform
+
+
+func component_velocity(id: String) -> Vector3:
+	if id not in remaining_parts:
+		return Vector3.ZERO
+	var body: RigidBody3D = _bodies.get(id, self)
+	var center := Catalog.physics_center(kind, PackedStringArray([id]))
+	var offset := body.global_basis * (center - body.center_of_mass)
+	return body.linear_velocity + body.angular_velocity.cross(offset)
+
+
+func break_candidate(impact_strength: float) -> String:
+	if not available or impact_strength < maxf(18.0, mass * 1.5):
+		return ""
+	for id in remaining_parts:
+		if impact_strength >= maxf(18.0, float(Catalog.component(kind, id).mass) * 8.0):
+			return id
+	return ""
+
+
+func interaction_point() -> Vector3:
+	return global_transform * Catalog.assembly_bounds(kind, remaining_parts).get_center()
+
+
+func nearest_point_to(world_position: Vector3) -> Vector3:
+	var nearest := global_position
+	var distance := INF
+	for id in remaining_parts:
+		var pose := component_world_transform(id)
+		var bounds: AABB = Catalog.component(kind, id).bounds
+		var point := pose * (pose.affine_inverse() * world_position).clamp(bounds.position, bounds.end)
+		if point.distance_squared_to(world_position) < distance:
+			nearest = point
+			distance = point.distance_squared_to(world_position)
+	return nearest
+
+
+func set_highlight(active: bool) -> void:
+	_highlighted = active and available and not remaining_parts.is_empty()
+	_apply_highlight()
+
+
+func set_component_highlight(id: String, charging: bool) -> void:
+	_highlighted_component = id if id in remaining_parts else ""
+	_component_charging = charging
+	_apply_highlight()
+
+
+func _apply_highlight() -> void:
+	if not is_instance_valid(_component_material):
+		return
+	_component_material.albedo_color.a = 0.6 if _component_charging else 0.32
+	for mesh: MeshInstance3D in find_children("*", "MeshInstance3D", true, false):
+		mesh.material_overlay = _selection_material if _highlighted and holder_id == 0 and available else null
+		if holder_id == 0 or not available or _highlighted_component.is_empty():
+			continue
+		var component_root := mesh.get_parent()
+		while component_root != null and component_root != self:
+			if component_root.has_meta("component_id"):
+				if str(component_root.get_meta("component_id")) == _highlighted_component:
+					mesh.material_overlay = _component_material
+				break
+			component_root = component_root.get_parent()

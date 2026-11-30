@@ -18,6 +18,11 @@ const RIGID_FLAG_SLEEPING := 2
 const RIGID_FLAG_FROZEN := 4
 
 enum MatchPhase { LOBBY, RUNNING, RECAP, COUNTDOWN }
+enum ChaosEvent { NONE, EARTHQUAKE, BLACKOUT, SPRINKLERS, LOW_GRAVITY, DOWNSIZING }
+enum RoundModifier { STANDARD, LIGHTWEIGHT, HEAVYWEIGHT, BOUNCY, FRAGILE, TURBO, CORPSE_CANNON }
+
+const CHAOS_EVENT_NAMES := ["", "STRUCTURAL INSTABILITY", "UNSCHEDULED OUTAGE", "SPRINKLER FAILURE", "GRAVITY AUDIT", "MANDATORY DOWNSIZING"]
+const CHAOS_MODIFIER_NAMES := ["STANDARD POLICY", "PAPERWEIGHT OFFICE", "EXECUTIVE WEIGHT", "BOUNCE BENEFITS", "FRAGILE MORALE", "EXPEDITED WORKFLOW", "CORPSE CANNON"]
 
 @onready var players: Node3D = $Players
 @onready var corpses: Node3D = $Corpses
@@ -42,6 +47,9 @@ enum MatchPhase { LOBBY, RUNNING, RECAP, COUNTDOWN }
 @onready var recap_countdown: Label = $UI/Recap/Panel/VBox/Countdown
 @onready var office_map: Node3D = $OfficeMap
 @onready var audio: GameAudio = $Audio
+@onready var visual_effects: VisualEffects = $VisualEffects
+@onready var chaos_label: Label = $UI/HUD/Chaos
+@onready var chaos_event_label: Label = $UI/HUD/ChaosEvent
 
 var roster: Dictionary = {}
 var scores: Dictionary = {}
@@ -86,6 +94,24 @@ var dedicated_smoke_host := false
 var dedicated_smoke_client := false
 var bind_address := "0.0.0.0"
 var pending_registrations: Dictionary = {}
+var chaos_event := ChaosEvent.NONE
+var chaos_event_remaining := 0.0
+var chaos_event_cooldown := 22.0
+var chaos_modifier := RoundModifier.STANDARD
+var chaos_hostility := 0.0
+var chaos_revision := 0
+var chaos_seed := 1
+var chaos_rng := RandomNumberGenerator.new()
+var chaos_impulse_accumulator := 0.0
+var chaos_sync_accumulator := 0.0
+var final_minute_active := false
+var final_purge_triggered := false
+var session_menu: SessionMenu
+var match_guide: CanvasLayer
+var practice_mode := false
+var connecting := false
+var connection_started := 0
+var cancel_connection: Button
 
 
 func _ready() -> void:
@@ -102,6 +128,7 @@ func _ready() -> void:
 	var host_button: Button = $UI/Lobby/Panel/VBox/Host
 	var join_button: Button = $UI/Lobby/Panel/VBox/Join
 	if not dedicated_server:
+		_setup_session_ui()
 		host_button.pressed.connect(_host_game)
 		join_button.pressed.connect(_join_game)
 		for button in [host_button, join_button]:
@@ -111,6 +138,7 @@ func _ready() -> void:
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
 	multiplayer.connected_to_server.connect(_on_connected_to_server)
 	multiplayer.connection_failed.connect(_on_connection_failed)
+	multiplayer.server_disconnected.connect(_on_server_disconnected)
 	hud.visible = false
 	if dedicated_server:
 		$UI.visible = false
@@ -127,6 +155,8 @@ func _ready() -> void:
 		call_deferred("_run_map_layout_smoke")
 	elif "--smoke-audio" in arguments:
 		call_deferred("_run_audio_smoke")
+	elif "--smoke-chaos" in arguments:
+		call_deferred("_run_chaos_smoke")
 	elif "--host" in arguments:
 		call_deferred("_host_game")
 	else:
@@ -147,6 +177,78 @@ func _ready() -> void:
 				address_input.text = argument.trim_prefix("--join=")
 				call_deferred("_join_game")
 				break
+
+
+func _setup_session_ui() -> void:
+	session_menu = preload("res://scripts/ui/session_menu.gd").new()
+	add_child(session_menu)
+	session_menu.leave_requested.connect(_leave_session)
+	name_input.text = session_menu.player_name
+	address_input.text = session_menu.server_address
+	lobby.visibility_changed.connect(func() -> void: session_menu.set_match_active(not lobby.visible))
+	match_guide = preload("res://scripts/ui/match_guide.gd").new()
+	add_child(match_guide)
+	var practice := Button.new()
+	practice.text = "EMPLOYEE ORIENTATION / SOLO PRACTICE"
+	practice.pressed.connect(_start_practice)
+	$UI/Lobby/Panel/VBox.add_child(practice)
+	cancel_connection = Button.new()
+	cancel_connection.text = "CANCEL CONNECTION"
+	cancel_connection.visible = false
+	cancel_connection.pressed.connect(func() -> void: _cancel_connection("Connection cancelled"))
+	$UI/Lobby/Panel/VBox.add_child(cancel_connection)
+	if get_tree().has_meta("session_message"):
+		status_label.text = str(get_tree().get_meta("session_message"))
+		get_tree().remove_meta("session_message")
+
+
+func _set_connecting(active: bool) -> void:
+	connecting = active
+	connection_started = Time.get_ticks_msec()
+	for node in $UI/Lobby/Panel/VBox.get_children():
+		if node is Button:
+			node.disabled = active and node != cancel_connection
+	cancel_connection.visible = active
+
+
+func _cancel_connection(message: String) -> void:
+	var peer := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+	if peer:
+		peer.close()
+	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+	_set_connecting(false)
+	status_label.text = message
+
+
+func _on_server_disconnected() -> void:
+	get_tree().set_meta("session_message", "The host disconnected. You can host or join another office.")
+	_leave_session()
+
+
+func _leave_session() -> void:
+	if session_menu:
+		session_menu.save_settings()
+	var peer := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+	if peer:
+		peer.close()
+	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+	audio.set_ambience(false)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	get_tree().call_deferred("reload_current_scene")
+
+
+func _start_practice() -> void:
+	if connecting or not lobby.visible:
+		return
+	practice_mode = true
+	_host_game()
+	if not match_running:
+		practice_mode = false
+		return
+	var player := players.get_node_or_null("Player1") as OfficePlayer
+	player.snap_to_state(Transform3D(Basis(Vector3.UP, PI), match_guide.PRACTICE_SPAWN))
+	accepted_player_states[1] = player.global_transform
+	match_guide.start_practice()
 
 
 func _parse_network_arguments(arguments: PackedStringArray) -> bool:
@@ -191,6 +293,48 @@ func _run_audio_smoke() -> void:
 		push_error("Audio smoke test did not exercise all playback paths")
 		return
 	print("Audio smoke test loaded the library and exercised local, spatial, and looping playback")
+
+
+func _run_chaos_smoke() -> void:
+	await get_tree().physics_frame
+	var fixture: OfficeProp
+	var test_body: RigidBody3D
+	for node in get_tree().get_nodes_in_group("destructible_prop"):
+		var prop := node as OfficeProp
+		if not prop:
+			continue
+		if not test_body:
+			test_body = prop
+		if prop.kind == OfficeProp.Kind.FLUORESCENT_FIXTURE:
+			fixture = prop
+			break
+	if not fixture or not test_body:
+		push_error("Chaos smoke could not find its test props")
+		return
+	var base_mass := test_body.mass
+	chaos_modifier = RoundModifier.LIGHTWEIGHT
+	chaos_event = ChaosEvent.BLACKOUT
+	_apply_chaos_world_state()
+	if fixture.powered or test_body.mass >= base_mass * 0.5:
+		push_error("Chaos smoke did not apply blackout and lightweight policy")
+		return
+	chaos_event = ChaosEvent.SPRINKLERS
+	_apply_chaos_world_state()
+	if not fixture.powered or not office_map.has_node("ChaosSprinklers"):
+		push_error("Chaos smoke did not restore lighting and create sprinklers")
+		return
+	chaos_event = ChaosEvent.LOW_GRAVITY
+	_apply_chaos_world_state()
+	if test_body.gravity_scale > 0.3:
+		push_error("Chaos smoke did not lower rigid-body gravity")
+		return
+	chaos_event = ChaosEvent.NONE
+	chaos_modifier = RoundModifier.STANDARD
+	_apply_chaos_world_state()
+	if not is_equal_approx(test_body.mass, base_mass) or not is_equal_approx(test_body.gravity_scale, 1.0) or office_map.has_node("ChaosSprinklers"):
+		push_error("Chaos smoke did not restore standard office policy")
+		return
+	print("Chaos smoke applied and restored blackout, sprinklers, low gravity, and mass policy")
 
 
 func _run_spawn_smoke() -> void:
@@ -315,9 +459,15 @@ func _smoke_visible_pickup_body(player: OfficePlayer, intended: RigidBody3D) -> 
 
 
 func _process(delta: float) -> void:
+	if connecting and Time.get_ticks_msec() - connection_started > REGISTRATION_TIMEOUT_MS:
+		_cancel_connection("Connection timed out. Check the address and UDP port.")
 	if multiplayer.is_server() and not pending_registrations.is_empty():
 		_expire_pending_registrations()
 	if match_phase == MatchPhase.LOBBY:
+		return
+	if practice_mode:
+		_update_hud()
+		timer_label.text = "PRACTICE"
 		return
 	phase_remaining = maxf(0.0, phase_remaining - delta)
 	if multiplayer.is_server():
@@ -330,7 +480,10 @@ func _process(delta: float) -> void:
 		if phase_sync_accumulator >= 0.25:
 			phase_sync_accumulator = 0.0
 			sync_phase_clock.rpc(match_phase, phase_remaining, round_id)
+		if match_phase == MatchPhase.RUNNING:
+			_process_chaos(delta)
 	else:
+		chaos_event_remaining = maxf(0.0, chaos_event_remaining - delta)
 		rigid_clock_sync_accumulator += delta
 		if rigid_clock_sync_accumulator >= RIGID_CLOCK_SYNC_INTERVAL:
 			rigid_clock_sync_accumulator = 0.0
@@ -523,6 +676,11 @@ func sync_rigid_world_baseline(body_round_id: int, server_time_ms: int, map_prop
 
 
 func _host_game() -> void:
+	if connecting or not lobby.visible:
+		return
+	if session_menu:
+		session_menu.remember_connection(name_input.text, address_input.text)
+		session_menu.save_settings()
 	if not _create_server(MAX_PLAYERS - 1):
 		return
 	roster[1] = _nickname()
@@ -585,6 +743,11 @@ func _prepare_network_smoke_baseline() -> void:
 
 
 func _join_game() -> void:
+	if connecting or not lobby.visible:
+		return
+	if session_menu:
+		session_menu.remember_connection(name_input.text, address_input.text)
+		session_menu.save_settings()
 	var peer := ENetMultiplayerPeer.new()
 	var error := peer.create_client(address_input.text.strip_edges(), listen_port)
 	if error != OK:
@@ -593,9 +756,12 @@ func _join_game() -> void:
 		return
 	multiplayer.multiplayer_peer = peer
 	status_label.text = "Connecting..."
+	_set_connecting(true)
 
 
 func _start_match() -> void:
+	if multiplayer.is_server() and not practice_mode:
+		_prepare_chaos_round()
 	match_phase = MatchPhase.RUNNING
 	phase_remaining = match_duration
 	match_time = phase_remaining
@@ -605,7 +771,8 @@ func _start_match() -> void:
 		lobby.visible = false
 		hud.visible = true
 		recap.visible = false
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		if not session_menu or not session_menu.is_open:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		audio.set_ambience(true)
 		audio.play_ui("round_start", -4.0)
 	else:
@@ -616,6 +783,7 @@ func _begin_recap() -> void:
 	if match_phase != MatchPhase.RUNNING:
 		return
 	match_running = false
+	_stop_chaos_event()
 	match_phase = MatchPhase.RECAP
 	phase_remaining = recap_duration
 	recap_scores = scores.duplicate(true)
@@ -632,6 +800,7 @@ func _begin_countdown() -> void:
 		return
 	round_id += 1
 	reset_round_event.rpc(round_id)
+	_prepare_chaos_round()
 	match_phase = MatchPhase.COUNTDOWN
 	phase_remaining = countdown_duration
 	match_phase_event.rpc(match_phase, phase_remaining, round_id, scores, roster)
@@ -699,16 +868,15 @@ func _on_connected_to_server() -> void:
 
 
 func _on_connection_failed() -> void:
-	status_label.text = "Connection failed"
 	audio.play_ui("error")
-	var failed_peer := multiplayer.multiplayer_peer as ENetMultiplayerPeer
-	if failed_peer:
-		failed_peer.close()
-	multiplayer.multiplayer_peer = null
+	_cancel_connection("Connection failed. Check the address and UDP port.")
 
 
 func _on_peer_connected(id: int) -> void:
 	if not multiplayer.is_server():
+		return
+	if practice_mode:
+		(multiplayer.multiplayer_peer as ENetMultiplayerPeer).disconnect_peer(id)
 		return
 	pending_registrations[id] = Time.get_ticks_msec() + REGISTRATION_TIMEOUT_MS
 	if dedicated_server:
@@ -742,7 +910,7 @@ func _on_peer_disconnected(id: int) -> void:
 
 @rpc("any_peer", "reliable")
 func register_name(nickname: String) -> void:
-	if not multiplayer.is_server():
+	if not multiplayer.is_server() or practice_mode:
 		return
 	var id := multiplayer.get_remote_sender_id()
 	if roster.has(id):
@@ -762,6 +930,7 @@ func register_name(nickname: String) -> void:
 	var snapshot_scores := recap_scores if match_phase == MatchPhase.RECAP else scores
 	var snapshot_roster := recap_roster if match_phase == MatchPhase.RECAP else roster
 	match_phase_event.rpc_id(id, match_phase, phase_remaining, round_id, snapshot_scores, snapshot_roster)
+	chaos_state_event.rpc_id(id, round_id, chaos_revision, chaos_event, chaos_event_remaining, chaos_modifier, chaos_hostility, chaos_seed, "")
 	_send_rigid_world_baseline(id)
 	if network_smoke_host:
 		_send_rigid_world_baseline(id)
@@ -1324,6 +1493,7 @@ func spawn_player(id: int, nickname: String, spawn_position: Vector3) -> void:
 	players.add_child(player)
 	player.snap_to_state(Transform3D(player.global_basis, spawn_position))
 	player.set_gameplay_enabled(match_phase == MatchPhase.RUNNING)
+	_apply_player_chaos(player)
 	if multiplayer.is_server():
 		accepted_player_states[id] = player.global_transform
 		accepted_player_times[id] = Time.get_ticks_msec()
@@ -1395,6 +1565,112 @@ func request_damage(victim_id: int, attacker_id: int, damage: float, direction: 
 	return false
 
 
+func request_prop_charge(player_id: int, path: NodePath, begin: bool) -> void:
+	if multiplayer.is_server():
+		_validate_prop_charge(player_id, path, begin)
+	else:
+		server_prop_charge.rpc_id(1, player_id, path, begin)
+
+
+@rpc("any_peer", "reliable")
+func server_prop_charge(player_id: int, path: NodePath, begin: bool) -> void:
+	if multiplayer.is_server() and multiplayer.get_remote_sender_id() == player_id:
+		_validate_prop_charge(player_id, path, begin)
+
+
+func _validate_prop_charge(player_id: int, path: NodePath, begin: bool) -> void:
+	if not multiplayer.is_server():
+		return
+	var player := players.get_node_or_null("Player%d" % player_id) as OfficePlayer
+	if not player:
+		return
+	if not begin:
+		player.set_meta("prop_charge", {})
+		return
+	var object := get_node_or_null(path) as RigidBody3D
+	if match_phase != MatchPhase.RUNNING or player.health <= 0.0 or not player.gameplay_enabled or not object or player.held_object != object or held_by_player.get(player_id, "") != str(path) or int(holder_by_object.get(str(path), 0)) != player_id:
+		player.set_meta("prop_charge", {})
+		_prop_action_blocked(player_id, "Cannot charge without a held object.")
+		return
+	if _drop_stranded_hold(player):
+		return
+	var active: Dictionary = player.get_meta("prop_charge", {})
+	if not active.is_empty():
+		return
+	player.set_meta("prop_charge", {"started": Time.get_ticks_msec(), "object": object.get_instance_id(), "epoch": int(object.get_meta("network_motion_epoch", 1)), "round": round_id})
+
+
+func _prop_action_blocked(player_id: int, message: String) -> void:
+	if player_id == multiplayer.get_unique_id():
+		prop_action_blocked_event(message)
+	else:
+		prop_action_blocked_event.rpc_id(player_id, message)
+
+
+@rpc("authority", "call_remote", "reliable")
+func prop_action_blocked_event(message: String) -> void:
+	var player := players.get_node_or_null("Player%d" % multiplayer.get_unique_id()) as OfficePlayer
+	if player:
+		player._cancel_charge()
+		player._notify(message)
+
+
+# Optional server tick hook; validation also performs this check before actions.
+func _release_stranded_holds() -> void:
+	if not multiplayer.is_server():
+		return
+	for player_id in held_by_player.keys():
+		var player := players.get_node_or_null("Player%d" % player_id) as OfficePlayer
+		if player:
+			_drop_stranded_hold(player)
+
+
+func _drop_stranded_hold(player: OfficePlayer) -> bool:
+	if not multiplayer.is_server() or not is_instance_valid(player.held_object):
+		return false
+	var object := player.held_object
+	var accepted: Transform3D = accepted_player_states.get(player.peer_id, player.global_transform)
+	if Vector2(object.global_position.x - accepted.origin.x, object.global_position.z - accepted.origin.z).length() <= 1.25:
+		return false
+	player.set_meta("prop_charge", {})
+	var safe: Transform3D = object.get_meta("held_safe_transform", object.global_transform)
+	if _body_pose_is_clear(object, safe, player):
+		var path := object.get_path()
+		held_by_player.erase(player.peer_id)
+		holder_by_object.erase(str(path))
+		prop_action_event.rpc("drop", player.peer_id, path, safe, safe.origin, 0.0, Vector3.ZERO)
+		_broadcast_rigid_transition(object)
+		_prop_action_blocked(player.peer_id, "Held object was obstructed and dropped safely.")
+	else:
+		_prop_action_blocked(player.peer_id, "Release blocked. Move back to your held object.")
+	return true
+
+
+func _release_path_is_clear(player: OfficePlayer, source: RigidBody3D, start: Transform3D, finish: Transform3D, shape: Shape3D) -> bool:
+	var accepted: Transform3D = accepted_player_states.get(player.peer_id, player.global_transform)
+	var eye := accepted.origin + Vector3.UP * 0.65
+	var space := get_world_3d().direct_space_state
+	# Use rays from the eye for wall separation; sweeping a large overhead prop
+	# up from the eye would incorrectly intersect floors and nearby furniture.
+	for point in [start.origin, finish.origin]:
+		var ray := PhysicsRayQueryParameters3D.create(eye, point, 1, [source.get_rid(), player.get_rid()])
+		if not space.intersect_ray(ray).is_empty():
+			return false
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = shape
+	query.transform = start
+	query.collision_mask = 1
+	query.exclude = [source.get_rid(), player.get_rid()]
+	if not space.intersect_shape(query, 1).is_empty():
+		return false
+	query.motion = finish.origin - start.origin
+	if query.motion.length_squared() > 0.000001:
+		var fractions := space.cast_motion(query)
+		if fractions[0] < 1.0:
+			return false
+	return true
+
+
 func request_prop_action(action: String, player_id: int, path: NodePath, aim_direction: Vector3, charge: float, torque: Vector3) -> void:
 	if multiplayer.is_server():
 		_validate_prop_action(action, player_id, path, aim_direction, charge, torque)
@@ -1410,36 +1686,85 @@ func server_prop_action(action: String, player_id: int, path: NodePath, aim_dire
 
 
 func _validate_prop_action(action: String, player_id: int, path: NodePath, aim_direction: Vector3, charge: float, torque: Vector3) -> void:
-	if match_phase != MatchPhase.RUNNING:
+	if not multiplayer.is_server() or match_phase != MatchPhase.RUNNING:
 		return
-	if action not in ["pickup", "drop", "fire_part", "throw"]:
+	if action not in ["pickup", "drop", "fire_part", "throw", "deflect"]:
 		return
 	var player := players.get_node_or_null("Player%d" % player_id) as OfficePlayer
+	if not player:
+		return
+	if player.health <= 0.0 or not player.gameplay_enabled:
+		player.set_meta("prop_charge", {})
+		_prop_action_blocked(player_id, "Actions are unavailable right now.")
+		return
+	if _drop_stranded_hold(player):
+		return
+	var active_charge: Dictionary = player.get_meta("prop_charge", {})
+	if action in ["drop", "throw", "fire_part", "pickup", "deflect"]:
+		player.set_meta("prop_charge", {})
 	var object := get_node_or_null(path) as RigidBody3D
 	if not player or not object or not object.is_in_group("pickupable"):
+		_prop_action_blocked(player_id, "Object is no longer available.")
 		return
 	if not aim_direction.is_finite() or not is_finite(charge) or not torque.is_finite():
+		_prop_action_blocked(player_id, "Invalid release request.")
 		return
 	var object_key := str(path)
+	var now := Time.get_ticks_msec()
+	if action in ["throw", "fire_part", "deflect"] and now < int(player.get_meta("prop_action_ready", 0)):
+		_prop_action_blocked(player_id, "Recovering. Try again.")
+		return
+	if action in ["throw", "fire_part"]:
+		if active_charge.is_empty() or int(active_charge.get("object", 0)) != object.get_instance_id() or int(active_charge.get("epoch", -1)) != int(object.get_meta("network_motion_epoch", 1)) or int(active_charge.get("round", -1)) != round_id:
+			_prop_action_blocked(player_id, "Start charging before releasing.")
+			return
+		# Reliable begin/release ordering permits a small jitter allowance, not client-timed power.
+		charge = minf(charge, float(maxi(0, now - int(active_charge["started"])) + 100) / 1100.0)
+	if action == "deflect":
+		if held_by_player.has(player_id) or not object.has_method("deflect") or object.linear_velocity.length() < 2.0:
+			_prop_action_blocked(player_id, "Cannot deflect this object.")
+			return
+		var accepted_deflect: Transform3D = accepted_player_states.get(player_id, player.global_transform)
+		if accepted_deflect.origin.distance_to(object.global_position) > player.pickup_range + 1.25:
+			_prop_action_blocked(player_id, "Object is out of reach.")
+			return
+		if not _has_pickup_line_of_sight(player, accepted_deflect, object, aim_direction):
+			_prop_action_blocked(player_id, "Deflection is obstructed.")
+			return
+		var deflect_point := _get_authoritative_aim_point(player_id, player, object, aim_direction)
+		player.set_meta("prop_action_ready", now + 150)
+		prop_action_event.rpc(action, player_id, path, object.global_transform, deflect_point, 0.0, Vector3.ZERO)
+		_add_hostility(2.5)
+		_broadcast_rigid_transition(object)
+		return
 	if action == "pickup":
 		if held_by_player.has(player_id) or holder_by_object.has(object_key) or player.held_object:
+			_prop_action_blocked(player_id, "Object is already held.")
 			return
 		var accepted: Transform3D = accepted_player_states.get(player_id, player.global_transform)
 		if accepted.origin.distance_to(object.global_position) > player.pickup_range + 1.0:
+			_prop_action_blocked(player_id, "Object is out of reach.")
 			return
 		if not _has_pickup_line_of_sight(player, accepted, object, aim_direction):
+			_prop_action_blocked(player_id, "Pickup is obstructed.")
 			return
 	else:
 		if held_by_player.get(player_id, "") != object_key or int(holder_by_object.get(object_key, 0)) != player_id:
+			_prop_action_blocked(player_id, "Object is no longer held.")
 			return
 		if player.held_object != object:
+			_prop_action_blocked(player_id, "Object is no longer held.")
 			return
-	charge = clampf(charge, 0.0, 1.0)
-	torque = torque.limit_length(25.0)
+	if action == "fire_part" and not object.has_method("release_next_part"):
+		_prop_action_blocked(player_id, "Object has no releasable parts.")
+		return
+	charge = clampf(charge, 0.0, 1.5)
+	torque = torque.limit_length(40.0)
 	var action_transform := object.global_transform
 	if action in ["drop", "throw"]:
 		var release_transform: Variant = _find_clear_release_transform(object, player)
 		if release_transform == null:
+			_prop_action_blocked(player_id, "Release blocked. Move into open space.")
 			return
 		action_transform = release_transform
 		object.global_transform = action_transform
@@ -1449,11 +1774,14 @@ func _validate_prop_action(action: String, player_id: int, path: NodePath, aim_d
 	if action == "fire_part":
 		var part_transform: Variant = _find_clear_part_release_transform(object, player, aim_point)
 		if part_transform == null:
+			_prop_action_blocked(player_id, "Shot blocked. Move into open space.")
 			return
 		action_transform = part_transform
 	if action == "pickup":
 		held_by_player[player_id] = object_key
 		holder_by_object[object_key] = player_id
+	if action in ["throw", "fire_part"]:
+		player.set_meta("prop_action_ready", now + 150)
 	prop_action_event.rpc(action, player_id, path, action_transform, aim_point, charge, torque)
 	var released := action in ["drop", "throw"] or (action == "fire_part" and player.held_object == null)
 	if released:
@@ -1461,7 +1789,12 @@ func _validate_prop_action(action: String, player_id: int, path: NodePath, aim_d
 		holder_by_object.erase(object_key)
 	var transitioned_body: RigidBody3D = player.last_created_piece if action == "fire_part" else object
 	if transitioned_body:
+		_apply_body_chaos(transitioned_body)
 		_broadcast_rigid_transition(transitioned_body, action == "fire_part")
+	_add_hostility(0.8 if action == "pickup" else 1.8)
+	if charge >= 1.35 and action in ["fire_part", "throw"]:
+		chaos_burst_event.rpc("overcharge", action_transform.origin, 1.0)
+		overcharge_kick_event.rpc(player_id, -aim_direction.normalized() * 4.5 + Vector3.UP * 1.8)
 
 
 @rpc("authority", "call_local", "reliable")
@@ -1486,9 +1819,17 @@ func prop_action_event(action: String, player_id: int, path: NodePath, action_tr
 			var piece := player.last_created_piece
 			if piece:
 				audio.play_launch(piece.global_position, _body_audio_material(piece), charge, gore)
+				if not dedicated_server:
+					visual_effects.spawn_launch(_body_audio_material(piece), piece.global_position, player.last_shot_launch_direction, charge)
 		"throw":
 			player.network_throw(path, action_transform, aim_point, charge, torque)
 			audio.play_launch(action_transform.origin, material, charge, gore)
+			if not dedicated_server:
+				visual_effects.spawn_launch(material, action_transform.origin, player.last_shot_launch_direction, charge)
+		"deflect":
+			if object and object.has_method("deflect"):
+				object.deflect(player_id, (aim_point - object.global_position).normalized())
+			audio.play_ui("hit", -7.0, 1.3)
 
 
 func _body_audio_material(body: Object) -> String:
@@ -1500,6 +1841,117 @@ func _body_audio_material(body: Object) -> String:
 func report_impact_audio(at: Vector3, material: String, strength: float) -> void:
 	if multiplayer.is_server():
 		impact_audio_event.rpc(at, material, clampf(strength, 0.0, 1.0))
+
+
+func report_chaos_impact(source: RigidBody3D, hit: Node, speed: float) -> void:
+	if not multiplayer.is_server() or match_phase != MatchPhase.RUNNING:
+		return
+	var prop := hit as OfficeProp
+	if not prop:
+		prop = source as OfficeProp
+	if not prop or prop.kind not in [OfficeProp.Kind.CHAIR, OfficeProp.Kind.MONITOR, OfficeProp.Kind.WATER_COOLER, OfficeProp.Kind.COPY_MACHINE, OfficeProp.Kind.MICROWAVE, OfficeProp.Kind.SERVER_RACK, OfficeProp.Kind.FIRE_EXTINGUISHER]:
+		return
+	var now := Time.get_ticks_msec()
+	if now < int(prop.get_meta("chaos_reaction_ready", 0)):
+		return
+	prop.set_meta("chaos_reaction_ready", now + 5000)
+	var attacker := int(source.get("thrown_by"))
+	var at := prop.global_position
+	match prop.kind:
+		OfficeProp.Kind.CHAIR:
+			if speed < 5.0:
+				return
+			prop.freeze = false
+			prop.sleeping = false
+			prop.apply_central_impulse(source.linear_velocity.normalized() * maxf(10.0, prop.mass * 7.0) + Vector3.UP * 2.0)
+			chaos_burst_event.rpc("soft", at, 0.55)
+		OfficeProp.Kind.FIRE_EXTINGUISHER:
+			prop.freeze = false
+			prop.sleeping = false
+			prop.apply_central_impulse(Vector3(chaos_rng.randf_range(-1.0, 1.0), 0.5, chaos_rng.randf_range(-1.0, 1.0)).normalized() * maxf(24.0, prop.mass * 16.0))
+			prop.apply_torque_impulse(Vector3(18, 25, -20))
+			chaos_burst_event.rpc("extinguisher", at, 1.0)
+		OfficeProp.Kind.MICROWAVE:
+			_radial_chaos(at, 7.0, 26.0, 42.0, attacker, prop)
+			chaos_burst_event.rpc("explosion", at, 1.0)
+		OfficeProp.Kind.SERVER_RACK, OfficeProp.Kind.MONITOR:
+			var electrical_damage := 38.0 if chaos_event == ChaosEvent.SPRINKLERS else 22.0
+			var electrical_radius := 7.0 if chaos_event == ChaosEvent.SPRINKLERS else 4.5
+			_radial_chaos(at, electrical_radius, 11.0, electrical_damage, attacker, prop)
+			chaos_burst_event.rpc("electric", at, 0.85)
+		OfficeProp.Kind.WATER_COOLER:
+			_radial_chaos(at, 4.0, 8.0, 0.0, attacker, prop)
+			chaos_burst_event.rpc("water", at, 0.8)
+			if chaos_event == ChaosEvent.NONE:
+				_start_chaos_event(ChaosEvent.SPRINKLERS, 8.0)
+		OfficeProp.Kind.COPY_MACHINE:
+			_radial_chaos(at, 5.0, 14.0, 12.0, attacker, prop)
+			chaos_burst_event.rpc("paper", at, 0.9)
+	_add_hostility(5.0)
+
+
+func _radial_chaos(at: Vector3, radius: float, impulse: float, damage: float, attacker: int, excluded: RigidBody3D) -> void:
+	var space := get_world_3d().direct_space_state
+	# Only architecture blocks radial effects, not movable furniture or players.
+	var sight := PhysicsRayQueryParameters3D.create(at, at, 1)
+	sight.hit_from_inside = true
+	for node in get_tree().get_nodes_in_group("pickupable"):
+		var body := node as RigidBody3D
+		if not body or body == excluded or _holder_for_body(body) > 0:
+			continue
+		var distance := body.global_position.distance_to(at)
+		if distance >= radius:
+			continue
+		sight.to = body.global_position
+		if distance > 0.001 and not space.intersect_ray(sight).is_empty():
+			continue
+		var direction := (body.global_position - at).normalized()
+		body.freeze = false
+		body.sleeping = false
+		var fixture := body as OfficeProp
+		if fixture and fixture.kind == OfficeProp.Kind.FLUORESCENT_FIXTURE:
+			if fixture.powered:
+				fixture.knock_loose()
+			else:
+				broadcast_prop_state(fixture)
+		body.apply_central_impulse((direction + Vector3.UP * 0.3).normalized() * impulse * (1.0 - distance / radius) * maxf(0.35, body.mass))
+	for node in players.get_children():
+		var player := node as OfficePlayer
+		if not player:
+			continue
+		var distance := player.global_position.distance_to(at)
+		if distance >= radius:
+			continue
+		sight.to = player.global_position
+		if distance > 0.001 and not space.intersect_ray(sight).is_empty():
+			continue
+		var direction := (player.global_position - at).normalized()
+		if attacker > 0 and damage > 0.0:
+			_apply_damage(player.peer_id, attacker, damage * (1.0 - distance / radius), direction, excluded)
+
+
+@rpc("authority", "call_local", "unreliable")
+func chaos_burst_event(kind: String, at: Vector3, strength: float) -> void:
+	if dedicated_server:
+		return
+	var material := "plastic"
+	match kind:
+		"electric", "extinguisher": material = "metal"
+		"water": material = "glass"
+		"paper": material = "soft"
+		"explosion", "overcharge": material = "ceramic"
+	visual_effects.spawn_chaos(kind, at, strength)
+	audio.play_impact(material, at, strength)
+	var local_player := players.get_node_or_null("Player%d" % multiplayer.get_unique_id()) as OfficePlayer
+	if local_player and local_player.global_position.distance_to(at) < 10.0:
+		local_player.apply_chaos_shake(strength * (1.0 - local_player.global_position.distance_to(at) / 10.0))
+
+
+@rpc("authority", "call_local", "reliable")
+func overcharge_kick_event(player_id: int, impulse: Vector3) -> void:
+	var player := players.get_node_or_null("Player%d" % player_id) as OfficePlayer
+	if player:
+		player.velocity += impulse
 
 
 func broadcast_prop_state(body: RigidBody3D) -> void:
@@ -1516,6 +1968,8 @@ func prop_state_event(path: NodePath, state: Dictionary) -> void:
 
 @rpc("authority", "call_local", "unreliable")
 func impact_audio_event(at: Vector3, material: String, strength: float) -> void:
+	if not dedicated_server:
+		visual_effects.spawn_impact(material, at, strength)
 	audio.play_impact(material, at, strength)
 
 
@@ -1551,6 +2005,8 @@ func _has_pickup_line_of_sight(player: OfficePlayer, accepted: Transform3D, obje
 
 
 func _find_clear_release_transform(object: RigidBody3D, player: OfficePlayer) -> Variant:
+	player.set_meta("prop_charge", {})
+	var accepted: Transform3D = accepted_player_states.get(player.peer_id, player.global_transform)
 	var candidates: Array[Transform3D] = [object.global_transform]
 	for distance in [0.2, 0.45, 0.75]:
 		for direction in [Vector3.DOWN, -player.global_basis.z, player.global_basis.x, -player.global_basis.x]:
@@ -1558,13 +2014,27 @@ func _find_clear_release_transform(object: RigidBody3D, player: OfficePlayer) ->
 			candidate.origin += direction * distance
 			candidates.append(candidate)
 	for candidate in candidates:
-		var horizontal_offset := Vector2(candidate.origin.x - player.global_position.x, candidate.origin.z - player.global_position.z)
-		if horizontal_offset.length() <= 1.25 and _body_pose_is_clear(object, candidate, player):
+		var horizontal_offset := Vector2(candidate.origin.x - accepted.origin.x, candidate.origin.z - accepted.origin.z)
+		if horizontal_offset.length() > 1.25 or not _body_pose_is_clear(object, candidate, player):
+			continue
+		var path_clear := true
+		var inverse_body := object.global_transform.affine_inverse()
+		for node in object.find_children("*", "CollisionShape3D", true, false):
+			var collision := node as CollisionShape3D
+			if not collision or collision.disabled or not collision.shape:
+				continue
+			if not _release_path_is_clear(player, object, collision.global_transform, candidate * inverse_body * collision.global_transform, collision.shape):
+				path_clear = false
+				break
+		if path_clear:
 			return candidate
 	return null
 
 
 func _find_clear_part_release_transform(source: RigidBody3D, player: OfficePlayer, aim_point: Vector3) -> Variant:
+	var accepted: Transform3D = accepted_player_states.get(player.peer_id, player.global_transform)
+	if Vector2(source.global_position.x - accepted.origin.x, source.global_position.z - accepted.origin.z).length() > 1.25:
+		return null
 	if not source.has_method("next_part_descriptor"):
 		return null
 	var descriptor: Dictionary = source.next_part_descriptor()
@@ -1591,6 +2061,10 @@ func _find_clear_part_release_transform(source: RigidBody3D, player: OfficePlaye
 			offset.origin += player.global_basis.x * side
 			candidates.append(offset)
 	for candidate in candidates:
+		if Vector2(candidate.origin.x - accepted.origin.x, candidate.origin.z - accepted.origin.z).length() > 1.25:
+			continue
+		if not _release_path_is_clear(player, source, desired, candidate, shape):
+			continue
 		var query := PhysicsShapeQueryParameters3D.new()
 		query.shape = shape
 		query.transform = candidate
@@ -1832,6 +2306,9 @@ func _apply_damage(victim_id: int, attacker_id: int, damage: float, direction: V
 	if not is_finite(damage) or not direction.is_finite():
 		return false
 	damage = clampf(damage, 0.0, 75.0)
+	if chaos_modifier == RoundModifier.FRAGILE:
+		damage = minf(75.0, damage * 1.45)
+	_add_hostility(damage * 0.075)
 	if damage <= 0.0:
 		return false
 	if direction.length_squared() < 0.001:
@@ -1847,7 +2324,8 @@ func _apply_damage(victim_id: int, attacker_id: int, damage: float, direction: V
 		corpse_serial += 1
 		var angular_velocity := Vector3(0.8, 0.3, -0.6) * (-1.0 if corpse_serial % 2 == 0 else 1.0)
 		var corpse_transform := _find_clear_corpse_transform(death_transform, victim, source)
-		var corpse_velocity := (direction * 1.15 + Vector3.UP * 0.35).limit_length(1.45)
+		var corpse_force := 3.4 if chaos_modifier == RoundModifier.CORPSE_CANNON or final_minute_active else 1.45
+		var corpse_velocity := (direction * corpse_force + Vector3.UP * corpse_force * 0.4).limit_length(corpse_force)
 		spawn_corpse_event.rpc(corpse_serial, roster.get(victim_id, "Player"), victim.player_color, corpse_transform, Vector3.ZERO, Vector3.ZERO, 6)
 		var spawned_corpse := corpses.get_node_or_null("Corpse%04d" % corpse_serial) as RigidBody3D
 		if spawned_corpse:
@@ -1856,6 +2334,7 @@ func _apply_damage(victim_id: int, attacker_id: int, damage: float, direction: V
 			_broadcast_rigid_transition(spawned_corpse, true)
 			_activate_new_corpse(spawned_corpse, corpse_velocity, angular_velocity)
 		scores[attacker_id] = int(scores.get(attacker_id, 0)) + 1
+		_add_hostility(8.0)
 		respawn_event.rpc(victim_id, _spawn_position(randi() % MAX_PLAYERS, victim), scores)
 	return true
 
@@ -1979,6 +2458,211 @@ func _clear_corpses() -> void:
 		corpse.queue_free()
 
 
+func _prepare_chaos_round() -> void:
+	if not multiplayer.is_server():
+		return
+	chaos_seed = int(Time.get_ticks_msec()) ^ (round_id * 7919)
+	chaos_rng.seed = chaos_seed
+	chaos_modifier = chaos_rng.randi_range(RoundModifier.STANDARD, RoundModifier.CORPSE_CANNON)
+	chaos_event = ChaosEvent.NONE
+	chaos_event_remaining = 0.0
+	chaos_event_cooldown = chaos_rng.randf_range(16.0, 27.0)
+	chaos_hostility = 0.0
+	final_minute_active = false
+	final_purge_triggered = false
+	_broadcast_chaos("ROUND POLICY: %s" % CHAOS_MODIFIER_NAMES[chaos_modifier])
+
+
+func _process_chaos(delta: float) -> void:
+	if chaos_event != ChaosEvent.NONE:
+		chaos_event_remaining = maxf(0.0, chaos_event_remaining - delta)
+		chaos_impulse_accumulator += delta
+		if chaos_impulse_accumulator >= (0.24 if chaos_event == ChaosEvent.EARTHQUAKE else 0.8):
+			chaos_impulse_accumulator = 0.0
+			if chaos_event == ChaosEvent.EARTHQUAKE:
+				_shake_office()
+			elif chaos_event == ChaosEvent.DOWNSIZING:
+				_launch_random_prop()
+		if chaos_event_remaining <= 0.0:
+			_stop_chaos_event()
+	else:
+		chaos_event_cooldown -= delta * lerpf(1.0, 2.5, chaos_hostility / 100.0)
+		if chaos_event_cooldown <= 0.0:
+			_start_chaos_event(chaos_rng.randi_range(ChaosEvent.EARTHQUAKE, ChaosEvent.DOWNSIZING))
+	chaos_sync_accumulator += delta
+	if chaos_sync_accumulator >= 1.0:
+		chaos_sync_accumulator = 0.0
+		sync_chaos_meter.rpc(round_id, chaos_hostility, chaos_event_remaining)
+	if match_duration >= 90.0 and phase_remaining <= 60.0 and not final_minute_active:
+		final_minute_active = true
+		_broadcast_chaos("FINAL MINUTE: ALL POLICIES VOID")
+	if match_duration >= 90.0 and phase_remaining <= 10.0 and not final_purge_triggered:
+		final_purge_triggered = true
+		_broadcast_chaos("ASSET LIQUIDATION: EVERYTHING MOVES")
+		_unfreeze_the_office()
+
+
+func _start_chaos_event(event_id: int, duration := -1.0) -> void:
+	chaos_event = event_id
+	chaos_event_remaining = duration if duration > 0.0 else chaos_rng.randf_range(9.0, 15.0)
+	chaos_impulse_accumulator = 0.0
+	_broadcast_chaos(CHAOS_EVENT_NAMES[chaos_event])
+
+
+func _stop_chaos_event() -> void:
+	if chaos_event == ChaosEvent.NONE:
+		return
+	var ended_event := chaos_event
+	chaos_event = ChaosEvent.NONE
+	chaos_event_remaining = 0.0
+	chaos_event_cooldown = chaos_rng.randf_range(12.0, 23.0)
+	_broadcast_chaos("")
+	if ended_event == ChaosEvent.BLACKOUT:
+		for node in get_tree().get_nodes_in_group("destructible_prop"):
+			var fixture := node as OfficeProp
+			if fixture and fixture.kind == OfficeProp.Kind.FLUORESCENT_FIXTURE:
+				broadcast_prop_state(fixture)
+
+
+func _broadcast_chaos(announcement: String) -> void:
+	chaos_revision += 1
+	chaos_state_event.rpc(round_id, chaos_revision, chaos_event, chaos_event_remaining, chaos_modifier, chaos_hostility, chaos_seed, announcement)
+
+
+@rpc("authority", "call_local", "reliable")
+func chaos_state_event(event_round_id: int, revision: int, event_id: int, remaining: float, modifier: int, hostility: float, seed: int, announcement: String) -> void:
+	if event_round_id != round_id or revision < chaos_revision:
+		return
+	chaos_revision = revision
+	chaos_event = event_id
+	chaos_event_remaining = remaining
+	chaos_modifier = modifier
+	chaos_hostility = hostility
+	if chaos_seed != seed:
+		chaos_seed = seed
+		chaos_rng.seed = seed
+	_apply_chaos_world_state()
+	if not announcement.is_empty() and not dedicated_server:
+		show_notice(announcement)
+		audio.play_ui("urgent_tick", -4.0, 0.82)
+
+
+@rpc("authority", "call_remote", "unreliable")
+func sync_chaos_meter(event_round_id: int, hostility: float, remaining: float) -> void:
+	if event_round_id == round_id:
+		chaos_hostility = hostility
+		chaos_event_remaining = remaining
+
+
+func _apply_chaos_world_state() -> void:
+	if not office_map or not is_instance_valid(office_map):
+		return
+	office_map.set_blackout(chaos_event == ChaosEvent.BLACKOUT)
+	office_map.set_sprinklers(chaos_event == ChaosEvent.SPRINKLERS)
+	for node in players.get_children():
+		var player := node as OfficePlayer
+		if player:
+			_apply_player_chaos(player)
+	for node in get_tree().get_nodes_in_group("pickupable"):
+		var body := node as RigidBody3D
+		if body:
+			_apply_body_chaos(body)
+
+
+func _apply_player_chaos(player: OfficePlayer) -> void:
+	var gravity_scale := 0.28 if chaos_event == ChaosEvent.LOW_GRAVITY else 1.0
+	var speed_scale := 1.45 if chaos_modifier == RoundModifier.TURBO else 1.0
+	player.set_chaos_movement(gravity_scale, speed_scale, chaos_event == ChaosEvent.SPRINKLERS)
+
+
+func _apply_body_chaos(body: RigidBody3D) -> void:
+	if not body.has_meta("chaos_base_mass"):
+		body.set_meta("chaos_base_mass", body.mass)
+	var mass_scale := 0.32 if chaos_modifier == RoundModifier.LIGHTWEIGHT else 2.2 if chaos_modifier == RoundModifier.HEAVYWEIGHT else 1.0
+	body.mass = maxf(0.1, float(body.get_meta("chaos_base_mass")) * mass_scale)
+	body.gravity_scale = 0.22 if chaos_event == ChaosEvent.LOW_GRAVITY else 1.0
+	if chaos_modifier == RoundModifier.BOUNCY:
+		var material := PhysicsMaterial.new()
+		material.bounce = 0.86
+		material.friction = 0.18
+		body.physics_material_override = material
+	else:
+		body.physics_material_override = null
+
+
+func get_throw_force_multiplier() -> float:
+	var value := 1.0
+	if chaos_modifier == RoundModifier.LIGHTWEIGHT:
+		value *= 1.3
+	elif chaos_modifier == RoundModifier.HEAVYWEIGHT:
+		value *= 0.88
+	if final_minute_active:
+		value *= 1.75
+	return value
+
+
+func _add_hostility(amount: float) -> void:
+	if multiplayer.is_server() and match_phase == MatchPhase.RUNNING:
+		chaos_hostility = clampf(chaos_hostility + amount, 0.0, 100.0)
+
+
+func _shake_office() -> void:
+	var bodies := get_tree().get_nodes_in_group("pickupable")
+	bodies.shuffle()
+	for index in mini(32, bodies.size()):
+		var body := bodies[index] as RigidBody3D
+		if not body or _holder_for_body(body) > 0:
+			continue
+		body.freeze = false
+		body.sleeping = false
+		var fixture := body as OfficeProp
+		if fixture and fixture.kind == OfficeProp.Kind.FLUORESCENT_FIXTURE:
+			if fixture.powered:
+				fixture.knock_loose()
+			else:
+				broadcast_prop_state(fixture)
+		body.apply_central_impulse(Vector3(chaos_rng.randf_range(-2.8, 2.8), chaos_rng.randf_range(0.4, 2.4), chaos_rng.randf_range(-2.8, 2.8)) * maxf(0.5, body.mass))
+
+
+func _launch_random_prop() -> void:
+	var props := get_tree().get_nodes_in_group("destructible_prop")
+	if props.is_empty():
+		return
+	for attempt in 12:
+		var body := props[chaos_rng.randi_range(0, props.size() - 1)] as RigidBody3D
+		if body and _holder_for_body(body) == 0:
+			body.freeze = false
+			body.sleeping = false
+			var fixture := body as OfficeProp
+			if fixture and fixture.kind == OfficeProp.Kind.FLUORESCENT_FIXTURE:
+				if fixture.powered:
+					fixture.knock_loose()
+				else:
+					broadcast_prop_state(fixture)
+			body.apply_central_impulse(Vector3(chaos_rng.randf_range(-1.0, 1.0), 0.65, chaos_rng.randf_range(-1.0, 1.0)).normalized() * maxf(12.0, body.mass * 8.0))
+			body.apply_torque_impulse(Vector3(8, 13, -9))
+			_broadcast_rigid_transition(body)
+			return
+
+
+func _unfreeze_the_office() -> void:
+	var bodies := get_tree().get_nodes_in_group("destructible_prop")
+	bodies.shuffle()
+	for index in mini(72, bodies.size()):
+		var body := bodies[index] as RigidBody3D
+		if not body or _holder_for_body(body) > 0:
+			continue
+		body.freeze = false
+		body.sleeping = false
+		var fixture := body as OfficeProp
+		if fixture and fixture.kind == OfficeProp.Kind.FLUORESCENT_FIXTURE:
+			if fixture.powered:
+				fixture.knock_loose()
+			else:
+				broadcast_prop_state(fixture)
+		body.apply_central_impulse(Vector3(chaos_rng.randf_range(-1.0, 1.0), chaos_rng.randf_range(0.2, 0.8), chaos_rng.randf_range(-1.0, 1.0)).normalized() * maxf(8.0, body.mass * 5.0))
+
+
 @rpc("authority", "call_local", "reliable")
 func reset_round_event(new_round_id: int) -> void:
 	round_id = new_round_id
@@ -1996,6 +2680,7 @@ func reset_round_event(new_round_id: int) -> void:
 		child.free()
 	corpse_serial = 0
 	office_map.reset_map()
+	_apply_chaos_world_state()
 	scores.clear()
 	for id in roster:
 		scores[id] = 0
@@ -2009,6 +2694,7 @@ func reset_round_event(new_round_id: int) -> void:
 		if not spawn_nodes.is_empty():
 			spawn_position = (spawn_nodes[index % spawn_nodes.size()] as Marker3D).global_position
 		player.reset_for_round(spawn_position)
+		_apply_player_chaos(player)
 		if multiplayer.is_server():
 			accepted_player_states[player.peer_id] = player.global_transform
 			accepted_player_times[player.peer_id] = Time.get_ticks_msec()
@@ -2033,29 +2719,80 @@ func respawn_event(victim_id: int, spawn_position: Vector3, new_scores: Dictiona
 
 func _spawn_position(index: int, excluded_body: CollisionObject3D = null) -> Vector3:
 	var spawns := get_tree().get_nodes_in_group("player_spawn")
-	if spawns.is_empty():
-		return Vector3(0, 0.9, 8.5)
+	spawns.sort_custom(func(a: Node, b: Node) -> bool: return a.name.naturalnocasecmp_to(b.name) < 0)
+	var origins: Array[Vector3] = []
 	for offset in spawns.size():
-		var candidate := (spawns[(index + offset) % spawns.size()] as Marker3D).global_position
-		if _is_spawn_clear(candidate, excluded_body):
-			return candidate
-	push_warning("All player spawn markers are occupied; using the fallback position")
-	return Vector3(0, 0.9, 8.5)
+		origins.append((spawns[posmod(index + offset, spawns.size())] as Marker3D).global_position)
+	if origins.is_empty():
+		origins.append(Vector3(0, 0.9, 8.5))
+	var space := get_world_3d().direct_space_state
+	# Prefer clear markers; only search nearby floor-supported offsets if needed.
+	for pass_index in 2:
+		var candidates: Array[Vector3] = []
+		for origin in origins:
+			if pass_index == 0:
+				candidates.append(origin)
+			else:
+				for ring in range(1, 4):
+					for step in 8:
+						var angle := TAU * float(step) / 8.0
+						candidates.append(origin + Vector3(cos(angle), 0, sin(angle)) * float(ring) * 1.25)
+		var found := false
+		var best := origins[0]
+		var best_visible := 2147483647
+		var best_distance := -1.0
+		for candidate in candidates:
+			if not _is_spawn_clear(candidate, excluded_body):
+				continue
+			var visible_opponents := 0
+			var nearest_distance := INF
+			for node in players.get_children():
+				var opponent := node as OfficePlayer
+				if not opponent or opponent == excluded_body or opponent.health <= 0.0:
+					continue
+				nearest_distance = minf(nearest_distance, candidate.distance_squared_to(opponent.global_position))
+				var sight := PhysicsRayQueryParameters3D.create(candidate + Vector3.UP * 0.65, opponent.global_position + Vector3.UP * 0.65, 1)
+				sight.hit_from_inside = true
+				if space.intersect_ray(sight).is_empty():
+					visible_opponents += 1
+			if not found or visible_opponents < best_visible or (visible_opponents == best_visible and nearest_distance > best_distance):
+				found = true
+				best = candidate
+				best_visible = visible_opponents
+				best_distance = nearest_distance
+		if found:
+			return best
+	if excluded_body and _is_spawn_clear(excluded_body.global_position, excluded_body):
+		return excluded_body.global_position
+	# The caller requires a position even if the entire search area is obstructed.
+	push_error("No clear player spawn marker or local fallback; using the preferred marker")
+	return origins[0]
 
 
 func _is_spawn_clear(position: Vector3, excluded_body: CollisionObject3D = null) -> bool:
+	if not position.is_finite():
+		return false
 	var shape := CapsuleShape3D.new()
 	shape.radius = 0.45
 	shape.height = 1.7
 	var query := PhysicsShapeQueryParameters3D.new()
 	query.shape = shape
 	query.transform = Transform3D(Basis.IDENTITY, position)
-	query.collision_mask = 7
+	query.collision_mask = 15
 	query.collide_with_areas = false
 	query.collide_with_bodies = true
 	if excluded_body:
 		query.exclude = [excluded_body.get_rid()]
-	return get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty()
+	var space := get_world_3d().direct_space_state
+	if not space.intersect_shape(query, 1).is_empty():
+		return false
+	# Keep local fallbacks on supported floors, not over stairwell/slab openings.
+	for offset in [Vector3.ZERO, Vector3(0.3, 0, 0), Vector3(-0.3, 0, 0), Vector3(0, 0, 0.3), Vector3(0, 0, -0.3)]:
+		var floor_query := PhysicsRayQueryParameters3D.create(position + offset, position + offset + Vector3.DOWN * 1.15, 1)
+		var floor_hit := space.intersect_ray(floor_query)
+		if floor_hit.is_empty() or (floor_hit["normal"] as Vector3).dot(Vector3.UP) < 0.7:
+			return false
+	return true
 
 
 func _update_hud() -> void:
@@ -2068,6 +2805,9 @@ func _update_hud() -> void:
 	var displayed_seconds := ceili(match_time)
 	timer_label.text = "%02d:%02d" % [displayed_seconds / 60, displayed_seconds % 60]
 	score_label.text = "SCORE  %d" % int(scores.get(local_id, 0))
+	chaos_label.text = "HOSTILITY  %d%%\n%s" % [roundi(chaos_hostility), CHAOS_MODIFIER_NAMES[chaos_modifier]]
+	var displaying_final_minute := match_duration >= 90.0 and match_phase == MatchPhase.RUNNING and phase_remaining <= 60.0
+	chaos_event_label.text = "%s  %ds" % [CHAOS_EVENT_NAMES[chaos_event], ceili(chaos_event_remaining)] if chaos_event != ChaosEvent.NONE else ("FINAL MINUTE: ALL POLICIES VOID" if displaying_final_minute else "")
 	prompt_label.text = player.get_interaction_text()
 	charge_bar.value = player.get_charge() * 100.0
 	if match_phase == MatchPhase.RUNNING and is_instance_valid(player.held_object):
@@ -2113,16 +2853,38 @@ func _render_leaderboard() -> void:
 		var name_order := str(a["name"]).nocasecmp_to(str(b["name"]))
 		return name_order < 0 if name_order != 0 else a["id"] < b["id"]
 	)
-	recap_winner.text = "%s wins" % entries[0]["name"] if not entries.is_empty() else "No winner"
+	var winners: PackedStringArray = []
+	for entry in entries:
+		if entry["score"] == entries[0]["score"]:
+			winners.append(str(entry["name"]))
+	recap_winner.text = "No winner" if winners.is_empty() else "%s wins" % winners[0] if winners.size() == 1 else "Tie: %s" % ", ".join(winners)
 	var local_id := multiplayer.get_unique_id()
+	var rank := 0
+	var rank_width := 48.0
+	var score_width := 64.0
+	var font := leaderboard.get_theme_font("font", "Label")
+	for entry in entries:
+		score_width = maxf(score_width, font.get_string_size(str(entry["score"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x)
+	rank_width = maxf(rank_width, font.get_string_size("%d." % entries.size(), HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x)
 	for index in entries.size():
 		var entry := entries[index]
-		var row := Label.new()
-		row.text = "%d.  %-24s  %d" % [index + 1, entry["name"], entry["score"]]
-		row.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		row.add_theme_font_size_override("font_size", 22)
-		if entry["id"] == local_id:
-			row.add_theme_color_override("font_color", Color(0.96, 0.67, 0.14))
+		if index == 0 or entry["score"] != entries[index - 1]["score"]:
+			rank = index + 1
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 16)
+		for column in 3:
+			var label := Label.new()
+			label.text = ["%d." % rank, str(entry["name"]), str(entry["score"])][column]
+			label.add_theme_font_size_override("font_size", 22)
+			if column == 1:
+				label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			else:
+				label.custom_minimum_size.x = rank_width if column == 0 else score_width
+				label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			if entry["id"] == local_id:
+				label.add_theme_color_override("font_color", Color(0.96, 0.67, 0.14))
+			row.add_child(label)
 		leaderboard.add_child(row)
 
 
@@ -2137,9 +2899,10 @@ func show_damage(amount: float, direction := Vector3.ZERO, lethal := false) -> v
 	if dedicated_server:
 		return
 	show_notice("-%.0f health" % amount)
-	damage_overlay.color = Color(0.72, 0.015, 0.01, 0.52 if lethal else 0.34)
-	var tween := create_tween()
-	tween.tween_property(damage_overlay, "color:a", 0.0, 0.42)
+	if not session_menu or not session_menu.reduced_flashes:
+		damage_overlay.color = Color(0.72, 0.015, 0.01, 0.52 if lethal else 0.34)
+		var tween := create_tween()
+		tween.tween_property(damage_overlay, "color:a", 0.0, 0.42)
 	var local_id := multiplayer.get_unique_id()
 	var player := players.get_node_or_null("Player%d" % local_id) as OfficePlayer
 	if player:
@@ -2149,7 +2912,7 @@ func show_damage(amount: float, direction := Vector3.ZERO, lethal := false) -> v
 func show_hit_marker(lethal: bool) -> void:
 	if dedicated_server:
 		return
-	hit_marker.text = "X"
+	hit_marker.text = "KO" if lethal else "X"
 	hit_marker.modulate = Color(1.0, 0.16, 0.1, 1.0) if lethal else Color(1.0, 1.0, 1.0, 1.0)
 	var tween := create_tween()
 	tween.tween_property(hit_marker, "modulate:a", 0.0, 0.24)

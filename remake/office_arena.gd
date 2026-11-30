@@ -1,0 +1,876 @@
+class_name RumbleArena
+extends Node3D
+## Standalone office. Public positions are world-space feet/support positions.
+## Instantiate at identity before actors; pickups belong to the main scene.
+
+const SECOND_FLOOR_Y: float = 3.6
+const ACTOR_HEIGHT: float = 1.7
+const ACTOR_RADIUS: float = 0.35
+const CREAM: Color = Color("eee5cd")
+const PETROL: Color = Color("174f59")
+const ORANGE: Color = Color("f17b38")
+const INK: Color = Color("243a41")
+const WOOD: Color = Color("cba778")
+const MINT: Color = Color("9cbdab")
+const FLOOR: Color = Color("ddd6c4")
+const TILE_FLOOR: Color = Color("bccbc4")
+const TILE_WALL: Color = Color("d5dfd6")
+const Catalog = preload("res://remake/weapon_catalog.gd")
+
+var spawn_points: Array[Vector3] = []
+var pickup_spawns: Array[Dictionary] = []
+var navigation_ready: bool = false
+var _graph: AStar3D = AStar3D.new()
+var _grid: Dictionary[Vector3i, int] = {}
+var _stairs: Array[PackedInt64Array] = []
+var _materials: Dictionary[Color, StandardMaterial3D] = {}
+var _batches: Dictionary[Color, Array] = {}
+var _capsule: CapsuleShape3D = CapsuleShape3D.new()
+var _excluded: Array[RID] = []
+var _contact_shadows: Array[Transform3D] = []
+var _furnishing_bounds: Array[AABB] = []
+var _navigation_bounds: Array[AABB] = []
+var _tracked_pickups: Dictionary[int, WeakRef] = {}
+
+
+func _ready() -> void:
+	_capsule.radius = ACTOR_RADIUS
+	_capsule.height = ACTOR_HEIGHT
+	_build_shell()
+	for floor_index in range(2):
+		_build_department_floor(float(floor_index) * SECOND_FLOOR_Y, floor_index)
+	_build_stairs()
+	_build_lighting()
+	_flush_art()
+	for y in [0.0, SECOND_FLOOR_Y]:
+		for p in [Vector3(-5, y, 9), Vector3(5, y, 9), Vector3(-18, y, -12), Vector3(18, y, -12)]:
+			spawn_points.append(to_global(p))
+	# Physics servers must see all collision shapes before clearance queries.
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	_build_navigation()
+	if "--validate-rumble-arena" in OS.get_cmdline_user_args():
+		var valid: bool = validate_navigation()
+		print("RumbleArena: navigation=%s nodes=%d pickups=%d spawns=%d" % [valid, _graph.get_point_count(), pickup_spawns.size(), spawn_points.size()])
+		get_tree().quit(0 if valid else 1)
+
+
+func _box(at: Vector3, size: Vector3, color: Color, solid: bool = false, tilt: float = 0.0) -> void:
+	var basis: Basis = Basis(Vector3.RIGHT, tilt)
+	if not _batches.has(color):
+		_batches[color] = []
+	_batches[color].append(Transform3D(basis.scaled(size), at))
+	if solid:
+		var bottom: float = at.y - size.y * 0.5
+		if tilt == 0.0 and size.y >= 0.5 and size.y < 2.4 and (absf(bottom) < 0.01 or absf(bottom - SECOND_FLOOR_Y) < 0.01):
+			_contact_shadows.append(Transform3D(Basis.IDENTITY.scaled(Vector3(size.x + 0.6, 1, size.z + 0.6)), Vector3(at.x, bottom + 0.041, at.z)))
+		var body: StaticBody3D = StaticBody3D.new()
+		body.collision_layer = 1
+		body.collision_mask = 0
+		body.transform = Transform3D(basis, at)
+		var collision: CollisionShape3D = CollisionShape3D.new()
+		var shape: BoxShape3D = BoxShape3D.new()
+		shape.size = size
+		collision.shape = shape
+		body.add_child(collision)
+		add_child(body)
+
+
+func _flush_art() -> void:
+	for color: Color in _batches:
+		var material: StandardMaterial3D = StandardMaterial3D.new()
+		material.albedo_color = color
+		material.roughness = 0.85
+		if color == Color("fff9e5"):
+			material.emission_enabled = true
+			material.emission = color
+			material.emission_energy_multiplier = 0.55
+		_materials[color] = material
+		var mesh: BoxMesh = BoxMesh.new()
+		mesh.size = Vector3.ONE
+		mesh.material = material
+		if color == FLOOR or color == TILE_FLOOR or color == TILE_WALL:
+			# Derivative-filtered grout has no coplanar geometry and disappears
+			# before it becomes a distant subpixel grid in either renderer.
+			var floor_shader: Shader = Shader.new()
+			floor_shader.code = """
+shader_type spatial;
+uniform vec4 tile_color : source_color = vec4(0.867, 0.839, 0.769, 1.0);
+uniform vec2 tile_size = vec2(4.0);
+uniform float grout_width = 0.012;
+uniform float grout_contrast = 0.075;
+uniform bool wall_tiles = false;
+varying vec3 world_position;
+varying vec3 world_normal;
+void vertex() {
+	world_position = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	world_normal = normalize(MODEL_NORMAL_MATRIX * NORMAL);
+}
+void fragment() {
+	vec2 surface = world_position.xz;
+	if (wall_tiles) {
+		surface = abs(world_normal.x) > 0.5 ? world_position.zy : world_position.xy;
+	}
+	vec2 cell = surface / tile_size;
+	vec2 edge = abs(fract(cell + 0.5) - 0.5) * tile_size;
+	vec2 aa = max(fwidth(surface), vec2(0.001));
+	vec2 line = (vec2(1.0) - smoothstep(vec2(grout_width), vec2(grout_width) + aa, edge));
+	line *= vec2(1.0) - smoothstep(tile_size * 0.12, tile_size * 0.4, aa);
+	float fade = 1.0 - smoothstep(6.0, 18.0, distance(CAMERA_POSITION_WORLD, world_position));
+	float grout = max(line.x, line.y) * fade * (wall_tiles ? 1.0 : step(0.9, world_normal.y));
+	ALBEDO = tile_color.rgb * (1.0 - grout * grout_contrast);
+	ROUGHNESS = wall_tiles ? 0.55 : 0.95;
+	SPECULAR = 0.2;
+}
+"""
+			var floor_material: ShaderMaterial = ShaderMaterial.new()
+			floor_material.shader = floor_shader
+			floor_material.set_shader_parameter("tile_color", color)
+			if color != FLOOR:
+				floor_material.set_shader_parameter("tile_size", Vector2(0.3, 0.15) if color == TILE_WALL else Vector2(0.6, 0.6))
+				floor_material.set_shader_parameter("grout_width", 0.003)
+				floor_material.set_shader_parameter("grout_contrast", 0.22)
+				floor_material.set_shader_parameter("wall_tiles", color == TILE_WALL)
+			mesh.material = floor_material
+		var multimesh: MultiMesh = MultiMesh.new()
+		multimesh.transform_format = MultiMesh.TRANSFORM_3D
+		multimesh.mesh = mesh
+		multimesh.instance_count = _batches[color].size()
+		for i in range(multimesh.instance_count):
+			multimesh.set_instance_transform(i, _batches[color][i])
+		var instance: MultiMeshInstance3D = MultiMeshInstance3D.new()
+		instance.multimesh = multimesh
+		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(instance)
+	_batches.clear()
+	# A single transparent batch supplies soft grounding without shadow maps.
+	# All planes sit above the highest carpet (0.029), never write depth, and
+	# feather to zero rather than exposing hard overlapping polygon edges.
+	var shadow_shader: Shader = Shader.new()
+	shadow_shader.code = """
+shader_type spatial;
+render_mode unshaded, blend_mix, depth_draw_never, cull_disabled;
+void fragment() {
+	vec2 edge = abs(UV * 2.0 - 1.0);
+	float falloff = (1.0 - smoothstep(0.45, 1.0, edge.x)) * (1.0 - smoothstep(0.45, 1.0, edge.y));
+	ALBEDO = vec3(0.055, 0.075, 0.075);
+	ALPHA = falloff * 0.2;
+}
+"""
+	var shadow_material: ShaderMaterial = ShaderMaterial.new()
+	shadow_material.shader = shadow_shader
+	var plane: PlaneMesh = PlaneMesh.new()
+	plane.size = Vector2.ONE
+	plane.material = shadow_material
+	var shadows: MultiMesh = MultiMesh.new()
+	shadows.transform_format = MultiMesh.TRANSFORM_3D
+	shadows.mesh = plane
+	shadows.instance_count = _contact_shadows.size()
+	for i in range(_contact_shadows.size()):
+		shadows.set_instance_transform(i, _contact_shadows[i])
+	var shadow_instance: MultiMeshInstance3D = MultiMeshInstance3D.new()
+	shadow_instance.name = "CoverContactShadows"
+	shadow_instance.multimesh = shadows
+	shadow_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(shadow_instance)
+	_contact_shadows.clear()
+
+
+func _label(text: String, at: Vector3, size: int = 40, color: Color = CREAM, yaw: float = 0.0) -> void:
+	var label: Label3D = Label3D.new()
+	label.text = text
+	label.position = at
+	label.rotation.y = yaw
+	label.font_size = size
+	label.pixel_size = 0.008
+	label.modulate = color
+	label.outline_size = 0
+	label.no_depth_test = false
+	add_child(label)
+
+
+func _wall(a: Vector3, b: Vector3, height: float = 3.35) -> void:
+	var delta: Vector3 = (b - a).abs()
+	var at: Vector3 = (a + b) * 0.5
+	var size: Vector3 = Vector3(maxf(delta.x, 0.18), height, maxf(delta.z, 0.18))
+	_box(at + Vector3.UP * height * 0.5, size, CREAM, true)
+	_box(at + Vector3.UP * 0.52, Vector3(size.x + 0.025, 1.04, size.z + 0.025), PETROL)
+	_box(at + Vector3.UP * 1.07, Vector3(size.x + 0.04, 0.055, size.z + 0.04), WOOD)
+	_box(at + Vector3.UP * 0.065, Vector3(size.x + 0.05, 0.13, size.z + 0.05), INK)
+
+
+func _door(x: float, y: float, z: float, title: String) -> void:
+	# Permanently open 2.4m portal: no swinging door can invalidate routes.
+	for side in [-1.0, 1.0]:
+		_box(Vector3(x + side * 1.22, y + 1.3, z), Vector3(0.12, 2.6, 0.3), ORANGE)
+	_box(Vector3(x, y + 2.9, z), Vector3(2.5, 0.9, 0.2), PETROL, true)
+	_label(title, Vector3(x, y + 2.88, z + 0.12), 30)
+	_label(title, Vector3(x, y + 2.88, z - 0.12), 30, CREAM, PI)
+	_box(Vector3(x, y + 0.012, z), Vector3(2.4, 0.016, 0.4), ORANGE)
+
+
+func _poster(at: Vector3, heading: String, subline: String, accent: Color = ORANGE, yaw: float = 0.0) -> void:
+	var facing: Basis = Basis(Vector3.UP, yaw)
+	_box(at, Vector3(2.6, 1.75, 0.08), INK)
+	_box(at + facing * Vector3(0, 0, 0.05), Vector3(2.45, 1.6, 0.025), CREAM)
+	_box(at + facing * Vector3(-1.08, 0, 0.075), Vector3(0.15, 1.6, 0.02), accent)
+	_label(heading, at + facing * Vector3(0.08, 0.32, 0.09), 36, PETROL, yaw)
+	_label(subline, at + facing * Vector3(0.08, -0.34, 0.09), 19, INK, yaw)
+
+
+func _build_shell() -> void:
+	_box(Vector3(0, -0.12, 0), Vector3(50, 0.24, 36), FLOOR, true)
+	# Slab tops, ramp top and public upper feet all agree exactly at 3.6.
+	_box(Vector3(0, 3.48, -5), Vector3(50, 0.24, 26), FLOOR, true)
+	_box(Vector3(0, 3.48, 17.25), Vector3(50, 0.24, 1.5), FLOOR, true)
+	for segment in [Vector3(-18.75, 12.5, 0), Vector3(0, 19, 0), Vector3(18.75, 12.5, 0)]:
+		_box(Vector3(segment.x, 3.48, 12.25), Vector3(segment.y, 0.24, 8.5), FLOOR, true)
+	_box(Vector3(0, 7.07, 0), Vector3(50, 0.18, 36), CREAM, true)
+	for y in [0.0, SECOND_FLOOR_Y]:
+		_wall(Vector3(-25, y, -18), Vector3(25, y, -18), 3.6)
+		_wall(Vector3(-25, y, 18), Vector3(25, y, 18), 3.6)
+		_wall(Vector3(-25, y, -18), Vector3(-25, y, 18), 3.6)
+		_wall(Vector3(25, y, -18), Vector3(25, y, 18), 3.6)
+		_box(Vector3(0, y + 0.012, -8), Vector3(49, 0.012, 1.8), PETROL)
+		_box(Vector3(0, y + 0.02, -7.2), Vector3(49, 0.012, 0.1), ORANGE)
+		_box(Vector3(0, y + 0.012, 5.9), Vector3(24, 0.012, 1.1), PETROL)
+
+
+func _chart(at: Vector3, title: String, variant: int) -> void:
+	# Installed presentation graphics, batched with the shell, never loose props.
+	_box(at, Vector3(3.4, 1.8, 0.045), INK)
+	_box(at + Vector3(0, 0, 0.03), Vector3(3.3, 1.7, 0.015), CREAM)
+	_label(title, at + Vector3(0, 0.61, 0.047), 24, PETROL)
+	_box(at + Vector3(0, 0.4, 0.045), Vector3(2.9, 0.015, 0.008), MINT)
+	match variant % 4:
+		0:
+			_box(at + Vector3(0, -0.13, 0.05), Vector3(2.5, 0.025, 0.008), PETROL)
+			for i in range(3):
+				var dx: float = -1.05 + i * 1.05
+				_box(at + Vector3(dx, -0.13, 0.055), Vector3(0.65, 0.35, 0.008), MINT if i < 2 else ORANGE)
+				_label(["BRIEF", "REVIEW", "REPEAT"][i], at + Vector3(dx, -0.13, 0.065), 15, INK)
+			_label("01 / DEFINE     02 / ALIGN     03 / DELIVER", at + Vector3(0, -0.58, 0.05), 14, INK)
+		1:
+			for i in range(6):
+				var dx: float = -1.05 + (i % 3) * 1.05
+				var h: float = 0.08 - floorf(i / 3.0) * 0.46
+				_box(at + Vector3(dx, h, 0.05), Vector3(0.73, 0.27, 0.009), [PETROL, MINT, ORANGE, WOOD, INK, Color("8bb9c3")][i])
+			_label("MATERIAL / COLOUR / TONE", at + Vector3(0, -0.68, 0.05), 14, INK)
+		2:
+			_box(at + Vector3(0, -0.59, 0.05), Vector3(2.65, 0.02, 0.008), INK)
+			for i in range(5):
+				var h: float = 0.2 + i * 0.13
+				_box(at + Vector3(-1.05 + i * 0.52, -0.58 + h * 0.5, 0.05), Vector3(0.28, h, 0.01), PETROL if i < 4 else ORANGE)
+				_box(at + Vector3(-1.1 + i * 0.55, 0.22, 0.055), Vector3(0.3, 0.013, 0.008), ORANGE)
+			_label("Q1       Q2       Q3       Q4      TARGET", at + Vector3(0, -0.72, 0.05), 13, INK)
+		3:
+			_box(at + Vector3(0, -0.12, 0.05), Vector3(2.2, 0.025, 0.008), PETROL)
+			_box(at + Vector3(0, 0.06, 0.05), Vector3(0.025, 0.35, 0.008), PETROL)
+			_box(at + Vector3(0, 0.2, 0.055), Vector3(0.8, 0.24, 0.01), ORANGE)
+			for dx in [-1.1, 0.0, 1.1]:
+				_box(at + Vector3(dx, -0.29, 0.05), Vector3(0.025, 0.35, 0.008), PETROL)
+				_box(at + Vector3(dx, -0.49, 0.055), Vector3(0.7, 0.24, 0.01), MINT)
+			_label("ONE VISION / THREE APPROVALS", at + Vector3(0, -0.73, 0.05), 14, INK)
+
+
+func _desk(at: Vector3, yaw: float = 0.0) -> int:
+	var desk_id: int = _pickup("desk", at, yaw)
+	var facing: Basis = Basis(Vector3.UP, yaw)
+	_pickup("monitor", at + facing * Vector3(-0.08, 0, -0.17), yaw + PI, desk_id)
+	_pickup("keyboard", at + facing * Vector3(0, 0, 0.25), yaw, desk_id)
+	_pickup("chair", at + facing * Vector3(0, 0, 0.95), yaw)
+	return desk_id
+
+
+func _pickup(kind: String, at: Vector3, yaw: float = 0.0, support_id: int = -1) -> int:
+	var id: int = pickup_spawns.size()
+	var world_yaw: float = yaw + global_rotation.y
+	var feet: Vector3 = to_global(at)
+	var local_bounds: AABB = Catalog.assembly_bounds(kind, Catalog.component_ids(kind))
+	feet.y -= local_bounds.position.y
+	if support_id >= 0:
+		feet.y = _furnishing_bounds[support_id].end.y - local_bounds.position.y
+	pickup_spawns.append({"kind": kind, "position": feet, "yaw": world_yaw, "support_id": support_id})
+	var shape_node: CollisionShape3D = Catalog.make_pickup_shape(kind)
+	var size: Vector3 = (shape_node.shape as BoxShape3D).size
+	var bounds: AABB = Transform3D(Basis(Vector3.UP, world_yaw), feet) * shape_node.transform * AABB(-size * 0.5, size)
+	shape_node.free()
+	_furnishing_bounds.append(bounds)
+	# Reserve authored envelopes, not duplicate bodies. Include small chairs and
+	# appliances so initial routes are valid with every actual prop instantiated.
+	_navigation_bounds.append(AABB(bounds.position - Vector3(ACTOR_RADIUS, ACTOR_HEIGHT, ACTOR_RADIUS), bounds.size + Vector3(ACTOR_RADIUS * 2, ACTOR_HEIGHT, ACTOR_RADIUS * 2)))
+	return id
+
+
+func _build_department_floor(y: float, level: int) -> void:
+	var centers: Array[float] = [-18.5, -6.2, 6.2, 18.5]
+	var bounds: Array[float] = [-25, -12.4, 0, 12.4, 25]
+	var departments: PackedStringArray = PackedStringArray(["01 / PEOPLE", "02 / ACCOUNTS", "03 / LEGAL", "04 / DIRECTOR"] if level == 0 else ["05 / STRATEGY", "06 / DESIGN", "07 / SALES", "08 / SYNERGY"])
+	for i in range(4):
+		var x: float = centers[i]
+		_wall(Vector3(bounds[i], y, -10), Vector3(x - 1.2, y, -10))
+		_wall(Vector3(x + 1.2, y, -10), Vector3(bounds[i + 1], y, -10))
+		_door(x, y, -10, departments[i])
+		if i > 0:
+			_wall(Vector3(bounds[i], y, -18), Vector3(bounds[i], y, -10))
+		_box(Vector3(x, y + 0.01, -14), Vector3(9.7, 0.015, 6.2), MINT if i % 2 == 0 else Color("cfb99a"))
+		var desk_id: int = _desk(Vector3(x, y, -15), PI)
+		_pickup("phone", Vector3(x - 0.5, y, -14.85), PI, desk_id)
+		_pickup("plant", Vector3(x + 4.3, y, -16.8))
+		_pickup("cabinet", Vector3(x - 4, y, -16.8))
+		if i == 0:
+			_pickup("couch", Vector3(x - 3.5, y, -12.2), PI * 0.5)
+		elif i == 1:
+			_pickup("cabinet", Vector3(x - 2.5, y, -16.8))
+			_pickup("bin", Vector3(x + 2.4, y, -15.2))
+		elif i == 2:
+			_pickup("whiteboard", Vector3(x + 3.7, y, -13.5), PI * 0.5)
+		else:
+			_pickup("chair", Vector3(x - 0.8, y, -13.3))
+			_pickup("chair", Vector3(x + 0.8, y, -13.3))
+			_pickup("lamp", Vector3(x + 3.5, y, -12))
+		if level == 0:
+			_poster(Vector3(x, y + 2.05, -17.85), ["TEAMWORK", "GROWTH", "COMPLIANCE", "LEADERSHIP"][i], ["BLAME IS BETTER SHARED", "DO MORE. WITH LESS.", "FUN REQUIRES APPROVAL", "TAKE ALL THE CREDIT"][i])
+		else:
+			_chart(Vector3(x, y + 2.1, -17.84), ["STRATEGY / ROADMAP", "DESIGN / MATERIAL STUDY", "SALES / QUARTERLY TARGETS", "SYNERGY / REPORTING LINES"][i], i)
+	# Central islands leave a generous east-west cross aisle and perimeter lanes.
+	for row in range(2):
+		for column in range(4):
+			var x: float = -8.4 + float(column) * 5.6
+			var z: float = -1.5 + float(row) * 4.6
+			_box(Vector3(x, y + 0.02, z), Vector3(3.8, 0.018, 3.6), Color("668588") if level == 0 else Color("b7ad92"))
+			_desk(Vector3(x, y, z))
+			_box(Vector3(x, y + 0.7, z - 0.85), Vector3(3.5, 1.4, 0.12), PETROL, true)
+			_box(Vector3(x - 1.7, y + 0.7, z - 0.2), Vector3(0.12, 1.4, 1.4), PETROL, true)
+			_box(Vector3(x, y + 1.43, z - 0.85), Vector3(3.6, 0.06, 0.18), ORANGE)
+			_box(Vector3(x + 0.8, y + 1.05, z - 0.775), Vector3(0.35, 0.28, 0.02), CREAM)
+	# Meeting rooms west/east; door gaps face the central work floor.
+	for x in [-19.0, 19.0]:
+		var side: float = -13.0 if x < 0 else 13.0
+		_wall(Vector3(x - 6, y, -6), Vector3(x + 6, y, -6))
+		_wall(Vector3(side, y, -6), Vector3(side, y, -1.8))
+		_wall(Vector3(side, y, 1.8), Vector3(side, y, 7))
+		_box(Vector3(x, y + 0.01, 0), Vector3(9, 0.012, 8), Color("b7ad92"))
+		var table_spacing: float = Catalog.assembly_bounds("table", Catalog.component_ids("table")).size.x + 0.1
+		var table_id: int = _pickup("table", Vector3(x - table_spacing * 0.5, y, 0))
+		_pickup("table", Vector3(x + table_spacing * 0.5, y, 0))
+		_pickup("phone", Vector3(x - table_spacing * 0.5, y, 0), 0, table_id)
+		_pickup("whiteboard", Vector3(x, y, -4.5), PI)
+		_poster(Vector3(x, y + 2, -5.87), "BRAINSTORM" if x < 0 else "THE BOARD", "NO IDEA TOO BILLABLE" if x < 0 else "THIS COULD BE AN EMAIL", MINT)
+		_chart(Vector3(x - 3.6, y + 2.05, -5.86), "PROJECT / DECISION FLOW" if x < 0 else "PERFORMANCE / FORECAST", 0 if x < 0 else 2)
+		for dx in [-3.4, -1.8, 1.8, 3.4]:
+			_box(Vector3(x + dx, y + 3.31, 0), Vector3(0.42, 0.06, 5.5), Color("b9b5a2"))
+		for dx in [-3.6, 3.6]:
+			_box(Vector3(x + dx, y + 0.34, -5.865), Vector3(0.28, 0.17, 0.035), CREAM)
+			for socket in [-0.07, 0.07]:
+				for slot in [-0.018, 0.018]:
+					_box(Vector3(x + dx + socket + slot, y + 0.35, -5.841), Vector3(0.012, 0.04, 0.008), INK)
+		for dx in [-1.65, -0.55, 0.55, 1.65]:
+			for seating_side in [-1.0, 1.0]:
+				_pickup("chair", Vector3(x + dx, y, seating_side * 1.15), 0 if seating_side > 0 else PI)
+		for end in [-1.0, 1.0]:
+			_pickup("chair", Vector3(x + end * (table_spacing + 0.55), y, 0), end * PI * 0.5)
+		_pickup("plant", Vector3(x + 4, y, 5))
+	# South service band: broad portals at +/-19, open reception at center.
+	for side in [-1.0, 1.0]:
+		var x: float = side * 19
+		_wall(Vector3(x - 6, y, 7), Vector3(x - 1.2, y, 7))
+		_wall(Vector3(x + 1.2, y, 7), Vector3(x + 6, y, 7))
+		_door(x, y, 7, ("FUEL / BREAK" if side < 0 else "REFRESH / WC") if level == 0 else ("IDEA LAB" if side < 0 else "QUIET QUITTING"))
+		_wall(Vector3(side * 13, y, 7), Vector3(side * 13, y, 15))
+	_box(Vector3(-19, y + 0.01, 12.5), Vector3(11.6, 0.012, 10.4), Color("d9b48c"))
+	for table_x in [-21.0, -17.0]:
+		_pickup("table", Vector3(table_x, y, 12))
+		for dx in [-0.65, 0.65]:
+			_pickup("chair", Vector3(table_x + dx, y, 10.85), PI)
+			_pickup("chair", Vector3(table_x + dx, y, 13.15))
+	_box(Vector3(-19, y + 0.5, 17), Vector3(9, 1, 1), PETROL, true)
+	_box(Vector3(-19, y + 1.05, 17), Vector3(9.2, 0.1, 1.1), WOOD, true)
+	_pickup("coffee_machine", Vector3(-22, y + 1.1, 17))
+	_pickup("microwave", Vector3(-20, y + 1.1, 17))
+	_pickup("dispenser", Vector3(-18, y + 1.1, 17))
+	_pickup("fridge", Vector3(-24, y, 17))
+	_pickup("sink", Vector3(-24, y, 14.3), -PI * 0.5)
+	_pickup("bin", Vector3(-14.3, y, 15.5))
+	_pickup("water_cooler", Vector3(-14.3, y, 9))
+	if level == 1:
+		_pickup("whiteboard", Vector3(-23.8, y, 11.5), -PI * 0.5)
+	_poster(Vector3(-19, y + 2.4, 17.82), "FUEL STATION", "COFFEE COUNTS AS A BREAK", ORANGE, PI)
+	# Installed stall partitions and mirrors remain; every sanitary fixture lifts.
+	_box(Vector3(19, y + 0.01, 12.5), Vector3(11.6, 0.012, 10.4), TILE_FLOOR)
+	_box(Vector3(24.88, y + 0.57, 12.5), Vector3(0.018, 0.86, 10.7), TILE_WALL)
+	_box(Vector3(19, y + 0.57, 17.88), Vector3(11.6, 0.86, 0.018), TILE_WALL)
+	for x in [16.0, 19.0, 22.0]:
+		_wall(Vector3(x, y, 14), Vector3(x, y, 17.8), 2.2)
+		for side in [-1.0, 1.0]:
+			_box(Vector3(x + side * 0.114, y + 0.57, 15.9), Vector3(0.014, 0.86, 3.8), TILE_WALL)
+		_box(Vector3(x, y + 1.62, 13.895), Vector3(0.15, 0.3, 0.02), INK)
+		_label("%02d" % int((x - 13) / 3), Vector3(x, y + 1.68, 13.88), 13, CREAM, PI)
+		_box(Vector3(x, y + 1.52, 13.88), Vector3(0.085, 0.035, 0.012), MINT)
+		# Installed paper-dispenser cover and outlet, not a second toilet body.
+		_box(Vector3(x + 0.19, y + 0.76, 16.15), Vector3(0.15, 0.28, 0.3), Color("7e9294"))
+		_box(Vector3(x + 0.27, y + 0.67, 16.15), Vector3(0.012, 0.05, 0.2), INK)
+		_box(Vector3(x + 0.277, y + 0.59, 16.15), Vector3(0.008, 0.14, 0.16), CREAM)
+		_pickup("toilet", Vector3(x + 1.4, y, 16.7))
+		_label("WC / %02d" % int((x - 13) / 3), Vector3(x + 1.4, y + 1.65, 17.8), 24, INK, PI)
+	for z in [9.0, 11.5]:
+		_pickup("sink", Vector3(24, y, z), PI * 0.5)
+	_box(Vector3(24, y + 1.05, 12.8), Vector3(0.65, 0.1, 0.6), WOOD, true)
+	_pickup("dispenser", Vector3(24, y + 1.1, 12.8))
+	_pickup("bin", Vector3(14.3, y, 13))
+	_box(Vector3(24.85, y + 1.9, 10), Vector3(0.04, 1.3, 4), Color("8bb9c3"))
+	for h in [1.22, 2.58]:
+		_box(Vector3(24.815, y + h, 10), Vector3(0.045, 0.055, 4.12), INK)
+	for z in [7.97, 12.03]:
+		_box(Vector3(24.815, y + 1.9, z), Vector3(0.045, 1.4, 0.055), INK)
+	_label("WASH / REPEAT", Vector3(24.8, y + 2.75, 10), 24, INK, -PI * 0.5)
+	# Crafted lobby desk, striped front, waiting benches and wall identity.
+	_box(Vector3(0, y + 0.012, 12.3), Vector3(16, 0.014, 7.7), PETROL)
+	if level == 0:
+		# Reception counter is installed, unlike the loose office desks.
+		_box(Vector3(0, y + 0.56, 11.8), Vector3(5.2, 1.12, 1.1), ORANGE, true)
+		_box(Vector3(0, y + 1.16, 11.8), Vector3(5.5, 0.12, 1.35), WOOD, true)
+		for x in range(-8, 9):
+			_box(Vector3(float(x) * 0.28, y + 0.54, 12.36), Vector3(0.04, 0.85, 0.035), CREAM)
+		_pickup("monitor", Vector3(0, y + 1.22, 11.6), PI)
+		_pickup("keyboard", Vector3(0, y + 1.22, 12.15))
+		_pickup("phone", Vector3(1.1, y + 1.22, 11.8))
+		_pickup("chair", Vector3(0, y, 13))
+	else:
+		var lounge_table: int = _pickup("table", Vector3(0, y, 13))
+		_pickup("phone", Vector3(0, y, 13), 0, lounge_table)
+		_pickup("couch", Vector3(0, y, 15.3))
+		_pickup("chair", Vector3(-0.65, y, 11.85), PI)
+		_pickup("chair", Vector3(0.65, y, 11.85), PI)
+		_pickup("lamp", Vector3(3.2, y, 15.7))
+	_label("R / HUMAN RESOURCES" if level == 0 else "OFF THE CLOCK", Vector3(0, y + 2.45, 17.8), 64, PETROL, PI)
+	_label("WE PUT THE 'WORK' IN WORKPLACE." if level == 0 else "UNWIND. YOUR TARGETS WON'T.", Vector3(0, y + 1.8, 17.79), 28, INK, PI)
+	for x in [-6.0, 6.0]:
+		_pickup("couch", Vector3(x if level == 0 else signf(x) * 3.8, y, 14.3), 0 if level == 0 else signf(x) * PI * 0.5)
+		_pickup("plant", Vector3(x, y, 16.7))
+	_pickup("cushion", Vector3(-4.1, y, 14.1) if level == 0 else Vector3(-2.7, y, 14.7))
+	_pickup("extinguisher", Vector3(14, y, 8.4))
+	_pickup("copier", Vector3(-10, y, -5.4), PI * 0.5)
+	_pickup("cabinet", Vector3(-8.2, y, -5.4))
+	_pickup("bin", Vector3(-6.8, y, -5.4))
+	_pickup("server_rack", Vector3(10.8, y, -5.2))
+	_pickup("cabinet", Vector3(9.3, y, -5.4))
+	_pickup("copier", Vector3(7.5, y, -5.4))
+
+
+func _build_stairs() -> void:
+	for x in [-11.0, 11.0]:
+		# A convex wedge has an exact continuous walking plane y=(16-z)*.45.
+		var body: StaticBody3D = StaticBody3D.new()
+		body.name = "WestStair" if x < 0 else "EastStair"
+		body.collision_layer = 1
+		body.collision_mask = 0
+		var shape: ConvexPolygonShape3D = ConvexPolygonShape3D.new()
+		var points: PackedVector3Array = []
+		for dx in [-1.4, 1.4]:
+			points.append(Vector3(x + dx, -0.15, 16))
+			points.append(Vector3(x + dx, -0.15, 8))
+			points.append(Vector3(x + dx, SECOND_FLOOR_Y, 8))
+			points.append(Vector3(x + dx, 0, 16))
+		shape.points = points
+		var collision: CollisionShape3D = CollisionShape3D.new()
+		collision.shape = shape
+		body.add_child(collision)
+		add_child(body)
+		for step in range(20):
+			var h: float = float(step) * 0.18
+			_box(Vector3(x, h * 0.5 - 0.02, 15.8 - float(step) * 0.4), Vector3(2.8, maxf(h, 0.04), 0.4), PETROL)
+			_box(Vector3(x, h - 0.014, 15.64 - float(step) * 0.4), Vector3(2.8, 0.02, 0.055), ORANGE)
+		for dx in [-1.46, 1.46]:
+			_box(Vector3(x + dx, 4.15, 12.25), Vector3(0.08, 1.1, 8.5), PETROL, true)
+			_box(Vector3(x + dx, 2.7, 12), Vector3(0.09, 0.1, sqrt(76.96)), WOOD, true, atan(0.45))
+			for step in range(5):
+				var z: float = 15.7 - float(step) * 1.8
+				_box(Vector3(x + dx, (16 - z) * 0.45 + 0.45, z), Vector3(0.07, 0.9, 0.07), PETROL)
+		_box(Vector3(x, 4.15, 16.48), Vector3(3, 1.1, 0.08), PETROL, true)
+		_label("UP / PROMOTION", Vector3(x, 2.55, 17.8), 28, PETROL)
+
+
+func _build_lighting() -> void:
+	var world: WorldEnvironment = WorldEnvironment.new()
+	var environment: Environment = Environment.new()
+	environment.background_mode = Environment.BG_COLOR
+	environment.background_color = Color("c4d4d4")
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.ambient_light_color = Color("f3eee2")
+	environment.ambient_light_energy = 0.38
+	if RenderingServer.get_current_rendering_method() == "forward_plus":
+		environment.ssao_enabled = true
+		environment.ssao_radius = 0.65
+		environment.ssao_intensity = 1.8
+		environment.ssao_power = 1.3
+		environment.ssao_detail = 0.5
+		environment.ssao_light_affect = 0.4
+	world.environment = environment
+	add_child(world)
+	var sun: DirectionalLight3D = DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-48, -32, 0)
+	sun.light_color = Color("e5eff6")
+	sun.light_energy = 0.35
+	sun.shadow_enabled = false
+	add_child(sun)
+	for y in [0.0, SECOND_FLOOR_Y]:
+		for x in [-18.0, -6.0, 6.0, 18.0]:
+			for z in [-14.0, 0.0, 12.0]:
+				_box(Vector3(x, y + 3.18, z), Vector3(2.7, 0.1, 0.65), PETROL)
+				_box(Vector3(x, y + 3.12, z), Vector3(2.5, 0.035, 0.45), Color("fff9e5"))
+		# Shorter-range lights reach the work islands instead of only side rooms.
+		# No shadow-map passes; Forward+ supplies SSAO, Compatibility uses meshes.
+		for x in [-19.0, -6.0, 6.0, 19.0]:
+			for z in [-12.0, 0.0, 12.0]:
+				var light: OmniLight3D = OmniLight3D.new()
+				light.position = Vector3(x, y + 2.8, z)
+				light.light_color = Color("f3f3e9") if x < 0 else Color("fff0db")
+				light.light_energy = 2.2
+				light.omni_range = 10
+				light.omni_attenuation = 1.2
+				light.shadow_enabled = false
+				add_child(light)
+
+
+func _supported(at: Vector3) -> bool:
+	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(at + Vector3.UP * 0.12, at - Vector3.UP * 0.15, 1, _excluded)
+	var hit: Dictionary = get_world_3d().direct_space_state.intersect_ray(query)
+	return not hit.is_empty() and absf((hit["position"] as Vector3).y - at.y) < 0.08
+
+
+func track_pickup(prop: RumblePickup) -> void:
+	# Dynamic drops have no authored reservation. Re-registering an original ID
+	# replaces its weak reference without retaining a previous scene instance.
+	if prop.pickup_id >= 0 and prop.pickup_id < pickup_spawns.size():
+		_tracked_pickups[prop.pickup_id] = weakref(prop)
+
+
+func _clear(a: Vector3, b: Vector3) -> bool:
+	for id in range(_navigation_bounds.size()):
+		var clearance: AABB = _navigation_bounds[id]
+		if not clearance.has_point(a + Vector3.UP * 0.06) and clearance.intersects_segment(a + Vector3.UP * 0.06, b + Vector3.UP * 0.06) == null:
+			continue
+		# Check live state only for intersected reservations. Partial assemblies
+		# at home keep cached conservative bounds; moved obstacles use bot steering.
+		if _tracked_pickups.has(id):
+			var prop: RumblePickup = _tracked_pickups[id].get_ref() as RumblePickup
+			if prop == null or not prop.available or prop.holder_id > 0 or prop.remaining_parts.is_empty():
+				continue
+			if prop.global_position.distance_to(pickup_spawns[id]["position"]) > 0.08 or not prop.global_basis.is_equal_approx(Basis(Vector3.UP, pickup_spawns[id]["yaw"])):
+				continue
+		return false
+	var query: PhysicsShapeQueryParameters3D = PhysicsShapeQueryParameters3D.new()
+	query.shape = _capsule
+	query.collision_mask = 1
+	query.exclude = _excluded
+	# Small ground tolerance clears the capsule's rounded sole on the .45 slope.
+	query.transform.origin = a + Vector3.UP * (ACTOR_HEIGHT * 0.5 + 0.06)
+	query.motion = b - a
+	query.margin = 0.002
+	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	if not space.intersect_shape(query, 1).is_empty():
+		return false
+	if space.cast_motion(query)[0] < 0.999:
+		return false
+	var samples: int = maxi(1, ceili(a.distance_to(b) / 0.35))
+	for i in range(samples + 1):
+		if not _supported(a.lerp(b, float(i) / float(samples))):
+			return false
+	return true
+
+
+func _build_navigation() -> void:
+	navigation_ready = false
+	_graph.clear()
+	_grid.clear()
+	_stairs.clear()
+	_excluded.clear()
+	# Main may already have spawned actors/loose props. Only fixed arena geometry
+	# belongs in this graph, even if external bodies also use collision layer 1.
+	for node: Node in get_tree().root.find_children("*", "CollisionObject3D", true, false):
+		if not is_ancestor_of(node):
+			_excluded.append((node as CollisionObject3D).get_rid())
+	for floor_index in range(2):
+		for x in range(-24, 25):
+			for z in range(-17, 18):
+				if absf(absf(float(x)) - 11.0) < 1.8 and z >= 8 and z <= 16:
+					continue
+				var p: Vector3 = to_global(Vector3(x, float(floor_index) * SECOND_FLOOR_Y, z))
+				if _clear(p, p):
+					var id: int = _graph.get_available_point_id()
+					_graph.add_point(id, p)
+					_grid[Vector3i(x, floor_index, z)] = id
+	for key: Vector3i in _grid:
+		for offset in [Vector3i(1, 0, 0), Vector3i(0, 0, 1), Vector3i(1, 0, 1), Vector3i(1, 0, -1)]:
+			if _grid.has(key + offset):
+				var a: int = _grid[key]
+				var b: int = _grid[key + offset]
+				if _clear(_graph.get_point_position(a), _graph.get_point_position(b)):
+					_graph.connect_points(a, b)
+	for x in [-11, 11]:
+		var chain: PackedInt64Array = []
+		chain.append(_grid.get(Vector3i(x, 0, 17), -1))
+		for step in range(17):
+			var z: float = 16.0 - float(step) * 0.5
+			var p: Vector3 = to_global(Vector3(x, (16.0 - z) * 0.45, z))
+			var id: int = _graph.get_available_point_id()
+			_graph.add_point(id, p)
+			chain.append(id)
+		chain.append(_grid.get(Vector3i(x, 1, 7), -1))
+		for i in range(chain.size() - 1):
+			if chain[i] >= 0 and chain[i + 1] >= 0 and _clear(_graph.get_point_position(chain[i]), _graph.get_point_position(chain[i + 1])):
+				_graph.connect_points(chain[i], chain[i + 1])
+		_stairs.append(chain)
+	navigation_ready = true
+
+
+func _nearest(at: Vector3) -> int:
+	var best: int = -1
+	var distance: float = INF
+	for id in _graph.get_point_ids():
+		if _graph.is_point_disabled(id):
+			continue
+		var p: Vector3 = _graph.get_point_position(id)
+		# A point directly overhead is never a valid substitute for this floor.
+		if absf(p.y - at.y) > 0.65:
+			continue
+		var d: float = p.distance_squared_to(at)
+		if d < distance and d < 16.0 and _clear(at, p):
+			distance = d
+			best = id
+	return best
+
+
+func get_route(from: Vector3, to: Vector3) -> PackedVector3Array:
+	if not navigation_ready:
+		return PackedVector3Array()
+	# Refresh query exclusions, not graph topology: drops and ragdoll limbs can
+	# be created after navigation was built and must never become architecture.
+	_excluded.clear()
+	for node: Node in get_tree().root.find_children("*", "CollisionObject3D", true, false):
+		if not is_ancestor_of(node):
+			_excluded.append((node as CollisionObject3D).get_rid())
+	# Physical feet follow the pelvis spring, not an exact support plane. Project
+	# only nearby architecture so a stair hole cannot snap to the floor below.
+	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	for endpoint in range(2):
+		var feet: Vector3 = from if endpoint == 0 else to
+		var query := PhysicsRayQueryParameters3D.create(feet + Vector3.UP * 0.3, feet + Vector3.DOWN * 0.4, 1, _excluded)
+		var hit: Dictionary = space.intersect_ray(query)
+		if not hit.is_empty() and (hit.normal as Vector3).y > 0.7:
+			if endpoint == 0:
+				from = hit.position
+			else:
+				to = hit.position
+	var start: int = _nearest(from)
+	if start < 0:
+		# Spring feet may be slightly below support, or on top of a loose prop.
+		# Find a nearby walk-floor exit with a clear horizontal body corridor.
+		var best: float = INF
+		for id in _graph.get_point_ids():
+			if _graph.is_point_disabled(id):
+				continue
+			var p: Vector3 = _graph.get_point_position(id)
+			var drop: float = from.y - p.y
+			var d: float = from.distance_squared_to(p)
+			if drop < -0.3 or drop > 2.5 or d >= 16.0 or d >= best or not _clear(p, p):
+				continue
+			# An exit directly beneath elevated feet produces zero motor input.
+			if drop >= 1.0 and Vector2(p.x - from.x, p.z - from.z).length() < 0.7:
+				continue
+			var query := PhysicsShapeQueryParameters3D.new()
+			query.shape = _capsule
+			query.collision_mask = 1
+			query.exclude = _excluded
+			query.transform.origin = Vector3(from.x, maxf(from.y, p.y), from.z) + Vector3.UP * (ACTOR_HEIGHT * 0.5 + 0.06)
+			query.motion = Vector3(p.x - from.x, 0, p.z - from.z)
+			if space.intersect_shape(query, 1).is_empty() and space.cast_motion(query)[0] >= 0.999:
+				start = id
+				best = d
+	var finish: int = _nearest(to)
+	var target: Vector3 = to
+	if finish < 0:
+		# Occupied desk/pickup targets get a reachable approach, never a waypoint
+		# inside cover. Keep the requested floor and search only a local radius.
+		var best: float = INF
+		for id in _graph.get_point_ids():
+			var p: Vector3 = _graph.get_point_position(id)
+			var d: float = p.distance_squared_to(to)
+			if absf(p.y - to.y) < 1.1 and d < 9.0 and d < best and start >= 0:
+				if not _graph.get_id_path(start, id).is_empty():
+					best = d
+					finish = id
+					target = p
+	if start < 0 or finish < 0:
+		return PackedVector3Array()
+	var route: PackedVector3Array = _graph.get_point_path(start, finish)
+	if route.is_empty():
+		return route
+	# Greedy string pulling also uses floor support, so it cannot cut stair holes.
+	var result: PackedVector3Array = [from]
+	var index: int = 0
+	while index < route.size():
+		var next: int = index
+		for candidate in range(index + 1, route.size()):
+			if _clear(result[result.size() - 1], route[candidate]):
+				next = candidate
+			else:
+				break
+		if result[result.size() - 1].distance_to(route[next]) > 0.01:
+			result.append(route[next])
+		index = next + 1
+	if result[result.size() - 1].distance_to(target) > 0.01 and _clear(result[result.size() - 1], target):
+		result.append(target)
+	return result
+
+
+func room_name(at: Vector3) -> String:
+	var p: Vector3 = to_local(at)
+	var upper: bool = p.y >= SECOND_FLOOR_Y - 0.3
+	var prefix: String = "L2 / " if upper else "L1 / "
+	if absf(absf(p.x) - 11) < 1.6 and p.z >= 8 and p.z <= 16.5:
+		return "West Stair" if p.x < 0 else "East Stair"
+	if p.z < -10:
+		var index: int = clampi(int(floor((p.x + 25) / 12.5)), 0, 3)
+		var names: PackedStringArray = PackedStringArray(["Strategy", "Design", "Sales", "Synergy"] if upper else ["People", "Accounts", "Legal", "Director"])
+		return prefix + names[index]
+	if p.z > 7:
+		if p.x < -13:
+			return prefix + ("Idea Lab" if upper else "Break Room")
+		if p.x > 13:
+			return prefix + ("Wellness" if upper else "Restrooms")
+		return prefix + ("Management Lounge" if upper else "Reception")
+	if absf(p.x) > 13 and p.z > -6:
+		return prefix + ("Brainstorm" if p.x < 0 else "Boardroom")
+	return prefix + ("Office Hall" if p.z < -6 else "Open Plan")
+
+
+func validate_navigation() -> bool:
+	if not navigation_ready or _graph.get_point_count() == 0 or _stairs.size() != 2:
+		return false
+	var furnishings_valid: bool = validate_furnishings()
+	# Flood the entire graph, not just spawn points: isolated pockets are bugs.
+	var visited: Dictionary[int, bool] = {}
+	var queue: Array[int] = [_graph.get_point_ids()[0]]
+	visited[queue[0]] = true
+	var cursor: int = 0
+	while cursor < queue.size():
+		for neighbor in _graph.get_point_connections(queue[cursor]):
+			if not visited.has(neighbor):
+				visited[neighbor] = true
+				queue.append(neighbor)
+		cursor += 1
+	if visited.size() != _graph.get_point_count():
+		push_error("Arena graph disconnected: %d / %d" % [visited.size(), _graph.get_point_count()])
+		for id in _graph.get_point_ids():
+			if not visited.has(id):
+				push_error("Unreachable authored clearance pocket at %s" % _graph.get_point_position(id))
+		return false
+	for chain: PackedInt64Array in _stairs:
+		for i in range(chain.size() - 1):
+			if chain[i] < 0 or chain[i + 1] < 0 or not _graph.are_points_connected(chain[i], chain[i + 1]):
+				push_error("Arena stair edge blocked at %d" % i)
+				return false
+		# Disable the opposite stair to prove this staircase works independently.
+		var other: PackedInt64Array = _stairs[1] if chain == _stairs[0] else _stairs[0]
+		_graph.set_point_disabled(other[8], true)
+		var forward: PackedVector3Array = get_route(_graph.get_point_position(chain[0]), _graph.get_point_position(chain[chain.size() - 1]))
+		var backward: PackedVector3Array = get_route(_graph.get_point_position(chain[chain.size() - 1]), _graph.get_point_position(chain[0]))
+		_graph.set_point_disabled(other[8], false)
+		if forward.is_empty() or backward.is_empty():
+			return false
+	for a: Vector3 in spawn_points:
+		if not _clear(a, a):
+			return false
+		for b: Vector3 in spawn_points:
+			var route: PackedVector3Array = get_route(a, b)
+			if route.is_empty() or route[route.size() - 1].distance_to(b) > 0.05:
+				return false
+			for i in range(route.size() - 1):
+				if not _clear(route[i], route[i + 1]):
+					return false
+	return furnishings_valid
+
+
+func validate_furnishings() -> bool:
+	# Use the catalog's actual pickup collision shapes, not guessed model sizes.
+	# Ignore live actors/props: this checks the complete authored arrangement,
+	# including furniture that has since been grabbed or moved in a match.
+	var valid: bool = not pickup_spawns.is_empty()
+	var counts: Dictionary = {}
+	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	for i in range(pickup_spawns.size()):
+		var entry: Dictionary = pickup_spawns[i]
+		var kind: String = entry["kind"]
+		counts[kind] = int(counts.get(kind, 0)) + 1
+		var bounds: AABB = _furnishing_bounds[i]
+		var shape_node: CollisionShape3D = Catalog.make_pickup_shape(kind)
+		var query: PhysicsShapeQueryParameters3D = PhysicsShapeQueryParameters3D.new()
+		query.shape = shape_node.shape
+		query.transform = Transform3D(Basis(Vector3.UP, entry["yaw"]), entry["position"]) * shape_node.transform
+		# Inset the envelope slightly so touching floors/support tops are legal.
+		query.transform.basis = query.transform.basis.scaled(Vector3.ONE * 0.98)
+		query.collision_mask = 1
+		query.exclude = _excluded
+		shape_node.free()
+		if not space.intersect_shape(query, 1).is_empty():
+			push_error("Furniture %d %s intersects installed geometry at %s" % [i, kind, entry["position"]])
+			valid = false
+		var support_id: int = entry.get("support_id", -1)
+		if support_id >= 0:
+			if support_id >= i:
+				push_error("Furniture %d has invalid support %d" % [i, support_id])
+				valid = false
+			else:
+				var support: AABB = _furnishing_bounds[support_id]
+				# A CRT housing can overhang a desk; its stand cannot. Validate
+				# the catalog components touching the support plane, not the bezel.
+				var contact: AABB = AABB()
+				var first: bool = true
+				var placement: Transform3D = Transform3D(Basis(Vector3.UP, entry["yaw"]), entry["position"])
+				for part_id in Catalog.component_ids(kind):
+					var part_bounds: AABB = placement * (Catalog.component(kind, part_id)["bounds"] as AABB)
+					if absf(part_bounds.position.y - bounds.position.y) < 0.01:
+						contact = part_bounds if first else contact.merge(part_bounds)
+						first = false
+				if first or absf(bounds.position.y - support.end.y) > 0.02 or contact.position.x < support.position.x - 0.01 or contact.end.x > support.end.x + 0.01 or contact.position.z < support.position.z - 0.01 or contact.end.z > support.end.z + 0.01:
+					push_error("Furniture %d does not fit support %d" % [i, support_id])
+					valid = false
+		else:
+			var feet: Vector3 = entry["position"]
+			if not _supported(feet):
+				push_error("Furniture %d %s has no floor/counter support" % [i, kind])
+				valid = false
+		for j in range(i):
+			if bounds.grow(-0.015).intersects(_furnishing_bounds[j].grow(-0.015)):
+				push_error("Furniture overlap: %d %s / %d %s" % [i, kind, j, pickup_spawns[j]["kind"]])
+				valid = false
+		var accessible: bool = false
+		var floor_y: float = SECOND_FLOOR_Y if bounds.position.y >= SECOND_FLOOR_Y - 0.1 else 0.0
+		for id in _graph.get_point_ids():
+			var approach: Vector3 = _graph.get_point_position(id)
+			if absf(approach.y - floor_y) > 0.1 or approach.distance_to(bounds.get_center()) > 2.5:
+				continue
+			var actor_bounds: AABB = AABB(approach + Vector3(-ACTOR_RADIUS, 0.06, -ACTOR_RADIUS), Vector3(ACTOR_RADIUS * 2, ACTOR_HEIGHT, ACTOR_RADIUS * 2))
+			var blocked: bool = false
+			for obstacle: AABB in _furnishing_bounds:
+				if actor_bounds.intersects(obstacle):
+					blocked = true
+					break
+			if not blocked:
+				var ray: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(approach + Vector3.UP * 1.3, bounds.get_center(), 1, _excluded)
+				if space.intersect_ray(ray).is_empty():
+					accessible = true
+					break
+		if not accessible:
+			push_error("Furniture %d %s has no clear reachable approach" % [i, kind])
+			valid = false
+	for spawn: Vector3 in spawn_points:
+		var actor_bounds: AABB = AABB(spawn + Vector3(-ACTOR_RADIUS, 0.06, -ACTOR_RADIUS), Vector3(ACTOR_RADIUS * 2, ACTOR_HEIGHT, ACTOR_RADIUS * 2))
+		for bounds: AABB in _furnishing_bounds:
+			if actor_bounds.intersects(bounds):
+				push_error("Furniture blocks player spawn %s" % spawn)
+				valid = false
+	print("RumbleArena furnishings: valid=%s total=%d kinds=%s" % [valid, pickup_spawns.size(), counts])
+	return valid

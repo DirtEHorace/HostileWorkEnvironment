@@ -13,6 +13,7 @@ var source_signature := ""
 
 
 func _ready() -> void:
+	piece_count_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	preview_viewport.world_3d = World3D.new()
 	preview_root = Node3D.new()
 	preview_root.name = "PreviewRoot"
@@ -56,7 +57,11 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if not visible or not preview_root:
 		return
-	preview_root.rotate_y(delta * 0.62)
+	var menu := get_tree().get_first_node_in_group("session_menu")
+	var value: Variant = menu.get("settings") if menu else null
+	var settings: Dictionary = value if value is Dictionary else {}
+	if not bool(settings.get("reduced_motion", false)):
+		preview_root.rotate_y(delta * 0.62)
 	preview_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
@@ -67,6 +72,15 @@ func present(body: RigidBody3D, identity: String, piece_count: int) -> void:
 	visible = true
 	object_name_label.text = identity.to_upper()
 	piece_count_label.text = "%d %s" % [piece_count, "PIECE" if piece_count == 1 else "PIECES"]
+	if body.has_method("next_part_descriptor"):
+		# Parts release from the back; their mesh indices preserve that order.
+		for node in body.find_children("*", "MeshInstance3D", true, false):
+			var mesh := node as MeshInstance3D
+			if mesh.visible and not mesh.is_queued_for_deletion() and int(mesh.get_meta("part_index", -1)) == piece_count - 1:
+				piece_count_label.text += "\nNEXT: %s" % str(mesh.name).capitalize()
+				break
+	else:
+		piece_count_label.text += "\nTHROW: Whole object"
 	var signature := _visual_signature(body, piece_count)
 	if signature == source_signature:
 		return

@@ -45,6 +45,11 @@ var full_charge_announced := false
 var hovered_object: RigidBody3D
 var hover_material: StandardMaterial3D
 var hover_mesh_overlays: Dictionary = {}
+var chaos_gravity_scale := 1.0
+var chaos_speed_scale := 1.0
+var chaos_slippery := false
+var window_focused := true
+var camera_roll := 0.0
 
 
 func _ready() -> void:
@@ -58,7 +63,59 @@ func _ready() -> void:
 	$Avatar.visible = not local
 	if local:
 		_create_hover_material()
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		if not _session_menu_open():
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _session_menu_open() -> bool:
+	var menu := get_tree().get_first_node_in_group("session_menu")
+	return menu != null and bool(menu.get("is_open"))
+
+
+func _session_settings() -> Dictionary:
+	var menu := get_tree().get_first_node_in_group("session_menu")
+	var settings: Variant = menu.get("settings") if menu else null
+	return settings if settings is Dictionary else {}
+
+
+func _gameplay_input_active() -> bool:
+	return gameplay_enabled and window_focused and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not _session_menu_open()
+
+
+func _cancel_charge() -> void:
+	if charging and is_inside_tree() and is_multiplayer_authority():
+		var game := get_tree().current_scene
+		if game and game.has_method("request_prop_charge"):
+			game.request_prop_charge(peer_id, NodePath(), false)
+	charging = false
+	charge_started = 0
+	set_meta("prop_charge", {})
+	jump_buffer_remaining = 0.0
+	_stop_charge_audio()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		window_focused = false
+		if is_inside_tree() and is_multiplayer_authority():
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+			_cancel_charge()
+			_clear_hovered_object()
+	elif what == NOTIFICATION_APPLICATION_FOCUS_IN:
+		window_focused = true
+
+
+func _process(delta: float) -> void:
+	if not is_multiplayer_authority():
+		return
+	var settings := _session_settings()
+	camera.fov = clampf(float(settings.get("fov", 78.0)), 50.0, 120.0)
+	camera_roll = 0.0 if bool(settings.get("reduced_motion", false)) else move_toward(camera_roll, 0.0, delta * 0.5)
+	camera.rotation.z = camera_roll
+	if not _gameplay_input_active():
+		if charging:
+			_cancel_charge()
+		_clear_hovered_object()
 
 
 func _exit_tree() -> void:
@@ -96,22 +153,32 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not is_multiplayer_authority():
 		return
 	if event.is_action_pressed("ui_cancel"):
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		_cancel_charge()
+		if not get_tree().get_first_node_in_group("session_menu"):
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		return
-	if not gameplay_enabled:
+	if not gameplay_enabled or not window_focused or _session_menu_open():
+		_cancel_charge()
 		return
-	if event is InputEventMouseButton:
-		if event.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+	if not _gameplay_input_active():
+		# With a session menu, only its Resume action may capture the pointer.
+		if event is InputEventMouseButton and event.pressed and not get_tree().get_first_node_in_group("session_menu"):
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-			return
+		return
+	if event.is_action_pressed("interact") and not event.is_echo():
+		_toggle_pickup()
+	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_LEFT:
-			if event.pressed and held_object:
+			if event.pressed and held_object and not charging:
 				charging = true
 				charge_started = Time.get_ticks_msec()
 				full_charge_announced = false
 				_audio().start_charge()
+				get_tree().current_scene.request_prop_charge(peer_id, held_object.get_path(), true)
 			elif not event.pressed and charging:
 				_throw_held_object()
+		elif event.button_index == MOUSE_BUTTON_RIGHT and event.pressed and not held_object:
+			_deflect_candidate()
 
 
 func _physics_process(delta: float) -> void:
@@ -124,34 +191,40 @@ func _physics_process(delta: float) -> void:
 		return
 	if not gameplay_enabled:
 		velocity = Vector3.ZERO
-		_stop_charge_audio()
+		_cancel_charge()
 		_clear_hovered_object()
 		return
 	var previous_position := global_position
-	var input := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	var input_active := _gameplay_input_active()
+	if not input_active:
+		_cancel_charge()
+		velocity.x = 0.0
+		velocity.z = 0.0
+	var input := Input.get_vector("move_left", "move_right", "move_forward", "move_back") if input_active else Vector2.ZERO
 	var direction := (global_basis.x * input.x) + (global_basis.z * input.y)
 	direction.y = 0.0
 	direction = direction.normalized()
-	var speed := sprint_speed if Input.is_action_pressed("sprint") else move_speed
+	var speed := (sprint_speed if Input.is_action_pressed("sprint") else move_speed) * chaos_speed_scale
 	var target_velocity := direction * speed
-	velocity.x = move_toward(velocity.x, target_velocity.x, acceleration * delta)
-	velocity.z = move_toward(velocity.z, target_velocity.z, acceleration * delta)
+	var effective_acceleration := acceleration * (0.2 if chaos_slippery else 1.0)
+	velocity.x = move_toward(velocity.x, target_velocity.x, effective_acceleration * delta)
+	velocity.z = move_toward(velocity.z, target_velocity.z, effective_acceleration * delta)
 	var grounded := is_on_floor()
 	if grounded:
 		coyote_remaining = coyote_time
 	else:
 		coyote_remaining = maxf(0.0, coyote_remaining - delta)
-	if Input.is_action_just_pressed("jump"):
+	if input_active and Input.is_action_just_pressed("jump"):
 		jump_buffer_remaining = jump_buffer_time
 	else:
 		jump_buffer_remaining = maxf(0.0, jump_buffer_remaining - delta)
 	if jump_buffer_remaining > 0.0 and coyote_remaining > 0.0:
-		velocity.y = sqrt(2.0 * gravity * jump_height)
+		velocity.y = sqrt(2.0 * gravity * chaos_gravity_scale * jump_height)
 		jump_buffer_remaining = 0.0
 		coyote_remaining = 0.0
 		_audio().play_jump(global_position, true)
 	elif not grounded:
-		velocity.y -= gravity * delta
+		velocity.y -= gravity * chaos_gravity_scale * delta
 	else:
 		velocity.y = 0.0
 	move_and_slide()
@@ -173,14 +246,12 @@ func _physics_process(delta: float) -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if not is_multiplayer_authority() or Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+	if not is_multiplayer_authority() or not _gameplay_input_active():
 		return
 	if event is InputEventMouseMotion:
-		rotate_y(-event.relative.x * mouse_sensitivity)
-		camera.rotate_x(-event.relative.y * mouse_sensitivity)
-		camera.rotation.x = clampf(camera.rotation.x, -1.35, 1.35)
-	if gameplay_enabled and event.is_action_pressed("interact"):
-		_toggle_pickup()
+		var sensitivity := float(_session_settings().get("mouse_sensitivity", mouse_sensitivity))
+		rotate_y(-event.relative.x * sensitivity)
+		camera.rotation.x = clampf(camera.rotation.x - event.relative.y * sensitivity, -1.35, 1.35)
 
 
 func _toggle_pickup() -> void:
@@ -194,6 +265,27 @@ func _toggle_pickup() -> void:
 		return
 	_clear_hovered_object()
 	_request_prop_action("pickup", body.get_path(), -camera.global_basis.z)
+
+
+func _deflect_candidate() -> void:
+	var body := _get_pickup_candidate()
+	if body and body.has_method("deflect") and _candidate_is_moving(body):
+		_request_prop_action("deflect", body.get_path(), -camera.global_basis.z)
+
+
+func _candidate_is_moving(body: RigidBody3D) -> bool:
+	if held_object or body.collision_layer == 0:
+		return false
+	var motion := body.linear_velocity
+	if not _is_rigid_simulation_authority():
+		# Client bodies are frozen; the host's latest sample carries their motion.
+		var tracks: Variant = get_tree().current_scene.get("rigid_tracks")
+		if tracks is Dictionary:
+			var track: Dictionary = tracks.get(str(body.get_path()), {})
+			var samples: Array = track.get("samples", [])
+			if not samples.is_empty():
+				motion = samples.back()[2]
+	return motion.length_squared() >= 4.0
 
 
 func _get_pickup_candidate() -> RigidBody3D:
@@ -226,7 +318,7 @@ func _create_hover_material() -> void:
 
 
 func _update_hovered_object(ignore_mouse_capture := false) -> void:
-	var candidate: RigidBody3D = null if not ignore_mouse_capture and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED else _get_pickup_candidate()
+	var candidate: RigidBody3D = null if not ignore_mouse_capture and not _gameplay_input_active() else _get_pickup_candidate()
 	if candidate != hovered_object:
 		_clear_hovered_object()
 		hovered_object = candidate
@@ -299,20 +391,16 @@ func _drop_held_object(request_network := true) -> void:
 
 
 func _throw_held_object() -> void:
-	if not gameplay_enabled:
-		charging = false
-		_stop_charge_audio()
+	if not charging or not _gameplay_input_active() or not is_instance_valid(held_object):
+		_cancel_charge()
 		return
-	if not held_object:
-		charging = false
-		_stop_charge_audio()
-		return
-	var charge := clampf(float(Time.get_ticks_msec() - charge_started) / 1100.0, 0.0, 1.0)
+	var charge := clampf(float(Time.get_ticks_msec() - charge_started) / 1100.0, 0.0, 1.5)
 	var object := held_object
 	var aim_direction := -camera.global_basis.z
 	var torque_strength := lerpf(min_throw_force, max_throw_force, charge) * 0.32
 	var torque := Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)) * torque_strength
 	charging = false
+	charge_started = 0
 	_stop_charge_audio()
 	var action := "fire_part" if object.has_method("release_next_part") else "throw"
 	_request_prop_action(action, object.get_path(), aim_direction, charge, torque)
@@ -332,6 +420,9 @@ func network_fire_part(path: NodePath, release_transform: Transform3D, aim_point
 	charging = false
 	_stop_charge_audio()
 	last_shot_aim_point = aim_point
+	last_shot_launch_direction = (aim_point - release_transform.origin).normalized()
+	if last_shot_launch_direction.length_squared() < 0.01:
+		last_shot_launch_direction = -camera.global_basis.z
 	var simulates := _is_rigid_simulation_authority()
 	piece.freeze = not simulates
 	if simulates:
@@ -359,6 +450,9 @@ func network_throw(path: NodePath, release_transform: Transform3D, aim_point: Ve
 	charging = false
 	_stop_charge_audio()
 	last_shot_aim_point = aim_point
+	last_shot_launch_direction = (aim_point - release_transform.origin).normalized()
+	if last_shot_launch_direction.length_squared() < 0.01:
+		last_shot_launch_direction = -camera.global_basis.z
 	var simulates := _is_rigid_simulation_authority()
 	object.freeze = not simulates
 	_restore_pickup_collision(object)
@@ -374,7 +468,13 @@ func _launch_at_aim_point(object: RigidBody3D, aim_point: Vector3, charge: float
 	var direction := aim_point - object.global_position
 	if direction.length_squared() < 0.01:
 		direction = -camera.global_basis.z
-	var force := lerpf(min_throw_force, max_throw_force, clampf(charge, 0.0, 1.0))
+	var normal_charge := minf(charge, 1.0)
+	var force := lerpf(min_throw_force, max_throw_force, normal_charge)
+	if charge > 1.0:
+		force *= lerpf(1.0, 2.15, (charge - 1.0) * 2.0)
+	var game := get_tree().current_scene
+	if game.has_method("get_throw_force_multiplier"):
+		force *= game.get_throw_force_multiplier()
 	var mass_scale := clampf(1.6 / sqrt(maxf(object.mass, 0.2)), 0.65, 2.2)
 	last_shot_launch_direction = direction.normalized()
 	object.apply_central_impulse(last_shot_launch_direction * force * mass_scale)
@@ -432,6 +532,8 @@ func _update_held_object(_delta: float) -> void:
 	var current_basis := held_object.global_basis
 	var base_basis: Basis = held_object.get_meta("held_base_basis", current_basis)
 	var bases: Array[Basis] = [current_basis]
+	if not bases.has(base_basis):
+		bases.append(base_basis)
 	for axis in [global_basis.x, global_basis.z]:
 		var rotated := Basis(axis.normalized(), PI * 0.5) * base_basis
 		if not bases.has(rotated):
@@ -541,12 +643,17 @@ func set_authoritative_health(value: float, damage: float, direction: Vector3) -
 
 
 func apply_damage_kick(direction: Vector3) -> void:
-	if not is_multiplayer_authority():
+	if not is_multiplayer_authority() or bool(_session_settings().get("reduced_motion", false)):
 		return
 	var local_direction := camera.global_basis.inverse() * direction
-	camera.rotation.z = clampf(-local_direction.x * 0.1, -0.1, 0.1)
-	var tween := create_tween()
-	tween.tween_property(camera, "rotation:z", 0.0, 0.24)
+	camera_roll = clampf(-local_direction.x * 0.1, -0.1, 0.1)
+
+
+func apply_chaos_shake(strength: float) -> void:
+	if not is_multiplayer_authority() or bool(_session_settings().get("reduced_motion", false)):
+		return
+	# Roll leaves the camera's forward aim axis unchanged.
+	camera_roll = clampf(randf_range(-0.12, 0.12) * strength, -0.12, 0.12)
 
 
 func respawn(at: Vector3) -> void:
@@ -607,19 +714,35 @@ func set_remote_state(value: Transform3D, pitch: float) -> void:
 func get_charge() -> float:
 	if not charging:
 		return 0.0
-	return clampf(float(Time.get_ticks_msec() - charge_started) / 1100.0, 0.0, 1.0)
+	return clampf(float(Time.get_ticks_msec() - charge_started) / 1100.0, 0.0, 1.5)
 
 
 func get_interaction_text() -> String:
+	if not _gameplay_input_active():
+		return ""
 	if held_object:
+		if charging:
+			var charge := get_charge()
+			if charge > 1.0:
+				return "Release LMB: OVERCHARGE %d%%  |  %s" % [roundi((charge - 1.0) * 200.0), "Recoil + burst" if charge >= 1.35 else "Extra power"]
+			return "Release LMB: Normal power %d%%  |  Keep holding to overcharge" % roundi(charge * 100.0)
 		if held_object.has_method("remaining_parts"):
 			return "E Drop  |  Hold/release LMB Fire Part"
 		return "E Drop  |  Hold LMB Throw"
 	if hovered_object:
 		var identity_value: Variant = hovered_object.get("display_name")
 		var identity := str(identity_value) if identity_value != null else ""
-		return "E Grab %s" % (identity if not identity.is_empty() else hovered_object.name.capitalize())
+		var moving := _candidate_is_moving(hovered_object)
+		var verb := "Catch" if moving else "Grab"
+		var prompt := "E %s %s" % [verb, identity if not identity.is_empty() else hovered_object.name.capitalize()]
+		return prompt + ("  |  RMB Deflect" if moving and hovered_object.has_method("deflect") else "")
 	return ""
+
+
+func set_chaos_movement(gravity_scale: float, speed_scale: float, slippery: bool) -> void:
+	chaos_gravity_scale = gravity_scale
+	chaos_speed_scale = speed_scale
+	chaos_slippery = slippery
 
 
 func get_held_identity() -> String:
@@ -656,6 +779,9 @@ func _stop_charge_audio() -> void:
 
 
 func _reset_audio_state() -> void:
+	charging = false
+	camera_roll = 0.0
+	camera.rotation.z = 0.0
 	footstep_distance = 0.0
 	airborne_time = 0.0
 	last_fall_speed = 0.0

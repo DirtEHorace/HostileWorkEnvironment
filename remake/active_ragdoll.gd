@@ -1,0 +1,193 @@
+extends Node3D
+## Authoritative force-driven rig. Transforms are written only for teleports or replicas.
+
+const PELVIS_HEIGHT := 0.80
+var bodies: Array[RigidBody3D] = []
+var rest: Array[Vector3] = []
+var targets: Array = []
+var grounded := false
+var stagger := 0.0
+var phase := 0.0
+var jump_lock := 0.0
+var total_mass := 0.0
+
+
+func build(actor: Node3D, authoritative: bool) -> void:
+	var positions := [Vector3(0, 0.80, 0), Vector3(0, 1.12, 0), Vector3(0, 1.48, 0),
+		Vector3(-0.35, 1.10, 0), Vector3(-0.35, 0.84, 0),
+		Vector3(0.35, 1.10, 0), Vector3(0.35, 0.84, 0),
+		Vector3(-0.145, 0.56, 0), Vector3(-0.145, 0.23, -0.025),
+		Vector3(0.145, 0.56, 0), Vector3(0.145, 0.23, -0.025)]
+	var sizes := [Vector3(0.42, 0.20, 0.28), Vector3(0.52, 0.43, 0.30), Vector3(0.36, 0.37, 0.34),
+		Vector3(0.16, 0.27, 0.18), Vector3(0.14, 0.25, 0.16),
+		Vector3(0.16, 0.27, 0.18), Vector3(0.14, 0.25, 0.16),
+		Vector3(0.19, 0.32, 0.22), Vector3(0.19, 0.36, 0.29),
+		Vector3(0.19, 0.32, 0.22), Vector3(0.19, 0.36, 0.29)]
+	var masses := [12.0, 18.0, 5.0, 3.0, 2.0, 3.0, 2.0, 7.0, 4.0, 7.0, 4.0]
+	for i: int in positions.size():
+		var body := RigidBody3D.new()
+		body.name = "Limb%d" % i
+		body.top_level = true
+		body.mass = masses[i]
+		total_mass += body.mass
+		body.collision_layer = 2
+		body.collision_mask = 1 | 2 | 4 | 8
+		body.set_meta("actor_id", actor.get("actor_id"))
+		body.set_meta("actor", actor)
+		body.continuous_cd = true
+		body.linear_damp = 0.15
+		body.angular_damp = 0.8
+		body.freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
+		body.freeze = not authoritative
+		var material := PhysicsMaterial.new()
+		material.friction = 0.15
+		body.physics_material_override = material
+		var collider := CollisionShape3D.new()
+		var shape := BoxShape3D.new()
+		shape.size = sizes[i]
+		collider.shape = shape
+		body.add_child(collider)
+		add_child(body)
+		body.global_transform = Transform3D(actor.global_basis, actor.global_transform * positions[i])
+		bodies.append(body)
+		rest.append(positions[i])
+	for body: RigidBody3D in bodies:
+		for other: RigidBody3D in bodies:
+			if body != other:
+				body.add_collision_exception_with(other)
+	var links := [[0, 1, Vector3(0, 0.92, 0)], [1, 2, Vector3(0, 1.32, 0)],
+		[1, 3, Vector3(-0.30, 1.23, 0)], [3, 4, Vector3(-0.35, 0.97, 0)],
+		[1, 5, Vector3(0.30, 1.23, 0)], [5, 6, Vector3(0.35, 0.97, 0)],
+		[0, 7, Vector3(-0.145, 0.72, 0)], [7, 8, Vector3(-0.145, 0.40, 0)],
+		[0, 9, Vector3(0.145, 0.72, 0)], [9, 10, Vector3(0.145, 0.40, 0)]]
+	for link: Array in links:
+		var joint := ConeTwistJoint3D.new()
+		joint.top_level = true
+		add_child(joint)
+		joint.global_position = actor.global_transform * link[2]
+		joint.set_param(ConeTwistJoint3D.PARAM_SWING_SPAN, 0.8 if int(link[1]) < 3 else 1.2)
+		joint.set_param(ConeTwistJoint3D.PARAM_TWIST_SPAN, 0.45)
+		joint.node_a = joint.get_path_to(bodies[link[0]])
+		joint.node_b = joint.get_path_to(bodies[link[1]])
+
+
+func collision_rids() -> Array[RID]:
+	var result: Array[RID] = []
+	for body: RigidBody3D in bodies:
+		result.append(body.get_rid())
+	return result
+
+
+func set_authoritative(value: bool) -> void:
+	for body: RigidBody3D in bodies:
+		body.freeze = not value
+		body.sleeping = false
+
+
+func teleport(feet: Vector3, yaw: float) -> void:
+	var facing := Basis(Vector3.UP, yaw)
+	for i: int in bodies.size():
+		bodies[i].global_transform = Transform3D(facing, feet + facing * rest[i])
+		bodies[i].linear_velocity = Vector3.ZERO
+		bodies[i].angular_velocity = Vector3.ZERO
+		bodies[i].sleeping = false
+		bodies[i].reset_physics_interpolation()
+	targets.clear()
+	stagger = 0.0
+	jump_lock = 0.0
+	grounded = false
+
+
+func step(delta: float, wish: Vector3, yaw: float, jump: bool, motors: bool, brace: bool = false) -> void:
+	stagger = maxf(0.0, stagger - delta)
+	jump_lock = maxf(0.0, jump_lock - delta)
+	var pelvis := bodies[0]
+	var space := get_world_3d().direct_space_state
+	var ground_y := -INF
+	# Forward support anticipates steps, but cannot teleport over walls or gaps.
+	for offset: Vector3 in [Vector3.ZERO, wish.normalized() * 0.42]:
+		var start := pelvis.global_position + offset + Vector3.UP * 0.25
+		var query := PhysicsRayQueryParameters3D.create(start, start + Vector3.DOWN * 1.55, 1 | 4 | 8, collision_rids())
+		var hit := space.intersect_ray(query)
+		if not hit.is_empty() and Vector3(hit.normal).y > 0.62:
+			ground_y = maxf(ground_y, hit.position.y)
+	grounded = ground_y != -INF and pelvis.global_position.y - ground_y < 1.12 and jump_lock <= 0.0
+	if not motors:
+		return
+	var strength := (0.35 if brace else 0.18) if stagger > 0.0 else 1.0
+	var support := 0.0
+	if grounded:
+		support = clampf((ground_y + PELVIS_HEIGHT - pelvis.global_position.y) * 110.0 - pelvis.linear_velocity.y * 18.0 + 9.8, 0.0, 85.0)
+	if jump and grounded:
+		for body: RigidBody3D in bodies:
+			body.apply_central_impulse(Vector3.UP * body.mass * 7.0)
+		jump_lock = 0.35
+		grounded = false
+		support = 0.0
+	var horizontal := Vector3(pelvis.linear_velocity.x, 0, pelvis.linear_velocity.z)
+	var acceleration := ((wish - horizontal) * (7.0 if grounded else 1.8)).limit_length(32.0) * strength
+	var speed := horizontal.length()
+	phase = fposmod(phase + delta * (3.0 + speed * 1.7), TAU)
+	for i: int in bodies.size():
+		var body := bodies[i]
+		body.apply_central_force(body.mass * (acceleration + Vector3.UP * support * strength))
+		var pitch := 0.0
+		if i >= 7:
+			pitch = sin(phase + (PI if i >= 9 else 0.0)) * minf(speed / 8.2, 1.0) * 0.65
+		elif i >= 3:
+			pitch = -0.65 if brace else -sin(phase + (PI if i >= 5 else 0.0)) * minf(speed / 8.2, 1.0) * 0.4
+		var desired := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch)
+		var error := (desired * body.global_basis.inverse()).get_rotation_quaternion().normalized()
+		if error.w < 0.0:
+			error = -error
+		var axis := Vector3(error.x, error.y, error.z)
+		var rotation_error := axis.normalized() * (2.0 * atan2(axis.length(), error.w)) if axis.length() > 0.00001 else Vector3.ZERO
+		# Inertia-scaled PD torque, no orientation assignment or angular locks.
+		var angular_accel := (rotation_error * (165.0 if brace else 130.0) - body.angular_velocity * 22.0) * strength
+		var inverse_inertia := body.get_inverse_inertia_tensor()
+		if absf(inverse_inertia.determinant()) > 0.000001:
+			body.apply_torque((inverse_inertia.inverse() * angular_accel).limit_length(body.mass * 35.0))
+
+
+func impulse(value: Vector3, at: Vector3) -> void:
+	var body := bodies[0]
+	if at.is_finite():
+		for candidate: RigidBody3D in bodies:
+			if candidate.global_position.distance_squared_to(at) < body.global_position.distance_squared_to(at):
+				body = candidate
+		body.apply_impulse(value, at - body.global_position)
+	else:
+		body.apply_central_impulse(value)
+	stagger = maxf(stagger, clampf((value.length() / total_mass - 0.6) * 0.18, 0.0, 1.2))
+	for limb: RigidBody3D in bodies:
+		limb.sleeping = false
+
+
+func capture() -> Array:
+	var result: Array = []
+	for body: RigidBody3D in bodies:
+		result.append([body.global_transform, body.linear_velocity, body.angular_velocity, body.sleeping])
+	return result
+
+
+func receive(states: Array, snap: bool) -> void:
+	if states.size() != bodies.size():
+		return
+	for state: Variant in states:
+		if not state is Array or state.size() != 4 or not state[0] is Transform3D or not state[1] is Vector3 or not state[2] is Vector3:
+			return
+		if not state[0].is_finite() or not state[1].is_finite() or not state[2].is_finite():
+			return
+	targets = states.duplicate(true)
+	if snap:
+		interpolate(1.0)
+
+
+func interpolate(weight: float) -> void:
+	if targets.size() != bodies.size():
+		return
+	for i: int in bodies.size():
+		bodies[i].global_transform = bodies[i].global_transform.interpolate_with(targets[i][0], weight)
+		bodies[i].linear_velocity = targets[i][1]
+		bodies[i].angular_velocity = targets[i][2]
+		bodies[i].sleeping = targets[i][3]

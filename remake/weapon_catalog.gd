@@ -1,0 +1,852 @@
+class_name WeaponCatalog
+extends RefCounted
+## Metres, assembly-local, facing -Z. Recipe order is removal order.
+## Descriptors are read-only. Models share cached meshes/materials; do not edit resources.
+
+const KINDS := ["chair", "keyboard", "monitor", "cushion", "extinguisher", "copier",
+	"toilet", "desk", "table", "cabinet", "couch", "plant", "bin", "lamp", "whiteboard",
+	"water_cooler", "coffee_machine", "microwave", "fridge", "sink", "dispenser", "phone", "server_rack"]
+const DARK := Color("273438")
+const STEEL := Color("7e9294")
+const PAPER := Color("f4efdb")
+const AMBER := Color("e8ad50")
+const GLASS := Color("214e56")
+static var _recipes: Dictionary = {}
+static var _meshes: Dictionary = {}
+static var _materials: Dictionary = {}
+static var _collisions: Dictionary = {}
+
+
+## Safe to query without a scene/physics world. Returned arrays and dictionaries are
+## read-only; cached Shape3D resources are shared and MUST NOT be mutated.
+## Transforms are assembly-local metres, with scale baked into convex points/sizes.
+## Rebase origins by physics_center() when attaching to a COM-centered body.
+static func physics_shapes(kind: String, ids: PackedStringArray) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for id in component_ids(kind):
+		if id not in ids:
+			continue
+		var key := kind + "/" + id
+		if not _collisions.has(key):
+			_collisions[key] = _physics_component(kind, id)
+		result.append_array(_collisions[key])
+	result.make_read_only()
+	return result
+
+
+## Kilograms. Empty/unknown selections have zero mass and no collision shapes.
+static func physics_mass(kind: String, ids: PackedStringArray) -> float:
+	var mass := 0.0
+	for id in component_ids(kind):
+		if id in ids:
+			mass += float(component(kind, id).mass)
+	return mass
+
+
+## Approximation: authored mass weighted by each full visual bounds centroid.
+static func physics_center(kind: String, ids: PackedStringArray) -> Vector3:
+	var center := Vector3.ZERO
+	var mass := 0.0
+	for id in component_ids(kind):
+		if id in ids:
+			var data := component(kind, id)
+			center += data.bounds.get_center() * float(data.mass)
+			mass += float(data.mass)
+	return center / mass if mass > 0.0 else Vector3.ZERO
+
+
+## Fresh, caller-owned material; mixed assemblies use mass-weighted coefficients.
+static func physics_material(kind: String, ids: PackedStringArray) -> PhysicsMaterial:
+	var result := PhysicsMaterial.new()
+	var coefficients := Vector2.ZERO
+	var mass := physics_mass(kind, ids)
+	for id in component_ids(kind):
+		if id in ids:
+			var data := component(kind, id)
+			var values: Vector2 = {"wood": Vector2(0.7, 0.15), "ceramic": Vector2(0.5, 0.2),
+				"metal": Vector2(0.6, 0.2), "fabric": Vector2(0.9, 0.1)}.get(data.material, Vector2(0.6, 0.3))
+			coefficients += values * float(data.mass)
+	coefficients = coefficients / mass if mass > 0.0 else Vector2(0.6, 0.2)
+	result.friction = coefficients.x
+	result.bounce = coefficients.y
+	return result
+
+
+## Optional joint metadata. Anchor/axis are assembly-local; limits are radians
+## for hinges and metres for sliders, relative to the visible rest pose (identity).
+## Caller configures joint frames and parent collision exceptions.
+static func joint_spec(kind: String, id: String) -> Dictionary:
+	var anchor := Vector3.ZERO
+	var axis := Vector3.RIGHT
+	var limits := Vector2(0.0, PI / 2.0)
+	var type := "hinge"
+	match kind + "/" + id:
+		"desk/drawer_0":
+			type = "slider"
+			anchor = Vector3(0.48, 0.43, -0.04)
+			axis = Vector3.FORWARD
+			limits = Vector2(0.0, 0.20)
+		"chair/base":
+			anchor = Vector3(0, 0.47, 0)
+			axis = Vector3.UP
+			limits = Vector2(-PI, PI)
+		"toilet/seat_lid":
+			anchor = Vector3(0, 0.455, 0.09)
+			limits = Vector2(-PI / 2.0, 0.0)
+		"copier/scanner_lid":
+			anchor = Vector3(-0.04, 0.86, 0.33)
+		"fridge/door_0", "fridge/door_1":
+			anchor = Vector3(-0.36, 0.4375 if id == "door_0" else 1.3125, -0.36)
+			axis = Vector3.UP
+			limits.y = deg_to_rad(110.0)
+		"cabinet/door_0", "cabinet/door_1":
+			anchor = Vector3(-0.395 if id == "door_0" else 0.395, 0.95, -0.325)
+			axis = Vector3.UP if id == "door_0" else Vector3.DOWN
+			limits.y = deg_to_rad(110.0)
+		_:
+			return {}
+	var result := {"type": type, "anchor": anchor, "axis": axis,
+		"limits": limits, "rest_component_transform": Transform3D.IDENTITY}
+	result.make_read_only()
+	return result
+
+
+static func _physics_component(kind: String, id: String) -> Array[Dictionary]:
+	var geometry: Array = _get_recipe(kind).components[id].geometry
+	var selected: Array = []
+	var ignored := ["BackSeam", "StatusLED", "CorporateTower", "CorporateUnderline", "PowerButton",
+		"CoolingVent", "CareLabel", "Tuft", "GaugeNeedle", "InstructionLabel", "LabelLine",
+		"FeederSheet", "OutputSheet", "PanelDisplay", "StartButton", "OutputSlot", "ControlPanel",
+		"DarkInterior", "Water", "DriveBay", "ActivityLED", "EdgeBand", "Piping", "Soil",
+		"ShadeInterior", "Switch", "Bullet", "ActionItem", "TapRecess", "Vent", "WaterLevel",
+		"Window", "Timer", "Button", "Interior", "Drain", "Label", "CrossHorizontal", "CrossVertical",
+		"MessageLED", "CordCoil"]
+	for descriptor in geometry:
+		if descriptor.name in ignored:
+			continue
+		if kind == "copier" and id == "chassis" and descriptor.name in ["Top", "Bottom"]:
+			continue # Scanner bed is the top; retain all four actual feet.
+		if kind == "toilet" and id == "bowl" and descriptor.name == "BowlLip":
+			continue # CurvedBowl shell reaches the lip without filling the opening.
+		selected.append(descriptor)
+	var result: Array[Dictionary] = []
+	# Compact solid pieces can share one hull; never bridge furniture support gaps.
+	var compact := id.begins_with("key_row_") or (kind == "phone" and id in ["keypad", "handset"])
+	compact = compact or id in ["seat", "back", "scanner_lid", "stand", "door", "gauge", "handle"] and kind != "whiteboard"
+	compact = compact or id.begins_with("door_") or id.begins_with("drawer_") or id.begins_with("paper_drawer_")
+	if compact:
+		var points := PackedVector3Array()
+		for descriptor in selected:
+			for point in descriptor.mesh.get_faces():
+				points.append(descriptor.transform * point)
+		var hull := ConvexPolygonShape3D.new()
+		hull.points = points
+		result.append({"shape": hull, "transform": Transform3D.IDENTITY, "component_id": id})
+	else:
+		for descriptor in selected:
+			var mesh: Mesh = descriptor.mesh
+			var placement: Transform3D = descriptor.transform
+			var shape: Shape3D
+			if kind == "chair" and id == "base" and descriptor.name == "Caster":
+				continue
+			if kind == "bin" and id == "basket" and descriptor.name == "Slat":
+				continue
+			if mesh is TorusMesh or (kind == "toilet" and descriptor.name == "CurvedBowl"):
+				var bounds: AABB = mesh.get_aabb()
+				if kind == "bin" and id == "basket":
+					bounds.position.y = (0.035 - placement.origin.y) / placement.basis.get_scale().y
+					bounds.size.y = 0.50 / placement.basis.get_scale().y
+				# Four rectangular shell walls, with an unobstructed center.
+				for side in range(4):
+					var size := bounds.size
+					var center := bounds.get_center()
+					var axis := 0 if side < 2 else 2
+					size[axis] *= 0.16
+					center[axis] += (bounds.size[axis] - size[axis]) * (-0.5 if side % 2 == 0 else 0.5)
+					var box := BoxShape3D.new()
+					box.size = size * placement.basis.get_scale()
+					result.append({"shape": box, "transform": Transform3D(placement.basis.orthonormalized(), placement * center), "component_id": id})
+				continue
+			if mesh is BoxMesh:
+				var box := BoxShape3D.new()
+				box.size = mesh.size
+				shape = box
+			elif mesh is CylinderMesh and is_equal_approx(mesh.top_radius, mesh.bottom_radius):
+				var cylinder := CylinderShape3D.new()
+				cylinder.radius = mesh.bottom_radius
+				cylinder.height = mesh.height
+				shape = cylinder
+			else:
+				# Bake nonuniform ellipsoid scale, and sample tapered cylinder rings.
+				var points := PackedVector3Array()
+				if mesh is SphereMesh:
+					for latitude in range(9):
+						var angle := PI * latitude / 8.0
+						for longitude in range(16):
+							var azimuth := TAU * longitude / 16.0
+							points.append(placement.basis * Vector3(sin(angle) * cos(azimuth) * mesh.radius, cos(angle) * mesh.height / 2.0, sin(angle) * sin(azimuth) * mesh.radius))
+				elif mesh is CylinderMesh:
+					for end in [-1.0, 1.0]:
+						var radius: float = mesh.bottom_radius if end < 0 else mesh.top_radius
+						for i in range(16):
+							points.append(placement.basis * Vector3(cos(TAU * i / 16.0) * radius, end * mesh.height / 2.0, sin(TAU * i / 16.0) * radius))
+				else:
+					assert(false, "Unsupported physics mesh")
+				var hull := ConvexPolygonShape3D.new()
+				hull.points = points
+				shape = hull
+				placement.basis = Basis.IDENTITY
+			if kind == "chair" and id == "base" and descriptor.name == "Spoke":
+				# Include its caster in the spoke hull, retaining five separate supports.
+				var points := PackedVector3Array()
+				var index := geometry.find(descriptor)
+				for source in [descriptor, geometry[index + 1]]:
+					for point in source.mesh.get_faces():
+						points.append(source.transform * point)
+				var hull := ConvexPolygonShape3D.new()
+				hull.points = points
+				shape = hull
+				placement = Transform3D.IDENTITY
+			result.append({"shape": shape, "transform": placement, "component_id": id})
+	for descriptor in result:
+		descriptor.shape.margin = 0.001
+		descriptor.make_read_only()
+	result.make_read_only()
+	return result
+
+
+static func kinds() -> PackedStringArray:
+	return PackedStringArray(KINDS)
+
+
+static func spec(kind: String) -> Dictionary:
+	return _get_recipe(kind).get("spec", {})
+
+
+static func component_ids(kind: String) -> PackedStringArray:
+	return _get_recipe(kind).get("ids", PackedStringArray()).duplicate()
+
+
+static func component(kind: String, id: String) -> Dictionary:
+	return _get_recipe(kind).get("components", {}).get(id, {}).get("spec", {})
+
+
+static func assembly_bounds(kind: String, remaining: PackedStringArray) -> AABB:
+	var result := AABB()
+	var first := true
+	for id in remaining:
+		var data := component(kind, id)
+		if data.is_empty():
+			continue
+		var bounds: AABB = data.bounds
+		result = bounds if first else result.merge(bounds)
+		first = false
+	return result
+
+
+static func pickup_size(kind: String) -> Vector3:
+	return _get_recipe(kind).get("bounds", AABB()).size
+
+
+static func make_pickup_shape(kind: String, remaining: Variant = null) -> CollisionShape3D:
+	var ids := component_ids(kind) if remaining == null else PackedStringArray(remaining)
+	var bounds := assembly_bounds(kind, ids)
+	var collision := CollisionShape3D.new()
+	collision.name = "PickupBounds"
+	collision.position = bounds.get_center()
+	if bounds.has_volume():
+		var box := BoxShape3D.new()
+		box.size = bounds.size
+		collision.shape = box
+	else:
+		# Empty is depleted, not a full pickup or a phantom collider.
+		collision.disabled = true
+	return collision
+
+
+static func make_model(kind: String, remaining: Variant = null) -> Node3D:
+	var root := Node3D.new()
+	root.name = kind.to_pascal_case() + "Model"
+	var ids := component_ids(kind) if remaining == null else PackedStringArray(remaining)
+	for id in component_ids(kind):
+		if id in ids:
+			root.add_child(make_component_model(kind, id, false))
+	return root
+
+
+static func make_component_model(kind: String, id: String, centered: bool = true) -> Node3D:
+	var root := Node3D.new()
+	root.name = id
+	root.set_meta("component_id", id)
+	var entry: Dictionary = _get_recipe(kind).get("components", {}).get(id, {})
+	if entry.is_empty():
+		return root
+	var data: Dictionary = entry.spec
+	var center: Vector3 = data.bounds.get_center() if centered else Vector3.ZERO
+	for descriptor in entry.geometry:
+		var mesh := MeshInstance3D.new()
+		mesh.name = descriptor.name
+		mesh.mesh = descriptor.mesh
+		mesh.material_override = descriptor.material
+		var placement: Transform3D = descriptor.transform
+		placement.origin -= center
+		mesh.transform = placement
+		root.add_child(mesh)
+	return root
+
+
+static func _get_recipe(kind: String) -> Dictionary:
+	if not _recipes.has(kind):
+		if kind not in KINDS:
+			push_error("Unknown weapon kind: %s" % kind)
+			return {}
+		_recipes[kind] = _build_recipe(kind)
+	return _recipes[kind]
+
+
+static func _part(id: String, title: String, material: String, mass: float, geometry: Array, special: String = "") -> Dictionary:
+	return {"id": id, "title": title, "material": material, "mass": mass,
+		"geometry": geometry, "special": special}
+
+
+static func _build_recipe(kind: String) -> Dictionary:
+	var title := ""
+	var paint := PAPER
+	var material := "plastic"
+	var parts: Array = []
+	match kind:
+		"chair":
+			title = "Executive Chair"
+			paint = Color("367c80")
+			material = "metal"
+			for side in [-1.0, 1.0]:
+				parts.append(_part("left_arm" if side < 0 else "right_arm", "Chair Arm", "metal", 1.2, [
+					_b("ArmSupport", Vector3(side * 0.30, 0.59, 0.06), Vector3(0.035, 0.25, 0.035), STEEL),
+					_b("ArmPad", Vector3(side * 0.30, 0.72, 0), Vector3(0.08, 0.05, 0.32), DARK)]))
+			var back := [_b("BackSpine", Vector3(0, 0.74, 0.24), Vector3(0.08, 0.53, 0.06), STEEL),
+				_b("Backrest", Vector3(0, 0.86, 0.235), Vector3(0.51, 0.40, 0.10), paint)]
+			for x in [-0.15, 0.0, 0.15]:
+				back.append(_b("BackSeam", Vector3(x, 0.86, 0.183), Vector3(0.008, 0.30, 0.006), DARK))
+			parts.append(_part("back", "Upholstered Back", "fabric", 3.0, back))
+			var base := [_c("GasLift", Vector3(0, 0.28, 0), 0.045, 0.38, STEEL)]
+			for i in range(5):
+				var angle := TAU * float(i) / 5.0
+				var direction := Vector3(sin(angle), 0, cos(angle))
+				base.append(_b("Spoke", direction * 0.17 + Vector3(0, 0.12, 0), Vector3(0.055, 0.045, 0.34), STEEL, Vector3(0, angle, 0)))
+				base.append(_c("Caster", direction * 0.32 + Vector3(0, 0.065, 0), 0.065, 0.075, DARK, -1, Vector3(0, 0, PI / 2)))
+			parts.append(_part("base", "Five-Spoke Base", "metal", 5.0, base))
+			parts.append(_part("seat", "Seat and Pan", "fabric", 3.2, [
+				_b("SeatPan", Vector3(0, 0.47, 0), Vector3(0.55, 0.08, 0.51), DARK),
+				_b("UpholsteredSeat", Vector3(0, 0.53, -0.015), Vector3(0.53, 0.09, 0.48), paint)]))
+		"keyboard":
+			title = "Deadline Keyboard"
+			paint = Color("dfcfa9")
+			for row in range(4):
+				var keys: Array = []
+				for column in range(14):
+					keys.append(_b("Key", Vector3(-0.273 + column * 0.042, 0.074, -0.087 + row * 0.039), Vector3(0.034, 0.024, 0.030), AMBER if column == 0 and row == 0 else PAPER))
+				parts.append(_part("key_row_%d" % row, "Key Row %d" % (row + 1), "plastic", 0.10, keys))
+			parts.append(_part("spacebar", "Space Bar", "plastic", 0.06, [_b("SpaceBar", Vector3(-0.035, 0.074, 0.078), Vector3(0.25, 0.024, 0.028), PAPER)]))
+			var body := [_b("Case", Vector3(0, 0.027, 0), Vector3(0.64, 0.054, 0.25), paint),
+				_b("KeyWell", Vector3(0, 0.056, -0.012), Vector3(0.60, 0.012, 0.205), DARK)]
+			for i in range(3):
+				body.append(_b("StatusLED", Vector3(0.22 + i * 0.025, 0.058, 0.10), Vector3(0.009, 0.008, 0.008), AMBER))
+			parts.append(_part("case", "Keyboard Case", "plastic", 0.7, body))
+		"monitor":
+			title = "Compliance CRT"
+			paint = Color("bbbba9")
+			material = "glass"
+			parts.append(_part("stand", "Swivel Stand", "metal", 2.0, [
+				_b("Foot", Vector3(0, 0.035, 0.02), Vector3(0.37, 0.07, 0.32), DARK),
+				_c("Swivel", Vector3(0, 0.10, 0.025), 0.09, 0.10, STEEL)]))
+			var screen := [_b("ScreenRecess", Vector3(0, 0.41, -0.269), Vector3(0.52, 0.37, 0.008), DARK),
+				_b("Glass", Vector3(0, 0.41, -0.275), Vector3(0.47, 0.32, 0.006), GLASS)]
+			for i in range(3):
+				screen.append(_b("CorporateTower", Vector3(-0.08 + i * 0.08, 0.41, -0.280), Vector3(0.05, 0.08 + i * 0.045, 0.004), PAPER))
+			screen.append(_b("CorporateUnderline", Vector3(0, 0.305, -0.280), Vector3(0.28, 0.012, 0.004), AMBER))
+			parts.append(_part("screen", "CRT Glass", "glass", 5.0, screen))
+			parts.append(_part("bezel", "Control Bezel", "plastic", 1.5, [
+				_b("TopRail", Vector3(0, 0.6125, -0.205), Vector3(0.62, 0.055, 0.12), paint),
+				_b("BottomRail", Vector3(0, 0.1775, -0.205), Vector3(0.62, 0.115, 0.12), paint),
+				_b("LeftRail", Vector3(-0.285, 0.41, -0.205), Vector3(0.05, 0.35, 0.12), paint),
+				_b("RightRail", Vector3(0.285, 0.41, -0.205), Vector3(0.05, 0.35, 0.12), paint),
+				_b("PowerButton", Vector3(0.245, 0.175, -0.270), Vector3(0.035, 0.022, 0.012), AMBER)]))
+			var body := [_b("RearTube", Vector3(0, 0.375, 0.065), Vector3(0.50, 0.43, 0.43), paint)]
+			for i in range(6):
+				body.append(_b("CoolingVent", Vector3(0.253, 0.29 + i * 0.037, 0.09), Vector3(0.006, 0.012, 0.20), DARK))
+			parts.append(_part("tube", "CRT Tube Housing", "glass", 9.0, body))
+		"cushion":
+			title = "Mandatory Comfort"
+			paint = Color("ce7850")
+			material = "fabric"
+			var piping: Array = []
+			for side in [-1.0, 1.0]:
+				piping.append(_b("PipingX", Vector3(0, 0.105, side * 0.25), Vector3(0.60, 0.024, 0.02), PAPER))
+				piping.append(_b("PipingZ", Vector3(side * 0.29, 0.105, 0), Vector3(0.02, 0.024, 0.50), PAPER))
+			piping.append(_b("CareLabel", Vector3(0.275, 0.11, 0.12), Vector3(0.04, 0.012, 0.075), PAPER))
+			parts.append(_part("piping", "Piped Seam", "fabric", 0.12, piping))
+			var upper := [_b("UpperLoft", Vector3(0, 0.155, 0), Vector3(0.54, 0.13, 0.46), paint)]
+			for x in [-0.13, 0.13]:
+				for z in [-0.11, 0.11]:
+					upper.append(_c("Tuft", Vector3(x, 0.22, z), 0.018, 0.004, AMBER))
+			parts.append(_part("upper_loft", "Tufted Upper Loft", "fabric", 0.4, upper))
+			parts.append(_part("lower_loft", "Lower Cushion", "fabric", 0.5, [_b("LowerLoft", Vector3(0, 0.055, 0), Vector3(0.54, 0.11, 0.46), paint)]))
+		"extinguisher":
+			title = "Incident Response"
+			paint = Color("b93e39")
+			material = "metal"
+			var hose: Array = []
+			var points := [Vector3(0, 0.67, 0.03), Vector3(0.15, 0.64, 0.03), Vector3(0.20, 0.49, 0.03), Vector3(0.20, 0.23, 0.03), Vector3(0.15, 0.19, 0.03)]
+			for i in range(points.size() - 1):
+				hose.append(_rod("Hose", points[i], points[i + 1], 0.018, DARK))
+			hose.append(_rod("Nozzle", Vector3(0.15, 0.19, 0.03), Vector3(0.135, 0.35, 0.03), 0.033, STEEL))
+			parts.append(_part("hose", "Hose and Nozzle", "plastic", 0.5, hose))
+			parts.append(_part("handle", "Squeeze Handle", "metal", 0.4, [
+				_b("LowerHandle", Vector3(0.005, 0.707, 0), Vector3(0.22, 0.025, 0.045), DARK),
+				_b("SqueezeLever", Vector3(0.005, 0.756, 0), Vector3(0.22, 0.023, 0.045), STEEL, Vector3(0, 0, -0.12))]))
+			parts.append(_part("gauge", "Pressure Gauge", "glass", 0.2, [
+				_c("Gauge", Vector3(-0.045, 0.66, -0.056), 0.042, 0.024, PAPER, -1, Vector3(PI / 2, 0, 0)),
+				_b("GaugeNeedle", Vector3(-0.035, 0.668, -0.070), Vector3(0.025, 0.007, 0.004), DARK)]))
+			parts.append(_part("boot", "Rubber Boot", "plastic", 0.4, [_c("RubberBoot", Vector3(-0.045, 0.04, 0), 0.14, 0.08, DARK)]))
+			var tank := [_c("PressureTank", Vector3(-0.045, 0.31, 0), 0.13, 0.51, paint),
+				_c("Shoulder", Vector3(-0.045, 0.585, 0), 0.13, 0.08, paint, 0.065),
+				_c("Valve", Vector3(-0.045, 0.66, 0), 0.035, 0.09, STEEL),
+				_b("InstructionLabel", Vector3(-0.045, 0.33, -0.128), Vector3(0.14, 0.22, 0.012), PAPER)]
+			for i in range(3):
+				tank.append(_b("LabelLine", Vector3(-0.045, 0.28 + i * 0.04, -0.136), Vector3(0.10, 0.012, 0.004), paint))
+			parts.append(_part("tank", "Pressurized Tank", "metal", 6.0, tank, "rocket"))
+		"copier":
+			title = "Bureaucracy XL"
+			paint = Color("a4b5b0")
+			var lid := [_b("ScannerLid", Vector3(-0.04, 0.89, 0.02), Vector3(0.68, 0.06, 0.62), PAPER),
+				_b("Feeder", Vector3(-0.08, 0.955, 0.10), Vector3(0.43, 0.07, 0.32), paint)]
+			for i in range(4):
+				lid.append(_b("FeederSheet", Vector3(-0.08, 0.994 + i * 0.006, 0.10), Vector3(0.34, 0.004, 0.25), PAPER))
+			parts.append(_part("scanner_lid", "Scanner Lid and Feeder", "plastic", 3.0, lid))
+			var tray := [_b("OutputTray", Vector3(0.365, 0.655, 0.04), Vector3(0.21, 0.025, 0.42), DARK)]
+			for i in range(5):
+				tray.append(_b("OutputSheet", Vector3(0.34 + (i % 2) * 0.012, 0.675 + i * 0.007, 0.03), Vector3(0.21, 0.005, 0.30), PAPER))
+			parts.append(_part("output_tray", "Output Tray", "plastic", 0.5, tray))
+			for i in range(3):
+				parts.append(_part("paper_drawer_%d" % i, "Paper Drawer", "plastic", 1.5, [
+					_b("PaperDrawer", Vector3(-0.04, 0.19 + i * 0.20, -0.20), Vector3(0.58, 0.18, 0.25), PAPER),
+					_b("DrawerPull", Vector3(-0.04, 0.24 + i * 0.20, -0.343), Vector3(0.18, 0.025, 0.03), DARK)]))
+			var body := _shell(Vector3(-0.04, 0.43, 0), Vector3(0.64, 0.74, 0.62), paint)
+			body.append_array([
+				_b("ScannerBed", Vector3(-0.04, 0.83, 0), Vector3(0.70, 0.06, 0.66), DARK),
+				_b("ControlPanel", Vector3(0.13, 0.865, -0.29), Vector3(0.27, 0.065, 0.12), DARK),
+				_b("PanelDisplay", Vector3(0.085, 0.900, -0.29), Vector3(0.11, 0.005, 0.07), Color("58b6ad")),
+				_c("StartButton", Vector3(0.22, 0.901, -0.29), 0.021, 0.007, AMBER),
+				_b("OutputSlot", Vector3(0.284, 0.72, 0.04), Vector3(0.012, 0.10, 0.37), DARK)])
+			body.append_array(_legs(0.48, 0.48, 0.08, 0.10, DARK))
+			parts.append(_part("chassis", "Copier Chassis", "metal", 28.0, body))
+		"toilet":
+			title = "Executive Throne"
+			material = "ceramic"
+			parts.append(_part("tank_lid", "Tank Lid", "ceramic", 3.0, [_b("TankLid", Vector3(0, 0.88, 0.235), Vector3(0.51, 0.05, 0.25), PAPER)]))
+			parts.append(_part("seat_lid", "Raised Seat Lid", "plastic", 0.9, [
+				_s("SeatLid", Vector3(0, 0.65, 0.095), Vector3(0.39, 0.40, 0.045), PAPER),
+				_c("Hinge", Vector3(0, 0.455, 0.09), 0.025, 0.30, STEEL, -1, Vector3(0, 0, PI / 2))]))
+			parts.append(_part("seat_ring", "Open Seat Ring", "plastic", 0.8, [_torus("SeatRing", Vector3(0, 0.453, -0.16), Vector3(0.43, 0.04, 0.53), PAPER)]))
+			parts.append(_part("flush", "Flush Lever", "metal", 0.2, [
+				_c("FlushPivot", Vector3(-0.20, 0.78, 0.10), 0.025, 0.025, STEEL, -1, Vector3(PI / 2, 0, 0)),
+				_b("FlushLever", Vector3(-0.15, 0.78, 0.075), Vector3(0.12, 0.025, 0.025), STEEL)]))
+			parts.append(_part("tank", "Cistern", "ceramic", 9.0, _shell(Vector3(0, 0.665, 0.235), Vector3(0.47, 0.38, 0.21), PAPER, true)))
+			parts.append(_part("bowl", "Bowl and Pedestal", "ceramic", 18.0, [
+				_s("Foot", Vector3(0, 0.045, -0.025), Vector3(0.35, 0.09, 0.49), PAPER),
+				_s("Pedestal", Vector3(0, 0.19, 0), Vector3(0.25, 0.34, 0.30), PAPER),
+				_s("CurvedBowl", Vector3(0, 0.32, -0.13), Vector3(0.43, 0.24, 0.54), PAPER),
+				_s("DarkInterior", Vector3(0, 0.439, -0.16), Vector3(0.31, 0.025, 0.40), DARK),
+				_s("Water", Vector3(0, 0.452, -0.16), Vector3(0.18, 0.008, 0.25), GLASS),
+				_torus("BowlLip", Vector3(0, 0.425, -0.16), Vector3(0.44, 0.055, 0.54), PAPER)]))
+		"desk", "table":
+			var desk := kind == "desk"
+			title = "Deadline Desk" if desk else "Consensus Table"
+			paint = Color("b58c60")
+			material = "wood"
+			var width := 1.50 if desk else 2.10
+			var depth := 0.75 if desk else 1.0
+			if desk:
+				for i in range(2):
+					parts.append(_part("drawer_%d" % i, "Desk Drawer", "wood", 2.0, [
+						_b("Drawer", Vector3(0.48, 0.43 + i * 0.19, -0.04), Vector3(0.40, 0.16, 0.58), paint),
+						_b("Pull", Vector3(0.48, 0.43 + i * 0.19, -0.35), Vector3(0.14, 0.025, 0.04), STEEL)]))
+				parts.append(_part("modesty_panel", "Modesty Panel", "wood", 4.0, [_b("Panel", Vector3(0, 0.47, 0.29), Vector3(1.30, 0.40, 0.035), paint)]))
+			var supports := _legs(width - 0.18, depth - 0.18, 0.71, 0.055, STEEL)
+			for side in [-1.0, 1.0]:
+				supports.append(_b("Apron", Vector3(0, 0.66, side * (depth - 0.18) / 2), Vector3(width - 0.18, 0.08, 0.035), STEEL))
+			parts.append(_part("supports", "Legs and Apron", "metal", 8.0, supports))
+			parts.append(_part("top", "Desktop" if desk else "Tabletop", "wood", 12.0 if desk else 19.0, [
+				_b("Top", Vector3(0, 0.745, 0), Vector3(width, 0.07, depth), paint),
+				_b("EdgeBand", Vector3(0, 0.737, -depth / 2 - 0.003), Vector3(width, 0.035, 0.006), DARK)]))
+		"cabinet", "fridge", "server_rack":
+			var fridge := kind == "fridge"
+			var server := kind == "server_rack"
+			title = "Breakroom Cold Storage" if fridge else ("Uptime Liability" if server else "Records Cabinet")
+			paint = Color("d4d7c9") if fridge else (DARK if server else Color("a4b5b0"))
+			material = "metal"
+			var width := 0.72 if fridge else 0.80
+			var depth := 0.72 if fridge else 0.65
+			var height := 1.75 if fridge else 1.90
+			if server:
+				for i in range(5):
+					var y := 0.28 + i * 0.30
+					var unit := [_b("Server", Vector3(0, y, -0.03), Vector3(0.68, 0.22, 0.55), STEEL)]
+					for j in range(6):
+						unit.append(_b("DriveBay", Vector3(-0.26 + j * 0.10, y, -0.31), Vector3(0.07, 0.13, 0.014), DARK))
+						unit.append(_b("ActivityLED", Vector3(-0.26 + j * 0.10, y + 0.045, -0.32), Vector3(0.012, 0.008, 0.006), AMBER))
+					parts.append(_part("server_%d" % i, "Rack Server %d" % (i + 1), "metal", 7.0, unit))
+			else:
+				for i in range(2):
+					var size := Vector3(width, height * 0.5 - 0.03, 0.05) if fridge else Vector3(width * 0.5 - 0.01, height - 0.08, 0.035)
+					var pos := Vector3(0, height * (0.25 + 0.5 * i), -depth / 2) if fridge else Vector3((i - 0.5) * width / 2, height / 2, -depth / 2)
+					parts.append(_part("door_%d" % i, "Freezer Door" if fridge and i == 1 else "Door", "metal", 4.0, [
+						_b("DoorPanel", pos, size, paint),
+						_b("Handle", pos + Vector3(size.x * 0.30, 0, -0.055), Vector3(0.025, 0.23, 0.065), STEEL)]))
+				for i in range(3):
+					parts.append(_part("shelf_%d" % i, "Storage Shelf", "glass" if fridge else "metal", 1.5, [
+						_b("Shelf", Vector3(0, 0.35 + i * 0.44, 0), Vector3(width - 0.08, 0.025, depth - 0.10), GLASS if fridge else STEEL)]))
+			parts.append(_part("body", "Rack Frame" if server else "Storage Body", "metal", 25.0, _shell(Vector3(0, height / 2, 0), Vector3(width, height, depth), paint)))
+		"couch":
+			title = "Performance Lounge"
+			paint = Color("ce7850")
+			material = "fabric"
+			for i in range(3):
+				parts.append(_part("cushion_%d" % i, "Seat Cushion", "fabric", 1.8, [
+					_b("Cushion", Vector3((i - 1) * 0.52, 0.43, -0.04), Vector3(0.50, 0.18, 0.57), paint),
+					_b("Piping", Vector3((i - 1) * 0.52, 0.43, -0.331), Vector3(0.49, 0.018, 0.012), PAPER)]))
+			for side in [-1.0, 1.0]:
+				parts.append(_part("left_arm" if side < 0 else "right_arm", "Sofa Arm", "fabric", 4.0, [_b("Arm", Vector3(side * 0.88, 0.47, 0), Vector3(0.22, 0.46, 0.80), paint)]))
+			parts.append(_part("back", "Sofa Back", "fabric", 9.0, [_b("Back", Vector3(0, 0.65, 0.32), Vector3(1.55, 0.52, 0.20), paint)]))
+			var body := [_b("Frame", Vector3(0, 0.245, 0), Vector3(1.80, 0.19, 0.73), DARK)]
+			body.append_array(_legs(1.60, 0.57, 0.15, 0.09, STEEL))
+			parts.append(_part("frame", "Sofa Frame and Feet", "wood", 16.0, body))
+		"plant":
+			title = "Growth Initiative"
+			paint = Color("648662")
+			material = "wood"
+			for i in range(3):
+				var angle := i * TAU / 3.0
+				var end := Vector3(sin(angle) * 0.28, 0.85 + i * 0.11, cos(angle) * 0.28)
+				parts.append(_part("branch_%d" % i, "Leafy Branch", "wood", 0.4, [
+					_rod("Stem", Vector3(0, 0.30, 0), end, 0.014, Color("866747")),
+					_s("LeafCluster", end, Vector3(0.35, 0.20, 0.28), paint),
+					_s("LeafTip", end + Vector3(0, 0.12, 0), Vector3(0.15, 0.22, 0.15), paint)]))
+			parts.append(_part("pot", "Planter and Soil", "ceramic", 6.0, [
+				_c("Pot", Vector3(0, 0.16, 0), 0.15, 0.32, Color("b57856"), 0.21),
+				_c("Soil", Vector3(0, 0.322, 0), 0.18, 0.015, DARK),
+				_torus("PotRim", Vector3(0, 0.32, 0), Vector3(0.44, 0.055, 0.44), Color("b57856"))]))
+		"bin":
+			title = "Suggestion Box"
+			paint = Color("648682")
+			material = "metal"
+			parts.append(_part("lid", "Bin Lid", "metal", 1.0, [
+				_c("Lid", Vector3(0, 0.57, 0), 0.235, 0.035, paint),
+				_b("Handle", Vector3(0, 0.605, 0), Vector3(0.14, 0.045, 0.045), DARK)]))
+			parts.append(_part("liner", "Waste Bag", "fabric", 1.2, [_s("Bag", Vector3(0, 0.34, 0), Vector3(0.36, 0.39, 0.36), DARK)]))
+			var body := [_c("Bottom", Vector3(0, 0.025, 0), 0.22, 0.05, paint),
+				_torus("Rim", Vector3(0, 0.535, 0), Vector3(0.46, 0.035, 0.46), paint)]
+			for i in range(12):
+				var angle := i * TAU / 12
+				body.append(_b("Slat", Vector3(sin(angle) * 0.211, 0.285, cos(angle) * 0.211), Vector3(0.105, 0.50, 0.025), paint, Vector3(0, angle, 0)))
+			parts.append(_part("basket", "Waste Basket", "metal", 2.5, body))
+		"lamp":
+			title = "Overtime Light"
+			paint = Color("dfcfa9")
+			material = "metal"
+			parts.append(_part("shade", "Lamp Shade", "metal", 0.7, [
+				_c("Shade", Vector3(0, 1.35, 0), 0.28, 0.30, paint, 0.12),
+				_c("ShadeInterior", Vector3(0, 1.196, 0), 0.245, 0.008, PAPER)]))
+			parts.append(_part("bulb", "Light Bulb", "glass", 0.12, [_s("Bulb", Vector3(0, 1.185, 0), Vector3(0.075, 0.105, 0.075), AMBER)]))
+			parts.append(_part("stem", "Lamp Stem", "metal", 1.0, [
+				_c("Stem", Vector3(0, 0.64, 0), 0.022, 1.16, STEEL),
+				_b("Switch", Vector3(0.028, 1.05, 0), Vector3(0.035, 0.045, 0.03), DARK)]))
+			parts.append(_part("base", "Weighted Lamp Base", "metal", 5.0, [_c("Base", Vector3(0, 0.035, 0), 0.24, 0.07, DARK)]))
+		"whiteboard":
+			title = "Action Items"
+			material = "metal"
+			parts.append(_part("tray", "Marker Tray", "metal", 0.5, [
+				_b("Tray", Vector3(0, 0.68, -0.10), Vector3(1.15, 0.025, 0.14), STEEL),
+				_b("Eraser", Vector3(0.32, 0.715, -0.11), Vector3(0.13, 0.045, 0.055), DARK),
+				_rod("Marker", Vector3(-0.30, 0.705, -0.11), Vector3(-0.13, 0.705, -0.11), 0.009, Color("b93e39"))]))
+			var supports: Array = []
+			for x in [-0.57, 0.57]:
+				supports.append(_b("Upright", Vector3(x, 0.57, 0.025), Vector3(0.035, 1.08, 0.035), STEEL))
+				supports.append(_b("Foot", Vector3(x, 0.04, 0), Vector3(0.07, 0.08, 0.65), DARK))
+			parts.append(_part("stand", "Board Stand", "metal", 6.0, supports))
+			var board := [_b("Board", Vector3(0, 1.20, 0), Vector3(1.36, 0.96, 0.035), PAPER)]
+			for y in [0.70, 1.70]:
+				board.append(_b("FrameRail", Vector3(0, y, 0), Vector3(1.44, 0.04, 0.06), STEEL))
+			for x in [-0.70, 0.70]:
+				board.append(_b("FrameSide", Vector3(x, 1.20, 0), Vector3(0.04, 0.96, 0.06), STEEL))
+			for i in range(3):
+				board.append(_b("Bullet", Vector3(-0.48, 1.44 - i * 0.19, -0.021), Vector3(0.025, 0.025, 0.006), GLASS))
+				board.append(_b("ActionItem", Vector3(-0.05, 1.44 - i * 0.19, -0.021), Vector3(0.65 - i * 0.12, 0.012, 0.006), GLASS))
+			parts.append(_part("board", "Framed Whiteboard", "metal", 8.0, board))
+		"water_cooler":
+			title = "Office Gossip"
+			paint = Color("bbbba9")
+			parts.append(_part("bottle", "Water Bottle", "plastic", 10.0, [
+				_c("Bottle", Vector3(0, 1.18, 0), 0.20, 0.39, Color("58a5aa")),
+				_c("Shoulder", Vector3(0, 0.955, 0), 0.065, 0.06, Color("58a5aa"), 0.20),
+				_c("Neck", Vector3(0, 0.90, 0), 0.065, 0.05, GLASS)]))
+			for i in range(2):
+				parts.append(_part("tap_%d" % i, "Water Tap", "plastic", 0.15, [
+					_b("Tap", Vector3(-0.10 + i * 0.20, 0.70, -0.265), Vector3(0.045, 0.07, 0.10), Color("b93e39") if i == 0 else Color("58a5aa"))]))
+			parts.append(_part("drip_tray", "Drip Tray", "plastic", 0.3, [_b("Tray", Vector3(0, 0.51, -0.27), Vector3(0.33, 0.035, 0.18), DARK)]))
+			parts.append(_part("body", "Cooler Body", "plastic", 12.0, [
+				_b("Body", Vector3(0, 0.45, 0), Vector3(0.44, 0.90, 0.43), paint),
+				_b("TapRecess", Vector3(0, 0.67, -0.22), Vector3(0.34, 0.29, 0.012), DARK),
+				_b("Vent", Vector3(0, 0.22, -0.22), Vector3(0.30, 0.16, 0.012), STEEL)]))
+		"coffee_machine":
+			title = "Productivity Drip"
+			paint = Color("b93e39")
+			parts.append(_part("carafe", "Coffee Carafe", "glass", 1.0, [
+				_c("Coffee", Vector3(-0.04, 0.17, -0.045), 0.10, 0.18, GLASS),
+				_c("Lid", Vector3(-0.04, 0.275, -0.045), 0.105, 0.03, DARK),
+				_torus("Handle", Vector3(0.08, 0.18, -0.045), Vector3(0.15, 0.03, 0.16), DARK, Vector3(PI / 2, 0, 0))]))
+			parts.append(_part("filter", "Filter Basket", "plastic", 0.3, [_c("Filter", Vector3(-0.04, 0.35, -0.045), 0.105, 0.11, DARK, 0.13)]))
+			parts.append(_part("reservoir", "Water Reservoir", "plastic", 0.7, [
+				_b("Reservoir", Vector3(0, 0.29, 0.15), Vector3(0.26, 0.37, 0.14), paint),
+				_b("WaterLevel", Vector3(0.135, 0.29, 0.15), Vector3(0.008, 0.25, 0.035), GLASS)]))
+			parts.append(_part("body", "Brewer and Hotplate", "metal", 2.8, [
+				_b("Base", Vector3(0, 0.035, 0), Vector3(0.34, 0.07, 0.44), DARK),
+				_b("Spine", Vector3(-0.14, 0.24, 0.03), Vector3(0.04, 0.41, 0.31), paint),
+				_b("Top", Vector3(0, 0.445, 0), Vector3(0.34, 0.06, 0.44), paint),
+				_c("Hotplate", Vector3(-0.04, 0.075, -0.045), 0.115, 0.015, STEEL),
+				_b("Switch", Vector3(0.13, 0.04, -0.224), Vector3(0.025, 0.025, 0.008), AMBER)]))
+		"microwave":
+			title = "Reheated Ambition"
+			paint = Color("bbbba9")
+			material = "metal"
+			parts.append(_part("door", "Microwave Door", "glass", 2.0, [
+				_b("Door", Vector3(-0.05, 0.18, -0.228), Vector3(0.42, 0.31, 0.035), DARK),
+				_b("Window", Vector3(-0.08, 0.18, -0.248), Vector3(0.29, 0.21, 0.008), GLASS),
+				_b("Handle", Vector3(0.12, 0.18, -0.28), Vector3(0.025, 0.22, 0.055), STEEL)]))
+			parts.append(_part("turntable", "Glass Turntable", "glass", 0.7, [_c("Plate", Vector3(-0.04, 0.065, 0), 0.17, 0.012, GLASS)]))
+			var body := _shell(Vector3(0, 0.18, 0), Vector3(0.56, 0.36, 0.44), paint)
+			body.append(_b("Controls", Vector3(0.22, 0.18, -0.225), Vector3(0.09, 0.31, 0.025), DARK))
+			body.append(_b("Timer", Vector3(0.22, 0.27, -0.241), Vector3(0.065, 0.04, 0.007), Color("58b6ad")))
+			for i in range(3):
+				body.append(_b("Button", Vector3(0.22, 0.10 + i * 0.043, -0.242), Vector3(0.045, 0.02, 0.008), PAPER))
+			parts.append(_part("body", "Microwave Chassis", "metal", 10.0, body))
+		"sink":
+			title = "Wash Your Hands"
+			material = "ceramic"
+			parts.append(_part("faucet", "Gooseneck Faucet", "metal", 1.0, [
+				_rod("Riser", Vector3(0, 0.86, 0.20), Vector3(0, 1.12, 0.20), 0.025, STEEL),
+				_rod("Spout", Vector3(0, 1.12, 0.20), Vector3(0, 1.12, -0.03), 0.025, STEEL),
+				_c("Outlet", Vector3(0, 1.095, -0.03), 0.03, 0.05, STEEL)]))
+			for side in [-1.0, 1.0]:
+				parts.append(_part("hot_tap" if side < 0 else "cold_tap", "Tap Handle", "metal", 0.3, [
+					_c("Tap", Vector3(side * 0.18, 0.895, 0.20), 0.035, 0.07, STEEL),
+					_b("Handle", Vector3(side * 0.18, 0.935, 0.20), Vector3(0.11, 0.025, 0.035), STEEL)]))
+			parts.append(_part("pedestal", "Sink Pedestal and Trap", "ceramic", 9.0, [
+				_s("Pedestal", Vector3(0, 0.38, 0.12), Vector3(0.25, 0.76, 0.26), PAPER),
+				_rod("DrainPipe", Vector3(0, 0.77, 0), Vector3(0, 0.52, 0), 0.035, STEEL),
+				_rod("Trap", Vector3(0, 0.52, 0), Vector3(0, 0.52, 0.20), 0.035, STEEL)]))
+			parts.append(_part("basin", "Ceramic Basin", "ceramic", 12.0, [
+				_s("Basin", Vector3(0, 0.79, 0), Vector3(0.64, 0.19, 0.48), PAPER),
+				_s("Interior", Vector3(0, 0.886, -0.035), Vector3(0.49, 0.022, 0.32), GLASS),
+				_torus("Rim", Vector3(0, 0.89, -0.02), Vector3(0.64, 0.045, 0.46), PAPER),
+				_c("Drain", Vector3(0, 0.900, -0.035), 0.026, 0.008, STEEL),
+				_b("TapDeck", Vector3(0, 0.845, 0.20), Vector3(0.58, 0.06, 0.13), PAPER)]))
+		"dispenser":
+			title = "Hygiene Compliance"
+			paint = Color("bbbba9")
+			parts.append(_part("pump", "Soap Pump", "plastic", 0.15, [
+				_c("PumpStem", Vector3(0, 0.33, 0), 0.022, 0.07, DARK),
+				_b("Spout", Vector3(0, 0.375, -0.045), Vector3(0.06, 0.025, 0.16), DARK),
+				_c("Nozzle", Vector3(0, 0.355, -0.115), 0.013, 0.03, DARK)]))
+			parts.append(_part("bottle", "Soap Bottle", "plastic", 0.7, [
+				_b("Bottle", Vector3(0, 0.145, 0), Vector3(0.18, 0.29, 0.14), paint),
+				_b("Label", Vector3(0, 0.15, -0.074), Vector3(0.13, 0.15, 0.008), PAPER),
+				_b("CrossHorizontal", Vector3(0, 0.17, -0.080), Vector3(0.08, 0.022, 0.004), Color("367c80")),
+				_b("CrossVertical", Vector3(0, 0.17, -0.080), Vector3(0.022, 0.08, 0.004), Color("367c80"))]))
+		"phone":
+			title = "Unscheduled Call"
+			paint = Color("dfcfa9")
+			parts.append(_part("handset", "Telephone Handset", "plastic", 0.4, [
+				_b("Grip", Vector3(0, 0.155, 0.055), Vector3(0.27, 0.045, 0.055), DARK),
+				_b("Earpiece", Vector3(-0.14, 0.135, 0.055), Vector3(0.075, 0.065, 0.095), DARK),
+				_b("Mouthpiece", Vector3(0.14, 0.135, 0.055), Vector3(0.075, 0.065, 0.095), DARK)]))
+			var keypad := [_b("KeypadPlate", Vector3(0.015, 0.092, -0.06), Vector3(0.13, 0.015, 0.13), DARK)]
+			for row in range(4):
+				for column in range(3):
+					keypad.append(_b("Key", Vector3(-0.025 + column * 0.04, 0.107, -0.107 + row * 0.03), Vector3(0.03, 0.016, 0.02), PAPER))
+			parts.append(_part("keypad", "Dial Keypad", "plastic", 0.12, keypad))
+			var body := [_b("Base", Vector3(0, 0.04, 0), Vector3(0.33, 0.08, 0.29), paint),
+				_b("Cradle", Vector3(0, 0.10, 0.08), Vector3(0.25, 0.04, 0.075), paint),
+				_b("MessageLED", Vector3(-0.12, 0.085, -0.09), Vector3(0.016, 0.01, 0.025), AMBER)]
+			for i in range(9):
+				body.append(_torus("CordCoil", Vector3(-0.19, 0.025 + i * 0.011, 0.035), Vector3(0.033, 0.008, 0.033), DARK))
+			parts.append(_part("base", "Phone Base and Cord", "plastic", 0.8, body))
+	return _finish(title, paint, material, parts)
+
+
+static func _finish(title: String, color: Color, material: String, parts: Array) -> Dictionary:
+	var ids := PackedStringArray()
+	var components: Dictionary = {}
+	var full := AABB()
+	for part in parts:
+		var bounds := AABB()
+		var first := true
+		for descriptor in part.geometry:
+			var box: AABB = descriptor.transform * descriptor.mesh.get_aabb()
+			bounds = box if first else bounds.merge(box)
+			first = false
+		var extent := bounds.size[bounds.size.max_axis_index()]
+		var mass: float = part.mass
+		var soft: bool = part.material == "fabric"
+		var data := {"id": part.id, "title": part.title, "bounds": bounds,
+			"damage": clampf(16.0 + sqrt(mass) * 8.0 - (5.0 if soft else 0.0), 12.0, 65.0),
+			"speed": clampf(27.0 / (1.0 + sqrt(mass) * 0.19), 9.0, 27.0),
+			"knockback": clampf(3.0 + sqrt(mass) * 2.3, 3.0, 17.0),
+			"recovery": clampf(0.28 + sqrt(mass) * 0.095, 0.28, 0.85),
+			"material": part.material, "throw_scale": 1.0,
+			"heavy": mass >= 5.0 or extent >= 0.85, "special": part.special, "mass": mass}
+		data.make_read_only()
+		part.geometry.make_read_only()
+		var entry := {"spec": data, "geometry": part.geometry}
+		entry.make_read_only()
+		components[part.id] = entry
+		full = bounds if ids.is_empty() else full.merge(bounds)
+		ids.append(part.id)
+	var first_spec: Dictionary = components[ids[0]].spec
+	var info := {"title": title, "color": color, "material": material,
+		"ammo": ids.size(), "component_count": ids.size(), "damage": first_spec.damage,
+		"speed": first_spec.speed, "knockback": first_spec.knockback, "recovery": first_spec.recovery}
+	info.make_read_only()
+	components.make_read_only()
+	var recipe := {"spec": info, "ids": ids, "components": components, "bounds": full}
+	recipe.make_read_only()
+	return recipe
+
+
+static func _b(label: String, position: Vector3, size: Vector3, color: Color, rotation: Vector3 = Vector3.ZERO) -> Dictionary:
+	return _geometry("box", label, position, size, color, rotation)
+
+
+static func _c(label: String, position: Vector3, radius: float, height: float, color: Color, top: float = -1.0, rotation: Vector3 = Vector3.ZERO) -> Dictionary:
+	return _geometry("cylinder", label, position, Vector3(radius, height, radius if top < 0 else top), color, rotation)
+
+
+static func _s(label: String, position: Vector3, size: Vector3, color: Color) -> Dictionary:
+	return _geometry("sphere", label, position, size, color)
+
+
+static func _torus(label: String, position: Vector3, size: Vector3, color: Color, rotation: Vector3 = Vector3.ZERO) -> Dictionary:
+	return _geometry("torus", label, position, size, color, rotation)
+
+
+static func _rod(label: String, start: Vector3, end: Vector3, radius: float, color: Color) -> Dictionary:
+	var direction := end - start
+	return _c(label, (start + end) / 2, radius, direction.length(), color, -1,
+		Basis(Quaternion(Vector3.UP, direction.normalized())).get_euler())
+
+
+static func _legs(width: float, depth: float, height: float, thickness: float, color: Color) -> Array:
+	var geometry: Array = []
+	for x in [-width / 2, width / 2]:
+		for z in [-depth / 2, depth / 2]:
+			geometry.append(_b("Leg", Vector3(x, height / 2, z), Vector3(thickness, height, thickness), color))
+	return geometry
+
+
+static func _shell(center: Vector3, size: Vector3, color: Color, open_top: bool = false) -> Array:
+	# Actual walls, not a solid cube behind removable doors/drawers.
+	var t := 0.035
+	var walls := [
+		_b("Bottom", center + Vector3(0, -(size.y - t) / 2, 0), Vector3(size.x, t, size.z), color),
+		_b("Back", center + Vector3(0, 0, (size.z - t) / 2), Vector3(size.x, size.y, t), color)]
+	for side in [-1.0, 1.0]:
+		walls.append(_b("Side", center + Vector3(side * (size.x - t) / 2, 0, 0), Vector3(t, size.y, size.z), color))
+	if open_top:
+		walls.append(_b("Front", center + Vector3(0, 0, -(size.z - t) / 2), Vector3(size.x, size.y, t), color))
+	else:
+		walls.append(_b("Top", center + Vector3(0, (size.y - t) / 2, 0), Vector3(size.x, t, size.z), color))
+	return walls
+
+
+static func _geometry(type: String, label: String, position: Vector3, size: Vector3, color: Color, rotation: Vector3 = Vector3.ZERO) -> Dictionary:
+	# Spheres/rings are unit meshes with descriptor-local scaling.
+	var key := [type, Vector3.ONE if type in ["sphere", "torus"] else size]
+	if not _meshes.has(key):
+		var mesh: PrimitiveMesh
+		match type:
+			"box":
+				var box := BoxMesh.new()
+				box.size = size
+				mesh = box
+			"cylinder":
+				var cylinder := CylinderMesh.new()
+				cylinder.bottom_radius = size.x
+				cylinder.height = size.y
+				cylinder.top_radius = size.z
+				cylinder.radial_segments = 12
+				cylinder.rings = 1
+				mesh = cylinder
+			"sphere":
+				var sphere := SphereMesh.new()
+				sphere.radius = 0.5
+				sphere.height = 1.0
+				sphere.radial_segments = 20
+				sphere.rings = 10
+				mesh = sphere
+			"torus":
+				var torus := TorusMesh.new()
+				torus.inner_radius = 0.34
+				torus.outer_radius = 0.5
+				torus.rings = 24
+				torus.ring_segments = 10
+				mesh = torus
+		_meshes[key] = mesh
+	if not _materials.has(color):
+		var surface := StandardMaterial3D.new()
+		surface.albedo_color = color
+		surface.metallic = 0.65 if color == STEEL else 0.0
+		surface.roughness = 0.38 if color == STEEL else 0.78
+		_materials[color] = surface
+	var basis := Basis.from_euler(rotation)
+	if type == "sphere":
+		basis = basis.scaled_local(size)
+	elif type == "torus":
+		basis = basis.scaled_local(Vector3(size.x, size.y / 0.16, size.z))
+	var descriptor := {"name": label, "mesh": _meshes[key], "material": _materials[color],
+		"transform": Transform3D(basis, position)}
+	descriptor.make_read_only()
+	return descriptor
+
+
+static func validate_recipes() -> bool:
+	var valid := true
+	for kind in kinds():
+		var ids := component_ids(kind)
+		var seen: Dictionary = {}
+		if ids.is_empty() or spec(kind).ammo != ids.size():
+			push_error("Invalid component count: " + kind)
+			valid = false
+		for id in ids:
+			var data := component(kind, id)
+			var bounds: AABB = data.bounds
+			var extent := bounds.size[bounds.size.max_axis_index()]
+			if seen.has(id) or id.is_empty() or id.validate_node_name() != id or not bounds.has_volume():
+				push_error("Invalid component identity/bounds: %s/%s" % [kind, id])
+				valid = false
+			seen[id] = true
+			if data.title.is_empty() or data.material.is_empty() or data.damage <= 0 or data.speed <= 0 or data.knockback <= 0 or data.recovery <= 0:
+				push_error("Invalid component stats: %s/%s" % [kind, id])
+				valid = false
+			if data.throw_scale != 1.0:
+				push_error("Invalid throw scale: %s/%s" % [kind, id])
+				valid = false
+			if data.heavy != (data.mass >= 5.0 or extent >= 0.85):
+				push_error("Invalid physical weight class: %s/%s" % [kind, id])
+				valid = false
+			if data.special != ("rocket" if kind == "extinguisher" and id == "tank" else ""):
+				push_error("Invalid special: %s/%s" % [kind, id])
+				valid = false
+		if assembly_bounds(kind, ids) != _get_recipe(kind).bounds or assembly_bounds(kind, PackedStringArray()) != AABB():
+			push_error("Invalid aggregate: " + kind)
+			valid = false
+	return valid

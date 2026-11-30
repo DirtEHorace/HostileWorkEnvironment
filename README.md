@@ -1,93 +1,119 @@
-# Hostile Work Environment
+# Hostile Work Environment: Office Rumble
 
-A Godot 4.6 first-person office destruction game where every prop becomes a ranged weapon whose component parts act as ammunition. Fire chairs, desks, bathroom fixtures, electronics, and other office equipment piece by piece in an eight-player timed free-for-all across two fully enclosed office floors.
+The current project is a first-person office arena brawler built for **Godot 4.7.1, Forward+**, using Jolt physics. The default scene is `res://remake/Rumble.tscn`. Play solo against bots, host a direct-IP match, or join a headless dedicated server, with up to eight employees in a timed free-for-all.
 
-Eliminated players leave persistent six-part bodies that can also be picked up and fired piece by piece. Body parts use the same reusable projectile and damage system as office debris and include visible gore effects.
-
-See [GAME.md](GAME.md) for the full game concept and technical architecture.
+This is an implemented, playable remake under development, not a final commercial release. See [GAME.md](GAME.md) for the current rules, weapon statistics, networking model, and architecture. The older game remains in the repository for manual use; it is not the default.
 
 ## Run
 
-Open the repository in Godot 4.6 and run `Main.tscn`, or use:
+Open the project in Godot 4.7.1 and run the project, or launch from the repository root:
 
 ```bash
 godot --path .
+godot --path . res://remake/Rumble.tscn -- --solo --bots=5
+godot --path . res://remake/Rumble.tscn -- --host --port=7777
+godot --path . res://remake/Rumble.tscn -- --join=127.0.0.1 --port=7777
 ```
 
-The main menu supports hosting and joining by direct IP. Hosting immediately starts a real ENet listen-server match, even before another player joins. The host must allow UDP port `7777` through the local firewall/router.
-
-Useful development launch options:
-
-```bash
-godot --path . -- --host
-godot --path . -- --join=127.0.0.1
-```
+The lobby offers Solo, Host, Join, a name/address field, and a bot-count selector. Solo is offline. Bot count defaults to five and is clamped to 1-7; there is no bot-difficulty selector. Hosting starts immediately with a local player and the requested bots. A listen server accepts up to seven remote humans.
 
 ### Dedicated Server
 
-A headless dedicated server has no local player and accepts up to eight remote players. It waits in the lobby until the first player registers, disconnects connections that do not register within ten seconds, then starts the match and continues cycling rounds even if the server later becomes empty.
-
 ```bash
-godot --headless --path . -- --dedicated-server --bind=0.0.0.0 --port=7777
+godot --headless --path . res://remake/Rumble.tscn -- --dedicated-server --bots=7 --port=7777
 ```
 
-Allow the selected UDP port through the host firewall and any upstream router. Use `--bind=127.0.0.1` only when clients connect through a local proxy or tunnel. Clients can use a non-default port with:
+There is no local player on a dedicated server, so it accepts eight remote humans. It starts rounds with the requested bots without waiting for a human. Humans join available slots, then replace bots once the roster reaches eight. Departing humans allow missing bots from the requested set to return, subject to the eight-employee cap. `--bots=7` therefore starts seven bots, not eight; it is not an unconditional eight-slot autofill.
 
-```bash
-godot --path . -- --join=203.0.113.10 --port=7780
-```
+Host and guests must use the same remake build. Allow the selected UDP port through the server firewall and forward it on the router for direct internet hosting. Replace `127.0.0.1` with the server's reachable address when joining from another machine. There is no matchmaking, relay, or automatic NAT traversal. The remake reads `--port` but does not implement the legacy `--bind` argument.
 
-For systemd, set `WorkingDirectory` to the project directory and use the dedicated command as `ExecStart`. A minimal service section is:
+## Play
 
-```ini
-[Service]
-WorkingDirectory=/srv/dark-soles
-ExecStart=/usr/bin/godot --headless --path /srv/dark-soles -- --dedicated-server --bind=0.0.0.0 --port=7777
-Restart=on-failure
-KillSignal=SIGTERM
-```
-
-Standard output includes readiness, registration, disconnect, and match-start messages for service or container logs.
+- Five-second warmup, four-minute match, twelve-second recap, then an automatic new warmup.
+- One KO earns one point. A positive tied lead at time expiry triggers up to thirty seconds of overtime: take the outright lead to win. A remaining tie is a draw.
+- Players are always physical: eleven rigid bodies and ten limited joints form a force-driven active ragdoll. A KO disables its motors for three seconds, then resets the same bodies, not a separate corpse.
+- Every throw detaches the next authored piece at its actual physical source pose with inherited point velocity. Tap or charge for up to 0.9 seconds; either spends exactly one piece. Full-size rigid-body projectiles tumble, bounce, and remain as recoverable, disarmed debris when resting, with a 25-second lifetime.
+- Grab office furnishings across 23 catalog kinds and 277 authored assemblies. All start under live gravity and can sleep. A force-limited spring and angular PD motor hold the actual world body, not a scaled substitute; dropping releases it in place, and swapping releases the old assembly before holding the validated target.
+- Counter incoming pieces or shove nearby rivals. Physically heavy pieces can be braced against rather than reflected, regardless of charge.
+- Scoreboards show score, deaths, and successful counters. Supplies replenish during the match.
 
 ## Controls
 
-- `WASD`: move
-- `Shift`: sprint
-- `Space`: jump
-- `E`: grab/drop
-- Hold/release left mouse: charge and fire the next component
-- `Esc`: release mouse capture
+Default controller labels use the Xbox/Godot convention; physical labels vary by controller.
 
-Pickupable objects under the crosshair receive a local amber glow and identify themselves in the grab prompt. Fluorescent ceiling fixtures can be ripped down and used as three-piece weapons: two glowing tubes followed by the metal housing. Removing or knocking one loose turns off its room light until the next round.
+| Action | Keyboard / Mouse | Controller |
+| --- | --- | --- |
+| Move | `WASD` | Left stick |
+| Look | Mouse | Right stick |
+| Sprint | `Shift` | Left-stick click |
+| Jump | `Space` | A |
+| Brace (stronger balance, slower movement) | `Ctrl` | B |
+| Grab / drop / swap | `E` | X |
+| Throw next piece / hold to charge that piece | Left mouse | Right trigger |
+| Timed counter | Right mouse | Left trigger |
+| Shove | `F` (also attack when empty-handed) | Right shoulder |
+| Hold standings | `Tab` | Back / View |
+| Menu | `Esc` | Start / Menu |
 
-Eliminated players leave their pickupable body at the authoritative death location. Bodies retain only a small capped impact kick so they remain close enough to recover and use as weapons.
+Settings provides separate keyboard/mouse and controller rebinding for gameplay actions, conflict rejection, and restore defaults. Right-stick look is read directly and is not remappable through that action UI; there is no dedicated controller-look sensitivity setting. Start opens the menu; B braces. Brace retains the old `slide` action identifier and its saved bindings. Gameplay hints reflect current bindings; the HUD identifies the next piece and remaining count.
+
+Settings apply locally and persist in `user://session_settings.cfg`: mouse sensitivity, FOV, master/SFX/ambience volumes, reduced motion, reduced flashes, toggle sprint, player name, server address, and bindings. Opening the menu or losing focus releases the cursor and cancels charging; the match keeps running, including in solo.
 
 ## Validation
 
-Parse and import the project without opening the editor UI:
+These commands describe available checks, not a claim that this documentation update ran or passed them. Use a Godot 4.7.1 executable on `PATH`; the Python runners also accept `--godot /path/to/godot` or the `GODOT` environment variable.
 
 ```bash
 godot --headless --editor --path . --quit
+python3 tools/run_physics_tests.py
+python3 tools/run_physics_tests.py actor furniture projectiles replication --verbose
+python3 tools/run_remake_dedicated.py --clients 8
 ```
 
-Run the static map and audio checks:
+Rendered input integration can also be checked with `python3 tools/run_remake_input.py` on an active Linux display. The wrapper isolates settings so the test cannot overwrite your controls.
+
+The primary runner runs seven physical-contract suites: catalog, actor, furniture, projectiles, integration, navigation, and replication. It isolates settings, bounds process lifetimes, and requires a zero exit, the expected pass marker, and no Godot errors. The updated dedicated runner checks protocol rejection, physical-state replication/lifecycle, and rosters with up to eight real client processes.
+
+`tools/run_remake_tests.py` and older component/gameplay/drop/endurance checks are retained historical tests of retired kinematic contracts, not the primary acceptance suite or a promised passing command. Isolated joint-stress checks and sampled timing/RSS describe only those scenarios, not eight-human balance, WAN reliability, or commercial performance.
+
+### Rendered Capture
+
+With an active graphical display (`DISPLAY` set to your actual Linux display) and `/tmp/opencode` available; do not use `--headless`:
 
 ```bash
-timeout 10s godot --headless --path . -- --smoke-spawns
-timeout 10s godot --headless --path . -- --smoke-map-layout
-timeout 10s godot --headless --path . -- --smoke-audio
+godot --path . --script res://tests/remake_capture.gd
+godot --path . --script res://tests/remake_capture.gd -- --compact
+godot --path . --script res://tests/room_capture.gd
+godot --path . --script res://tests/room_capture.gd -- --departments
+godot --path . --script res://tests/component_capture.gd
 ```
 
-Run the online gameplay regressions with a host and client process. This covers peer-authoritative jumping, join-in-progress state, held previews, pickup/fire/drop, repeat pickup, damage feedback, corpse weapons, rigid timelines, clock synchronization, and automatic round reset:
+The capture script writes lobby, gameplay, upper-floor, standings, and results PNGs to `/tmp/opencode/remake-*.png`; compact captures use an `-800x600` suffix. These are staged views, not gameplay benchmarks. For a display that only supports the compatibility renderer, add `--rendering-method gl_compatibility`; that fallback does not validate the current Forward+ presentation.
+
+Room captures write `/tmp/opencode/component-room-*.png` for the restroom, break room, conference room, upper lounge, toilet, workstation, and optional upper departments. Component captures write `/tmp/opencode/components-*.png` for staged assembly/throw views and rendered checks.
+
+Manual playtesting is still needed for movement and aiming feel, physical controller input/rebinding, menu focus, audio balance/spatial cues, and real network latency, jitter, and packet loss. Inspect both full-size and compact UI and play complete rounds with humans on both floors.
+
+## Current Limits
+
+Loose furnishings use compound rigid-body collision; toilet lids, fridge doors, cabinet doors, and copier lids have limited hinges, desk drawers have limited sliders, and chair bases swivel on vertical hinges. Permanent architecture, installed counters, partitions, and decorative mirrors remain fixed. This is authored component removal, not arbitrary mesh fracture. Physical collisions can move bodies; ordinary furniture contacts do not automatically cause health damage. Armed projectile combat and shoves are authoritative.
+
+The limits are 64 flying/debris pieces and 32 runtime pickup assemblies, including held starter chairs; the initial scene has 277 original assemblies plus one physical starter per actor. Runtime pickups expire only when unheld, sleeping, and past their 60-second deadline. Originals restock only when unavailable, at a clear home pose; blocked returns retry after two seconds. Global restocks skip existing active assemblies rather than repairing them.
+
+Protocol 4 keeps rigid-body simulation on the server. Clients interpolate frozen replicas, including orientations, with replicated velocities, sleep, and articulated-body state. Local aim is immediate, but movement waits for server state: removing local movement prediction is an explicit latency regression/tradeoff, not prediction under another name. Full compressed snapshots target 20 Hz, bounded to 262144 decoded bytes and 64 fragments of 960 bytes, following a reliable initial baseline. Each frame is all-or-nothing, not independently usable fragment updates; bandwidth, loss, jitter, and WAN behavior still need testing.
+
+Active-ragdoll balance/locomotion, furniture mass and joint tuning, and fast rotating/thin-body CCD and contact-query edge cases remain risks. There is no rollback, lag compensation, replay, progression, matchmaking, or relay. Bot skill is randomized, not user-selected.
+
+## Retained Legacy
+
+[LEGACY.md](LEGACY.md) and [LEGACY_GAME.md](LEGACY_GAME.md) preserve the previous README and game document verbatim, including pre-existing local edits. Their feature descriptions and default-launch commands are historical, not instructions for the remake. In particular, the old README's `GAME.md` link now points to the remake spec; use `LEGACY_GAME.md` for the matching historical document.
+
+To run the retained old game, explicitly select its scene rather than the new project default:
 
 ```bash
-godot --headless --path . -- --host-network-smoke
-godot --headless --path . -- --join-network-smoke=127.0.0.1
+godot --path . res://Main.tscn
+godot --path . res://Main.tscn -- --host
+godot --path . res://Main.tscn -- --join=127.0.0.1
 ```
 
-Run the dedicated lifecycle and pickup-highlight regression pair. These processes use UDP `7779`; stop them after both success messages appear:
-
-```bash
-godot --headless --path . -- --dedicated-network-smoke
-godot --headless --path . -- --join-dedicated-network-smoke=127.0.0.1
-```
+Likewise, insert `res://Main.tscn` before `--` when using historical legacy test/server flags. Legacy compatibility with the current engine and shared scripts needs separate validation.

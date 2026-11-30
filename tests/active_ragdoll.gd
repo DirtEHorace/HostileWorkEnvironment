@@ -1,0 +1,120 @@
+extends SceneTree
+## Isolated physical acceptance test, independent of main/network gameplay.
+const Actor = preload("res://remake/rumble_actor.gd")
+var actor: Actor
+var failures := 0
+
+
+func _initialize() -> void:
+	call_deferred("run")
+
+
+func check(condition: bool, label: String) -> void:
+	print("%s: %s" % ["PASS" if condition else "FAIL", label])
+	if not condition:
+		failures += 1
+
+
+func box(pos: Vector3, size: Vector3, tilt: float = 0.0) -> void:
+	var body := StaticBody3D.new()
+	var collision := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = size
+	collision.shape = shape
+	body.add_child(collision)
+	root.add_child(body)
+	body.position = pos
+	body.rotation.z = tilt
+
+
+func frames(count: int, input: Dictionary = {}) -> void:
+	for i: int in count:
+		actor.simulate(1.0 / 60.0, input)
+		await physics_frame
+
+
+func run() -> void:
+	box(Vector3(0, -0.25, 0), Vector3(160, 0.5, 160))
+	box(Vector3(4, 0.225, 15), Vector3(4, 0.45, 4))
+	box(Vector3(5, 0.8, 25), Vector3(6, 0.25, 4), 0.3)
+	actor = Actor.new()
+	root.add_child(actor)
+	actor.reset_at(Vector3.ZERO)
+	await frames(600)
+	var state := actor.capture_physics()
+	print("Idle feet: ", actor.global_position, " up: ", state[0][0].basis.y)
+	check(actor.global_position.distance_to(Vector3.ZERO) < 0.35 and state[0][0].basis.y.y > 0.9, "10s upright idle")
+	check(state.size() == 11 and actor.collision_rids().size() == 11, "11 collidable rigid limbs")
+	await frames(150, {"move": Vector2(1, 0), "sprint": true})
+	check(actor.global_position.x > 10.0, "move beyond 10m")
+	var before := actor.global_position.y
+	await frames(1, {"jump": true})
+	await frames(25)
+	check(actor.global_position.y > before + 0.7, "physical jump")
+	await frames(150)
+	actor.reset_at(Vector3(0, 0, 15))
+	var step_height := 0.0
+	for i: int in 150:
+		await frames(1, {"move": Vector2(1, 0)})
+		if actor.global_position.x > 2.5 and actor.global_position.x < 5.5:
+			step_height = maxf(step_height, actor.global_position.y)
+	print("Step feet: ", actor.global_position)
+	check(actor.global_position.x > 6.0 and step_height > 0.4, "traverse 0.45m step")
+	actor.reset_at(Vector3(0, 0, 25))
+	await frames(100, {"move": Vector2(1, 0)})
+	print("Ramp feet: ", actor.global_position)
+	check(actor.global_position.x > 3.5 and actor.global_position.y > 0.3, "climb 0.3rad slope")
+	actor.reset_at(Vector3(0, 0, -15))
+	await frames(60)
+	actor.apply_impulse(Vector3(180, 40, 0), actor._rig.bodies[2].global_position)
+	var lowest_up := 1.0
+	for i: int in 20:
+		await frames(1)
+		lowest_up = minf(lowest_up, actor._rig.bodies[1].global_basis.y.y)
+	print("Impact minimum chest up: ", lowest_up)
+	check(lowest_up < 0.7, "impact knocks torso off balance")
+	check(actor._rig.stagger > 0.0 and actor.velocity.length() > 0.3, "mass-responsive impact and stagger")
+	await frames(400)
+	check(actor._rig.bodies[0].global_basis.y.y > 0.85 and actor.is_on_floor(), "force-only recovery")
+	var ids := actor.collision_rids()
+	actor.health = 0.0
+	actor.spawn_knockout(Vector3.RIGHT)
+	await frames(150)
+	state = actor.capture_physics()
+	check(actor._rig.bodies[2].global_position.y < 0.8, "KO collapses")
+	check(state[3][0].basis.y.distance_to(state[7][0].basis.y) > 0.1, "KO limbs articulate independently")
+	check(actor.collision_rids() == ids, "KO retains same collidable bodies")
+	actor.reset_at(Vector3(0, 0, -25))
+	await frames(180)
+	check(actor.collision_rids() == ids and actor._rig.bodies[0].global_basis.y.y > 0.9, "respawn reuses and balances rig")
+	var finite := true
+	for i: int in 100:
+		await frames(1, {"move": Vector2(sin(i), cos(i)), "yaw": i * 0.1})
+		for limb: Array in actor.capture_physics():
+			finite = finite and limb[0].is_finite() and limb[1].is_finite() and limb[2].is_finite()
+	check(finite, "100 adversarial-input frames finite")
+	actor.reset_at(Vector3(0, 0, -40))
+	box(Vector3(2, 1.5, -40), Vector3(0.5, 3, 4))
+	await frames(2)
+	var probe_start := actor._rig.bodies[0].global_transform
+	check(actor.test_motion(Vector3.RIGHT * 3.0) and not actor.test_motion(Vector3.LEFT), "steering capsule detects wall and excludes own rig")
+	check(actor._rig.bodies[0].global_transform == probe_start, "steering query never moves body")
+	actor.set_weapon("keyboard")
+	var inventory := actor.remaining_parts.duplicate()
+	actor.set_meta("physical_hold", true)
+	actor._update_visibility()
+	check(not actor._world_carry.visible and not actor._view_carry.visible and actor.remaining_parts == inventory and actor.ammo > 0, "physical hold hides duplicate models but retains inventory")
+	var replica := Actor.new()
+	replica.simulation_enabled = false
+	root.add_child(replica)
+	replica.apply_physics(actor.capture_physics(), true)
+	check(replica._rig.bodies[0].freeze and replica.global_position.distance_to(actor.global_position) < 0.1, "frozen client snapshot proxy")
+	var frozen := replica.capture_physics()
+	replica.simulate(1.0 / 60.0, {"move": Vector2.ONE, "jump": true})
+	await frames(20)
+	check(replica.capture_physics()[0][0].is_equal_approx(frozen[0][0]), "client input cannot simulate gameplay")
+	replica.queue_free()
+	actor.queue_free()
+	await process_frame
+	print("ACTIVE_RAGDOLL failures=", failures)
+	quit(1 if failures else 0)

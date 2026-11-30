@@ -3,14 +3,16 @@ extends Node
 
 const MATERIAL_DEFAULT := "plastic"
 const WORLD_VOICE_COUNT := 24
+const UI_VOICE_COUNT := 8
+const LOCAL_VOICE_COUNT := 12
 
 var events_played := 0
 var _streams: Dictionary = {}
 var _world_players: Array[AudioStreamPlayer3D] = []
 var _world_cursor := 0
 var _recent_impact_times: Array[int] = []
-var _ui_player: AudioStreamPlayer
-var _local_player: AudioStreamPlayer
+var _ui_players: Array[AudioStreamPlayer] = []
+var _local_players: Array[AudioStreamPlayer] = []
 var _charge_player: AudioStreamPlayer
 var _ambience_player: AudioStreamPlayer
 var playback_enabled := true
@@ -22,6 +24,17 @@ func _ready() -> void:
 		return
 	_load_streams()
 	_create_players()
+
+
+func stop_all() -> void:
+	for player in get_children():
+		if player is AudioStreamPlayer or player is AudioStreamPlayer3D:
+			player.stop()
+			player.stream = null
+
+
+func _exit_tree() -> void:
+	stop_all()
 
 
 func _load_streams() -> void:
@@ -67,16 +80,16 @@ func _load_numbered(prefix: String, count: int) -> Array[AudioStream]:
 
 
 func _create_players() -> void:
-	_ui_player = AudioStreamPlayer.new()
-	_ui_player.name = "UIPlayer"
-	_ui_player.bus = &"UI"
-	_ui_player.max_polyphony = 8
-	add_child(_ui_player)
-	_local_player = AudioStreamPlayer.new()
-	_local_player.name = "LocalSFXPlayer"
-	_local_player.bus = &"SFX"
-	_local_player.max_polyphony = 12
-	add_child(_local_player)
+	for index in UI_VOICE_COUNT + LOCAL_VOICE_COUNT:
+		var player := AudioStreamPlayer.new()
+		var is_ui := index < UI_VOICE_COUNT
+		player.name = "UIVoice%02d" % index if is_ui else "LocalSFXVoice%02d" % (index - UI_VOICE_COUNT)
+		player.bus = &"UI" if is_ui else &"SFX"
+		add_child(player)
+		if is_ui:
+			_ui_players.append(player)
+		else:
+			_local_players.append(player)
 	_charge_player = AudioStreamPlayer.new()
 	_charge_player.name = "ChargePlayer"
 	_charge_player.bus = &"SFX"
@@ -118,7 +131,7 @@ func set_ambience(active: bool) -> void:
 
 
 func play_ui(cue: String, volume_db := -5.0, pitch := 1.0) -> void:
-	_play_local(_ui_player, cue, volume_db, pitch)
+	_play_local(_ui_players, cue, volume_db, pitch)
 
 
 func play_footstep(surface: String, at: Vector3, local := false, sprinting := false) -> void:
@@ -126,14 +139,14 @@ func play_footstep(surface: String, at: Vector3, local := false, sprinting := fa
 	var cue := "footstep_%s" % family
 	var volume := -8.0 if sprinting else -11.0
 	if local:
-		_play_local(_local_player, cue, volume, randf_range(0.96, 1.04))
+		_play_local(_local_players, cue, volume, randf_range(0.96, 1.04))
 	else:
 		_play_world(cue, at, volume, randf_range(0.94, 1.06))
 
 
 func play_jump(at: Vector3, local := false) -> void:
 	if local:
-		_play_local(_local_player, "pickup", -12.0, randf_range(1.08, 1.16))
+		_play_local(_local_players, "pickup", -12.0, randf_range(1.08, 1.16))
 	else:
 		_play_world("pickup", at, -12.0, randf_range(1.08, 1.16))
 
@@ -143,7 +156,7 @@ func play_land(at: Vector3, surface: String, strength: float, local := false) ->
 	var cue := "footstep_%s" % family
 	var volume := lerpf(-10.0, -2.0, clampf(strength, 0.0, 1.0))
 	if local:
-		_play_local(_local_player, cue, volume, randf_range(0.78, 0.9))
+		_play_local(_local_players, cue, volume, randf_range(0.78, 0.9))
 	else:
 		_play_world(cue, at, volume, randf_range(0.78, 0.9))
 
@@ -151,7 +164,7 @@ func play_land(at: Vector3, surface: String, strength: float, local := false) ->
 func play_pickup(at: Vector3, material: String, local := false) -> void:
 	var cue := "metal_launch" if material == "metal" else "pickup"
 	if local:
-		_play_local(_local_player, cue, -7.0, randf_range(0.9, 1.05))
+		_play_local(_local_players, cue, -7.0, randf_range(0.9, 1.05))
 	else:
 		_play_world(cue, at, -7.0, randf_range(0.9, 1.05))
 
@@ -185,7 +198,7 @@ func play_impact(material: String, at: Vector3, strength: float) -> void:
 func play_damage(at: Vector3, strength: float, lethal: bool, victim_local: bool, attacker_local: bool) -> void:
 	play_impact("flesh", at, maxf(strength, 0.35))
 	if victim_local:
-		_play_local(_local_player, "impact_soft_heavy" if lethal else "impact_soft_medium", -2.0, randf_range(0.92, 1.04))
+		_play_local(_local_players, "impact_soft_heavy" if lethal else "impact_soft_medium", -2.0, randf_range(0.92, 1.04))
 	if attacker_local:
 		play_ui("success" if lethal else "hit", -1.0 if lethal else -5.0, 0.88 if lethal else 1.1)
 
@@ -215,6 +228,10 @@ func update_charge(value: float) -> void:
 	if _charge_player.playing:
 		_charge_player.pitch_scale = lerpf(0.72, 1.35, clampf(value, 0.0, 1.0))
 		_charge_player.volume_db = lerpf(-12.0, -5.0, clampf(value, 0.0, 1.0))
+		if value > 1.0:
+			var overcharge := clampf((value - 1.0) / 0.5, 0.0, 1.0)
+			_charge_player.pitch_scale = lerpf(1.35, 1.85, overcharge)
+			_charge_player.volume_db = lerpf(-5.0, -3.0, overcharge)
 
 
 func stop_charge() -> void:
@@ -227,17 +244,25 @@ func _impact_family(material: String) -> String:
 	match material:
 		"metal": return "metal"
 		"wood", "plant": return "wood"
-		"soft", "flesh": return "soft"
+		"soft", "fabric", "flesh": return "soft"
 		"ceramic": return "plate"
 		"glass": return "glass"
 		_: return "generic"
 
 
-func _play_local(player: AudioStreamPlayer, cue: String, volume_db: float, pitch: float) -> void:
-	if not playback_enabled or not player:
+func _play_local(players: Array[AudioStreamPlayer], cue: String, volume_db: float, pitch: float) -> void:
+	if not playback_enabled:
 		return
 	var stream := _choose(cue)
 	if not stream:
+		return
+	var player: AudioStreamPlayer
+	for candidate in players:
+		if not candidate.playing:
+			player = candidate
+			break
+	# Keep active cues intact rather than replacing their streams at capacity.
+	if not player:
 		return
 	player.stream = stream
 	player.volume_db = volume_db
