@@ -49,16 +49,19 @@ func _run() -> void:
 	opponent.protected_until = 0.0
 	game.phase = "setup"
 	game.remaining = 200.0
-	game.active_round_play = 120.0
+	game.active_round_play = 60.0
 	game.roof.step(0.0)
 	check(game.roof.door_index == -1, "Setup cannot reveal a roof door")
 	game.phase = "running"
-	game.active_round_play = 119.99
+	game.active_round_play = 59.99
 	game.roof.step(0.0)
-	check(game.roof.door_index == -1 and game.roof.items.is_empty(), "Roof objectives wait for two minutes of play")
-	game.active_round_play = 120.0
+	check(game.roof.door_index == -1 and game.roof.items.is_empty(), "Roof objectives wait for one minute of play")
+	game.active_round_play = 60.0
 	game.roof.step(0.0)
-	check(game.roof.door_index >= 0 and game.roof.items.has("helicopter_key"), "Door and key reveal at two minutes")
+	check(game.roof.door_index >= 0 and game.roof.items.has("helicopter_key"), "Door and key reveal at one minute")
+	var first_surface: String = game.arena.roof_door_sites[game.roof.door_index].surface
+	var first_key_home := game.roof.key_home
+	check(game.roof.capture(game._now()).banner > 0.0, "Reveal banner is shared with joining clients")
 	check(not game.roof.items.has("cuck_chair"), "Chair does not spawn until a player opens the door")
 
 	var surfaces: Dictionary = {}
@@ -126,8 +129,13 @@ func _run() -> void:
 	aim(player, Roof.PAD + Vector3(2.4, 0.07, 0), Roof.PAD + Vector3.UP)
 	game.perform_action(1, "roof_interact")
 	check(game.roof.unlocked and player.piloting and not game.roof.items.has("helicopter_key"), "Boarding consumes the key and seats the pilot")
-	game.roof.step(1.2)
-	check(game.roof.lift == 1.0 and player.position.distance_to(Roof.HOVER + Roof.SEAT) < 0.1, "Pilot lifts into the fixed hover")
+	game.roof.step(1.55)
+	check(game.roof.lift == 1.0 and player.position.distance_to(Roof.HOVER + Roof.SEAT) < 0.1, "Pilot lifts off")
+	player.aim_yaw = 0.0
+	game.roof.step(0.1, {"move": Vector2(0, -1), "jump": true})
+	check(game.roof.flight_at.z < Roof.HOVER.z - 1.0 and game.roof.flight_at.y > Roof.HOVER.y, "Flight input moves and ascends")
+	game.roof.step(0.1, {"move": Vector2(0, 1), "slide": true})
+	check(game.roof.flight_at.is_equal_approx(Roof.HOVER), "Flight reverses and descends")
 	var panel: StaticBody3D
 	for wall: StaticBody3D in game.arena.exterior_panels:
 		if wall.position.x == -25.0 and wall.position.y > 0.0 and absf(wall.position.z - Roof.HOVER.z) < 2.3:
@@ -138,7 +146,11 @@ func _run() -> void:
 	var direction := impact - (player.position + Vector3.UP * 1.55)
 	game.perform_action(1, "roof_fire", {"yaw": atan2(-direction.x, -direction.z),
 		"pitch": atan2(direction.y, Vector2(direction.x, direction.z).length())})
-	game.roof.step(0.35)
+	check(game.roof.capture(game._now()).missile, "Launched missile is visible and replicated")
+	var first_ready := game.roof.missile_ready
+	game.perform_action(1, "roof_fire")
+	check(game.roof.missile_ready == first_ready, "Reload prevents firing again immediately")
+	game.roof.step(0.55)
 	check(not panel.visible and panel.collision_layer == 0, "Missile removes both the wall mesh and its collider")
 	check(opponent.health == 0.0, "The breach blast one-shots an exposed player")
 	check(game.roof.missile_ready > game._now(), "Firing starts the missile cooldown")
@@ -180,6 +192,9 @@ func _run() -> void:
 	game._begin_round()
 	check(game.roof.door_index == -1 and game.roof.items.is_empty() and not game.roof.unlocked and heli.visible and panel.visible,
 		"Next round resets roof objectives, helicopter, and exterior")
+	game.roof.reveal()
+	check(game.arena.roof_door_sites[game.roof.door_index].surface != first_surface and game.roof.key_home != first_key_home,
+		"Consecutive rounds change both the door's surface type and the key's location")
 	_finish()
 
 

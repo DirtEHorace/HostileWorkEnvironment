@@ -461,7 +461,7 @@ func _build_roof_stairwell() -> void:
 	_box(Vector3(17.1, ROOF_Y - 0.1, -19), Vector3(4.6, 0.2, 3.6), PETROL, true)
 	for x_edge in [14.8, 19.4]:
 		_box(Vector3(x_edge, ROOF_Y + 0.6, -19), Vector3(0.12, 1.2, 3.6), INK, true)
-	_box(Vector3(-19, ROOF_Y + 0.018, 2), Vector3(8, 0.035, 8), INK)
+	_box(Vector3(-18.5, ROOF_Y + 0.018, 3), Vector3(12.5, 0.035, 17.5), INK)
 	for side in [-1.0, 1.0]:
 		_box(Vector3(-19 + side * 0.75, ROOF_Y + 0.039, 2), Vector3(0.22, 0.01, 2.8), CREAM)
 	_box(Vector3(-19, ROOF_Y + 0.039, 2), Vector3(1.5, 0.01, 0.22), CREAM)
@@ -469,17 +469,27 @@ func _build_roof_stairwell() -> void:
 
 func _build_objective_sites() -> void:
 	for y in [0.0, SECOND_FLOOR_Y]:
-		_roof_site("floor", Vector3(-4.2, y + 0.075, -7.65), Basis(Vector3.RIGHT, -PI / 2), Vector3(-4.2, y, -6.15))
-		_roof_site("hallway", Vector3(2.7, y + 1.2, -9.87), Basis.IDENTITY, Vector3(2.7, y, -8.35))
-		_roof_site("cubicle", Vector3(8.5, y + 0.74, -2.46), Basis(Vector3.UP, PI), Vector3(8.5, y, -3.95), 0.55)
-		_roof_site("wall", Vector3(24.85, y + 1.2, -8), Basis(Vector3.UP, -PI / 2), Vector3(23.25, y, -8))
-		for at: Vector3 in [Vector3(-3.2, y, 7.6), Vector3(14.5, y, -8.05), Vector3(2.5, y, -13.8)]:
+		for x in [-15.5, -4.2, 4.2, 15.5]:
+			_roof_site("floor", Vector3(x, y + 0.075, -8.55), Basis(Vector3.RIGHT, -PI / 2), Vector3(x, y, -7.05))
+		for x in [-22.0, -9.0, 2.7, 10.0, 22.0]:
+			_roof_site("hallway", Vector3(x, y + 1.2, -9.87), Basis.IDENTITY, Vector3(x, y, -8.35))
+		for x in [-8.4, -2.8, 2.8, 8.4]:
+			_roof_site("cubicle", Vector3(x, y + 0.74, -2.46), Basis(Vector3.UP, PI), Vector3(x, y, -3.95), 0.55)
+		for side in [-1.0, 1.0]:
+			for z in [-8.0, 7.65]:
+				_roof_site("wall", Vector3(side * 24.85, y + 1.2, z), Basis(Vector3.UP, -side * PI / 2), Vector3(side * 23.25, y, z))
+		for at: Vector3 in [Vector3(-3.2, y, 7.6), Vector3(14.5, y, -8.05), Vector3(2.5, y, -13.8),
+				Vector3(-14.5, y, -8.05), Vector3(-21.5, y, 9.5), Vector3(4.4, y, -7.7), Vector3(22.0, y, -7.8)]:
 			key_sites.append(at)
 	for height in [3.36, ROOF_Y - 0.18]:
 		var floor_y := 0.0 if height < SECOND_FLOOR_Y else SECOND_FLOOR_Y
-		_roof_site("ceiling", Vector3(-3.25, height - 0.075, -7.65), Basis(Vector3.RIGHT, PI / 2), Vector3(-3.25, floor_y, -6.55))
+		for x in [-15.5, -3.25, 3.25, 15.5]:
+			_roof_site("ceiling", Vector3(x, height - 0.075, -8.65), Basis(Vector3.RIGHT, PI / 2), Vector3(x, floor_y, -7.55))
 	for x in [-11.0, 11.0]:
-		_roof_site("stairs", Vector3(x, 1.53, 12.75), Basis(Vector3.RIGHT, -atan(1.0 / 0.45)), Vector3(x, 0.72, 14.4), 0.87)
+		for z in [11.6, 12.75, 13.6]:
+			var approach_z: float = z + 1.65
+			_roof_site("stairs", Vector3(x, (16.0 - z) * 0.45 + 0.0675, z),
+				Basis(Vector3.RIGHT, -atan(1.0 / 0.45)), Vector3(x, (16.0 - approach_z) * 0.45, approach_z), 0.87)
 
 
 func _roof_site(surface: String, at: Vector3, facing: Basis, approach: Vector3, scale_factor := 1.0) -> void:

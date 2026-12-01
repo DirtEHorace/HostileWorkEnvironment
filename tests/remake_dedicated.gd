@@ -10,7 +10,7 @@ var release := ""
 
 
 func physics_checks(authoritative: bool) -> void:
-	check(game.PROTOCOL == 7, "PROTOCOL7: Roof Access plus CRT bots")
+	check(game.PROTOCOL == 9, "Protocol 9: gunship flight and roof reveal")
 	var state: Dictionary = game._snapshot()
 	check(state.frame is int and state.supplies.size() == 285, "frame and 285 non-dynamic supplies")
 	for data: Dictionary in state.actors:
@@ -132,7 +132,7 @@ func server() -> void:
 			active_round = game.round_number
 			game.actors[humans()[0]].score = 7
 			game.remaining = 90.0
-			game.active_round_play = 120.0
+			game.active_round_play = 60.0
 			game.roof.step(0.0)
 			game.roof.breached.append(0)
 			game.arena.set_breaches(game.roof.breached)

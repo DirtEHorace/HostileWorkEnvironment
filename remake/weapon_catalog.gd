@@ -290,7 +290,7 @@ static func make_component_model(kind: String, id: String, centered: bool = true
 	var center: Vector3 = data.bounds.get_center() if centered else Vector3.ZERO
 	for index in entry.geometry.size():
 		var descriptor: Dictionary = entry.geometry[index]
-		var art := descriptor if kind == "helicopter_key" else OfficeArt.finish(kind, id, data.material, descriptor, index)
+		var art := descriptor if descriptor.material.emission_enabled else OfficeArt.finish(kind, id, data.material, descriptor, index)
 		var mesh := MeshInstance3D.new()
 		mesh.name = descriptor.name
 		mesh.mesh = art.mesh
@@ -327,18 +327,18 @@ static func _build_recipe(kind: String) -> Dictionary:
 			paint = OBJECTIVE_GLOW
 			material = "metal"
 			parts.append(_part("key", title, material, 0.24, [
-				_torus("Bow", Vector3(-0.12, 0.06, 0), Vector3(0.17, 0.046, 0.17), paint),
-				_b("Blade", Vector3(0.045, 0.06, 0), Vector3(0.22, 0.044, 0.058), paint),
-				_b("Tooth", Vector3(0.12, 0.06, 0.042), Vector3(0.056, 0.042, 0.055), paint),
-				_b("Notch", Vector3(0.018, 0.06, 0.037), Vector3(0.031, 0.04, 0.043), paint)]))
+				_torus("Bow", Vector3(-0.30, 0.06, 0), Vector3(0.425, 0.106, 0.425), paint),
+				_b("Blade", Vector3(0.1125, 0.06, 0), Vector3(0.55, 0.105, 0.145), paint),
+				_b("Tooth", Vector3(0.3, 0.06, 0.105), Vector3(0.14, 0.103, 0.138), paint),
+				_b("Notch", Vector3(0.045, 0.06, 0.0925), Vector3(0.078, 0.10, 0.108), paint)]))
 		"cuck_chair":
 			title = "Cuck Chair"
 			paint = Color("ad613c")
 			material = "wood"
 			var frame := _legs(0.54, 0.55, 0.42, 0.075, paint)
 			frame.append_array([
-				_b("Seat", Vector3(0, 0.43, 0), Vector3(0.60, 0.11, 0.62), Color("e7bb77")),
-				_b("Backrest", Vector3(0, 0.75, 0.28), Vector3(0.58, 0.55, 0.11), paint),
+				_b("Seat", Vector3(0, 0.43, 0), Vector3(0.60, 0.11, 0.62), OBJECTIVE_GLOW),
+				_b("Backrest", Vector3(0, 0.75, 0.28), Vector3(0.58, 0.55, 0.11), OBJECTIVE_GLOW),
 				_b("BackCushion", Vector3(0, 0.77, 0.21), Vector3(0.48, 0.38, 0.08), Color("924a58"))])
 			parts.append(_part("whole_chair", title, material, 6.0, frame))
 		"shrub":

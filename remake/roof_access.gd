@@ -2,21 +2,31 @@ extends Node3D
 ## Round-local roof objectives, vehicle, and authoritative missile flight.
 
 const Catalog = preload("res://remake/weapon_catalog.gd")
-const REVEAL_SECONDS := 120.0
+const REVEAL_SECONDS := 60.0
+const REVEAL_BANNER_SECONDS := 8.0
+const REVEAL_BANNER := "ROOF ACCESS REVEALED\nFIND THE GLOWING DOOR AND KEY"
 const HELICOPTER_HEALTH := 150.0
 const HELICOPTER_LAYER := 16
 const MISSILE_COOLDOWN := 3.2
-const MISSILE_SPEED := 58.0
+const MISSILE_SPEED := 36.0
 const MISSILE_RANGE := 105.0
 const MISSILE_BLAST := 3.0
 const PAD := Vector3(-19, RumbleArena.ROOF_Y, 2)
 const HOVER := Vector3(-30, 11.5, 2)
-const SEAT := Vector3(0, 0.80, -0.75)
-const DISEMBARK := PAD + Vector3(3.15, 0.08, -0.75)
+const SEAT := Vector3(0, 3.15, -2.85)
+const DISEMBARK := PAD + Vector3(4.1, 0.08, -2.0)
+const FLIGHT_SPEED := 12.0
+const CLIMB_SPEED := 5.0
+const MIN_ALTITUDE := RumbleArena.ROOF_Y + 2.5
+const MAX_ALTITUDE := 19.0
+const FLIGHT_LIMIT := RumbleArena.GROUNDS_LIMIT - Vector2(9, 9)
 
 var game: Node3D
 var arena: RumbleArena
 var door_index := -1
+var _last_surface := ""
+var _last_key_site := -1
+var reveal_banner_until := 0.0
 var opened := false
 var key_home := Vector3.ZERO
 var chair_home := Transform3D.IDENTITY
@@ -25,6 +35,9 @@ var unlocked := false
 var pilot := 0
 var health := HELICOPTER_HEALTH
 var lift := 0.0
+var flight_at := PAD
+var flight_yaw := 0.0
+var _returning_home := false
 var missile_ready := 0.0
 var breached := PackedInt32Array()
 var _missile_owner := 0
@@ -35,7 +48,9 @@ var _door: Node3D
 var _return: Node3D
 var _helicopter: StaticBody3D
 var _rotor: Node3D
+var _tail_rotor: Node3D
 var _missile_art: Node3D
+var _missile_render_at := Vector3.ZERO
 
 
 func _ready() -> void:
@@ -45,8 +60,11 @@ func _ready() -> void:
 	_build_helicopter()
 	_missile_art = Node3D.new()
 	add_child(_missile_art)
-	_model_box(_missile_art, Vector3.ZERO, Vector3(0.18, 0.18, 0.68), Color("d2d2c3"))
-	_model_box(_missile_art, Vector3(0, 0, 0.47), Vector3(0.12, 0.12, 0.58), Color("ffb34d"), 3.0)
+	_model_box(_missile_art, Vector3.ZERO, Vector3(0.23, 0.23, 1.15), Color("e3dfce"))
+	_model_box(_missile_art, Vector3(0, 0, -0.63), Vector3(0.16, 0.16, 0.22), Color("b54e39"))
+	_model_box(_missile_art, Vector3(0, 0, 0.41), Vector3(0.44, 0.07, 0.25), Color("53605c"))
+	_model_box(_missile_art, Vector3(0, 0, 0.41), Vector3(0.07, 0.44, 0.25), Color("53605c"))
+	_model_box(_missile_art, Vector3(0, 0, 1.32), Vector3(0.14, 0.14, 1.42), Color("ffb34d"), 4.0)
 	_sync_art()
 
 
@@ -54,10 +72,14 @@ func reset() -> void:
 	dismount(false)
 	items.clear()
 	door_index = -1
+	reveal_banner_until = 0.0
 	opened = false
 	unlocked = false
 	health = HELICOPTER_HEALTH
 	lift = 0.0
+	flight_at = PAD
+	flight_yaw = 0.0
+	_returning_home = false
 	missile_ready = 0.0
 	_missile_left = 0.0
 	breached.clear()
@@ -68,22 +90,30 @@ func reset() -> void:
 func reveal() -> void:
 	if door_index >= 0:
 		return
-	door_index = randi_range(0, arena.roof_door_sites.size() - 1)
-	key_home = arena.key_sites[randi_range(0, arena.key_sites.size() - 1)]
+	var candidates: Array[int] = []
+	for index in arena.roof_door_sites.size():
+		if arena.roof_door_sites[index].surface != _last_surface:
+			candidates.append(index)
+	door_index = candidates.pick_random()
+	_last_surface = arena.roof_door_sites[door_index].surface
+	var key_index := randi_range(0, arena.key_sites.size() - 2)
+	if _last_key_site >= 0 and key_index >= _last_key_site:
+		key_index += 1
+	elif _last_key_site < 0:
+		key_index = randi_range(0, arena.key_sites.size() - 1)
+	_last_key_site = key_index
+	key_home = arena.key_sites[key_index]
+	reveal_banner_until = game._now() + REVEAL_BANNER_SECONDS
 	_spawn_item("helicopter_key")
 	_sync_art()
-	game._broadcast("announce", ["Roof Access has appeared. Find the door and helicopter key.", "info"])
+	game._broadcast("announce", [REVEAL_BANNER, "roof_reveal"])
 
 
-func step(delta: float) -> void:
+func step(delta: float, command: Dictionary = {}) -> void:
 	var combat: bool = game.phase in ["running", "overtime"]
 	if combat and door_index < 0 and game.active_round_play >= REVEAL_SECONDS:
 		reveal()
-	var previous_lift := lift
-	lift = move_toward(lift, 1.0 if pilot != 0 else 0.0, delta / 1.1)
-	if pilot != 0 and previous_lift != lift:
-		var actor: RumbleActor = game.actors.get(pilot)
-		actor.set_pose(_flight_position() + SEAT, actor.aim_yaw, actor.aim_pitch)
+	_step_flight(delta, command if combat else {})
 	for kind: String in items:
 		var prop := items[kind]
 		if is_instance_valid(prop) and prop.holder_id == 0 and outside(prop.position):
@@ -91,6 +121,48 @@ func step(delta: float) -> void:
 	if combat and _missile_left > 0.0:
 		_move_missile(delta)
 	_sync_art()
+
+
+func _step_flight(delta: float, command: Dictionary) -> void:
+	if health <= 0.0 or delta <= 0.0:
+		return
+	if pilot == 0:
+		if lift <= 0.0:
+			return
+		var above_pad := Vector3(PAD.x, maxf(flight_at.y, MIN_ALTITUDE), PAD.z)
+		if not _returning_home:
+			flight_at = flight_at.move_toward(above_pad, FLIGHT_SPEED * delta)
+			flight_yaw = rotate_toward(flight_yaw, 0.0, 2.0 * delta)
+			_returning_home = flight_at.is_equal_approx(above_pad)
+		else:
+			flight_at = flight_at.move_toward(PAD, CLIMB_SPEED * delta)
+			flight_yaw = rotate_toward(flight_yaw, 0.0, 2.0 * delta)
+			if flight_at.is_equal_approx(PAD):
+				lift = 0.0
+				flight_yaw = 0.0
+				_returning_home = false
+		return
+	var actor: RumbleActor = game.actors.get(pilot)
+	var old_seat := _seat_position()
+	if lift < 1.0:
+		lift = move_toward(lift, 1.0, delta / 1.5)
+		flight_at = PAD.lerp(HOVER, smoothstep(0.0, 1.0, lift))
+	else:
+		var move: Vector2 = command.get("move", Vector2.ZERO)
+		var horizontal := Basis(Vector3.UP, actor.aim_yaw) * Vector3(move.x, 0, move.y)
+		var climb := int(bool(command.get("jump", false))) - int(bool(command.get("slide", false)))
+		flight_at += (horizontal * FLIGHT_SPEED + Vector3.UP * climb * CLIMB_SPEED) * delta
+		flight_at = flight_at.clamp(Vector3(-FLIGHT_LIMIT.x, MIN_ALTITUDE, -FLIGHT_LIMIT.y),
+			Vector3(FLIGHT_LIMIT.x, MAX_ALTITUDE, FLIGHT_LIMIT.y))
+		if horizontal.length_squared() > 0.04:
+			flight_yaw = rotate_toward(flight_yaw, atan2(-horizontal.x, -horizontal.z), delta * 2.4)
+	var seat := _seat_position()
+	if not seat.is_equal_approx(old_seat):
+		actor.set_pose(seat, actor.aim_yaw, actor.aim_pitch)
+
+
+func _seat_position() -> Vector3:
+	return flight_at + Basis(Vector3.UP, flight_yaw) * SEAT
 
 
 func interaction(actor: RumbleActor) -> String:
@@ -170,7 +242,7 @@ func _board(actor: RumbleActor) -> void:
 	actor.protected_until = 0.0
 	pilot = actor.actor_id
 	actor.set_piloting(true)
-	_warp_actor(actor, _flight_position() + SEAT)
+	_warp_actor(actor, _seat_position())
 
 
 func dismount(return_to_pad: bool) -> void:
@@ -197,6 +269,7 @@ func fire(actor: RumbleActor) -> void:
 	_missile_owner = pilot
 	_missile_heading = actor.get_aim_direction()
 	_missile_at = actor.position + Vector3.UP * 1.55
+	_missile_render_at = _missile_at
 	_missile_left = MISSILE_RANGE
 	game._broadcast("combat_event", ["missile_launch", pilot, 0, _missile_at, ""])
 
@@ -286,6 +359,7 @@ func outside(at: Vector3) -> bool:
 
 func capture(now: float) -> Dictionary:
 	return {"door": door_index, "opened": opened, "unlocked": unlocked, "pilot": pilot, "hp": health, "lift": lift,
+		"flight": flight_at, "flight_yaw": flight_yaw, "banner": maxf(0.0, reveal_banner_until - now),
 		"ready": maxf(0.0, missile_ready - now), "breached": breached, "missile": _missile_left > 0.0,
 		"at": _missile_at, "heading": _missile_heading}
 
@@ -297,18 +371,19 @@ func apply(state: Dictionary, now: float) -> void:
 	pilot = int(state.pilot)
 	health = float(state.hp)
 	lift = float(state.lift)
+	flight_at = state.flight
+	flight_yaw = float(state.flight_yaw)
+	reveal_banner_until = now + float(state.banner)
 	missile_ready = now + float(state.ready)
 	if breached != state.breached:
 		breached = state.breached
 		arena.set_breaches(breached)
+	if state.missile and _missile_left <= 0.0:
+		_missile_render_at = state.at
 	_missile_left = 1.0 if state.missile else 0.0
 	_missile_at = state.at
 	_missile_heading = state.heading
 	_sync_art()
-
-
-func _flight_position() -> Vector3:
-	return PAD.lerp(HOVER, smoothstep(0.0, 1.0, lift))
 
 
 func _sync_art() -> void:
@@ -319,17 +394,24 @@ func _sync_art() -> void:
 		_door.scale = Vector3.ONE * float(site.scale)
 	_return.visible = opened
 	_helicopter.visible = health > 0.0
-	_helicopter.position = _flight_position()
+	_helicopter.position = flight_at
+	_helicopter.rotation.y = flight_yaw
 	_helicopter.collision_layer = HELICOPTER_LAYER if _helicopter.visible else 0
 	_missile_art.visible = _missile_left > 0.0
-	if _missile_art.visible:
-		var up := Vector3.RIGHT if absf(_missile_heading.y) > 0.96 else Vector3.UP
-		_missile_art.transform = Transform3D(Basis.looking_at(_missile_heading, up), _missile_at)
 
 
 func _process(delta: float) -> void:
 	if lift > 0.0:
 		_rotor.rotate_y(delta * 26.0)
+		_tail_rotor.rotate_x(delta * 34.0)
+	if _missile_art.visible:
+		if multiplayer.is_server():
+			_missile_render_at = _missile_at
+		else:
+			_missile_render_at = (_missile_render_at + _missile_heading * MISSILE_SPEED * delta).lerp(
+				_missile_at + _missile_heading * MISSILE_SPEED * 0.022, 1.0 - exp(-15.0 * delta))
+		var up := Vector3.RIGHT if absf(_missile_heading.y) > 0.96 else Vector3.UP
+		_missile_art.transform = Transform3D(Basis.looking_at(_missile_heading, up), _missile_render_at)
 
 
 func _make_door(title: String) -> Node3D:
@@ -356,31 +438,52 @@ func _make_door(title: String) -> Node3D:
 
 
 func _build_helicopter() -> void:
-	_helicopter = StaticBody3D.new()
+	var airframe := AnimatableBody3D.new()
+	airframe.sync_to_physics = false
+	_helicopter = airframe
 	_helicopter.name = "Helicopter"
 	_helicopter.collision_mask = 0
 	add_child(_helicopter)
-	var body_color := Color("e98a49")
-	var dark := Color("243c45")
-	var canopy := Color("315b6a")
-	_model_box(_helicopter, Vector3(0, 0.97, 0), Vector3(2.0, 1.12, 3.3), body_color)
-	_model_box(_helicopter, Vector3(0, 1.13, -1.72), Vector3(1.80, 1.06, 0.86), canopy)
+	var olive := Color("526044")
+	var armor := Color("394632")
+	var dark := Color("262e2b")
+	var canopy := Color("29464f")
+	_model_box(_helicopter, Vector3(0, 1.68, -0.1), Vector3(4.32, 2.5, 8.2), olive)
+	_model_box(_helicopter, Vector3(0, 0.78, -0.4), Vector3(3.7, 0.75, 8.4), armor)
+	_model_box(_helicopter, Vector3(0, 1.51, -4.55), Vector3(3.38, 1.27, 1.65), armor)
+	_model_box(_helicopter, Vector3(0, 2.3, -4.34), Vector3(3.56, 1.05, 1.15), canopy)
+	_model_box(_helicopter, Vector3(0, 2.31, -4.925), Vector3(0.13, 1.02, 0.065), armor)
+	_model_box(_helicopter, Vector3(0, 3.09, 0.25), Vector3(2.75, 0.48, 3.1), armor)
+	_model_box(_helicopter, Vector3(0, 2.02, 6.0), Vector3(1.14, 0.88, 5.7), armor)
+	_model_box(_helicopter, Vector3(0, 2.83, 8.53), Vector3(0.48, 2.5, 0.85), olive)
+	_model_box(_helicopter, Vector3(0, 2.14, 7.72), Vector3(3.45, 0.19, 1.04), olive)
 	for side in [-1.0, 1.0]:
-		_model_box(_helicopter, Vector3(side * 1.011, 1.24, -0.78), Vector3(0.035, 0.59, 1.30), canopy)
-		_model_box(_helicopter, Vector3(side * 0.95, 0.16, -0.05), Vector3(0.2, 0.20, 3.95), dark)
-		_model_box(_helicopter, Vector3(side * 0.78, 0.35, 0.64), Vector3(0.14, 0.50, 0.16), dark)
-		_model_box(_helicopter, Vector3(side * 0.78, 0.35, -1.0), Vector3(0.14, 0.50, 0.16), dark)
-	_model_box(_helicopter, Vector3(0, 1.13, 2.53), Vector3(0.45, 0.40, 2.28), body_color)
-	_model_box(_helicopter, Vector3(0, 1.47, 3.6), Vector3(0.19, 1.1, 0.56), body_color)
-	_model_box(_helicopter, Vector3(0, 1.17, 3.38), Vector3(1.7, 0.12, 0.50), dark)
-	_model_box(_helicopter, Vector3(0, 1.77, -0.41), Vector3(0.17, 0.51, 0.17), dark)
+		_model_box(_helicopter, Vector3(side * 2.177, 2.33, -3.10), Vector3(0.06, 0.88, 1.54), canopy)
+		_model_box(_helicopter, Vector3(side * 2.18, 1.67, -0.78), Vector3(0.08, 1.85, 2.38), armor)
+		_model_box(_helicopter, Vector3(side * 2.229, 2.16, -0.78), Vector3(0.07, 0.62, 1.68), canopy)
+		_model_box(_helicopter, Vector3(side * 2.56, 1.41, 0.64), Vector3(1.45, 0.24, 1.05), armor)
+		_model_box(_helicopter, Vector3(side * 3.13, 1.15, 0.58), Vector3(0.54, 0.44, 1.76), dark)
+		_model_box(_helicopter, Vector3(side * 3.2, 1.46, 0.64), Vector3(0.15, 0.16, 0.18),
+			Color("f46e60") if side < 0 else Color("72d8a6"), 2.2)
+		_model_box(_helicopter, Vector3(side * 1.72, 0.19, -2.8), Vector3(0.52, 0.42, 0.64), dark)
+		_model_box(_helicopter, Vector3(side * 1.72, 0.24, 2.73), Vector3(0.66, 0.52, 0.76), dark)
+	_model_box(_helicopter, Vector3(0, 3.49, 0.10), Vector3(0.31, 0.76, 0.31), dark)
 	_rotor = Node3D.new()
-	_rotor.position = Vector3(0, 2.04, -0.41)
+	_rotor.position = Vector3(0, 3.86, 0.10)
 	_helicopter.add_child(_rotor)
-	_model_box(_rotor, Vector3.ZERO, Vector3(7.9, 0.075, 0.20), dark)
-	_model_box(_rotor, Vector3.ZERO, Vector3(0.20, 0.075, 7.9), dark)
-	for section in [[Vector3(0, 1.02, -0.25), Vector3(2.02, 1.13, 3.76)],
-			[Vector3(0, 1.2, 2.58), Vector3(0.55, 0.65, 2.42)]]:
+	_model_box(_rotor, Vector3.ZERO, Vector3(13.8, 0.095, 0.35), dark)
+	_model_box(_rotor, Vector3.ZERO, Vector3(0.35, 0.095, 13.8), dark)
+	for side in [-1.0, 1.0]:
+		_model_box(_rotor, Vector3(side * 6.76, 0.01, 0), Vector3(0.28, 0.105, 0.35), Color("d2bf7a"))
+		_model_box(_rotor, Vector3(0, 0.01, side * 6.76), Vector3(0.35, 0.105, 0.28), Color("d2bf7a"))
+	_tail_rotor = Node3D.new()
+	_tail_rotor.position = Vector3(0.38, 3.04, 8.56)
+	_helicopter.add_child(_tail_rotor)
+	_model_box(_tail_rotor, Vector3.ZERO, Vector3(0.10, 2.4, 0.25), dark)
+	_model_box(_tail_rotor, Vector3.ZERO, Vector3(0.10, 0.25, 2.4), dark)
+	for section in [[Vector3(0, 1.68, -0.15), Vector3(4.32, 2.50, 8.2)],
+			[Vector3(0, 1.75, -4.46), Vector3(3.56, 1.85, 1.56)],
+			[Vector3(0, 2.10, 6.05), Vector3(1.14, 0.88, 5.4)]]:
 		var collision := CollisionShape3D.new()
 		var shape := BoxShape3D.new()
 		shape.size = section[1]

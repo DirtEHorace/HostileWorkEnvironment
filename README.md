@@ -75,9 +75,9 @@ On the host, use `readlink /opt/hwe/current` to see the deployed revision, `jour
 
 ### Roof Access
 
-After two minutes of combat with players in the round, look for a white glowing **Roof Access** door and matching **Helicopter Key** inside. The door can appear on walls, cubicles, floors, ceilings, or stairs. Interact to enter the stairwell. While carrying the key, you can throw it for one 1.5-damage hit and recover it, but can't drop it or grab something else.
+After one minute of combat with players in the round, everyone sees **ROOF ACCESS REVEALED**. Find the glowing **Roof Access** door and the oversized glowing **Helicopter Key** inside. The door can appear on walls, cubicles, floors, ceilings, or stairs; consecutive rounds use different surface types and key locations. Interact to enter the stairwell. While carrying the key, you can throw it for one 1.5-damage hit and recover it, but can't drop it or grab something else.
 
-Bring the key to the locked roof helicopter and interact to board. Aim and attack from its fixed hover to fire missiles that can one-shot opponents and breach exterior walls. Thrown props damage the helicopter; the **Cuck Chair** that appears outside when the door first opens destroys it in one throw. An airborne crash scatters a rotor blade, landing skid, and cowling panel that players can grab and throw. The helicopter stays destroyed until the next round.
+Bring the key to the rooftop military gunship and interact to board. Use your movement controls to fly, **Jump** to ascend, and **Brace** to descend. Look to aim and use **Attack** to fire a visible missile; the HUD shows the 3.2-second reload. Thrown props damage the gunship, and the glowing **Cuck Chair** outside destroys it in one hit. An airborne crash scatters a rotor blade, landing skid, and cowling panel that players can grab and throw. The gunship stays destroyed until the next round.
 
 Jump off the roof to fight in the grounds, then return through the **Main Entrance** and reception lobby stairs.
 
@@ -144,7 +144,7 @@ Loose furnishings use compound rigid-body collision; toilet lids, fridge doors, 
 
 The limits are 64 flying/debris pieces and 32 runtime pickup assemblies, including held starters and space reserved for roof objectives and crash wreckage. The initial scene has 285 original assemblies plus one physical starter per actor. Ordinary runtime pickups expire only when unheld, sleeping, and past their 60-second deadline. Originals restock only when unavailable, at a clear home pose; blocked returns retry after two seconds. Global restocks skip existing active assemblies rather than repairing them.
 
-Protocol 6 keeps rigid-body simulation, roof objectives, and breaches on the server. Clients interpolate frozen replicas, including orientations, with replicated velocities, sleep, and articulated-body state. Local aim is immediate and the camera previews movement; the server decides movement, collisions, and hits. Full compressed snapshots target 20 Hz, bounded to 262144 decoded bytes and 64 fragments of 960 bytes, following a reliable initial baseline. Each frame is all-or-nothing; bandwidth, loss, jitter, and WAN behavior still need testing.
+Protocol 9 keeps rigid-body simulation, gunship flight, roof objectives, and breaches on the server. Clients interpolate frozen replicas, including orientations, with replicated velocities, sleep, and articulated-body state. Local aim is immediate and the camera previews movement; the server decides movement, collisions, and hits.
 
 Active-ragdoll balance/locomotion, furniture mass and joint tuning, and fast rotating/thin-body CCD and contact-query edge cases remain risks. There is no rollback, lag compensation, replay, progression, matchmaking, or relay. Bot skill is randomized, not user-selected.
 
