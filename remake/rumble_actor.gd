@@ -5,6 +5,8 @@ extends Node3D
 const WeaponCatalog = preload("res://remake/weapon_catalog.gd")
 const WALK_SPEED := 5.2
 const RUN_SPEED := 8.2
+const VIEW_LEAD_SECONDS := 0.075
+const MAX_VIEW_LEAD := 0.4
 const ActiveRagdoll = preload("res://remake/active_ragdoll.gd")
 
 var actor_id: int = 0
@@ -42,6 +44,7 @@ var _simulation_explicit := false
 var _rig: ActiveRagdoll
 var _motor_input: Dictionary = {}
 var _camera_position := Vector3.ZERO
+var _view_lead := Vector3.ZERO
 
 var _avatar: Node3D
 var _head: Node3D
@@ -114,17 +117,26 @@ func simulate(delta: float, input: Dictionary) -> void:
 		camera.rotation.x = aim_pitch
 	if simulation_enabled:
 		_motor_input = input.duplicate()
+	elif is_local:
+		# Preview horizontal input only. The replicated rig still owns the
+		# head position, vertical motion, hits and interactions on the server.
+		_view_lead = (_wish_velocity(input) * VIEW_LEAD_SECONDS).limit_length(MAX_VIEW_LEAD)
+		if not motor_enabled or health <= 0.0 or (not _view_lead.is_zero_approx() and test_motion(_view_lead)):
+			_view_lead = Vector3.ZERO
+
+
+func _wish_velocity(input: Dictionary) -> Vector3:
+	var move: Vector2 = input.get("move", Vector2.ZERO)
+	move = move.limit_length()
+	var wish := Basis(Vector3.UP, aim_yaw) * Vector3(move.x, 0, move.y)
+	wish *= RUN_SPEED if bool(input.get("sprint", false)) else WALK_SPEED
+	return wish * 0.45 if bool(input.get("slide", false)) else wish
 
 
 func _physics_process(delta: float) -> void:
 	if simulation_enabled:
-		var move: Vector2 = _motor_input.get("move", Vector2.ZERO)
-		move = move.limit_length()
-		var wish := Basis(Vector3.UP, aim_yaw) * Vector3(move.x, 0, move.y)
-		wish *= RUN_SPEED if bool(_motor_input.get("sprint", false)) else WALK_SPEED
+		var wish := _wish_velocity(_motor_input)
 		var brace := bool(_motor_input.get("slide", false))
-		if brace:
-			wish *= 0.45
 		var jump: bool = _motor_input.get("jump", false)
 		_rig.step(delta, wish, aim_yaw, jump and not _jump_held, motor_enabled and health > 0.0 and dead_until <= Time.get_ticks_msec() * 0.001, brace)
 		_jump_held = jump
@@ -176,6 +188,8 @@ func apply_physics(states: Array, snap: bool = false) -> void:
 		_rig.receive(states, snap)
 		if snap:
 			_sync_root()
+			_view_lead = Vector3.ZERO
+			_camera_position = _rig.bodies[2].global_position + Vector3.UP * 0.05
 
 
 func get_aim_direction() -> Vector3:
@@ -361,7 +375,10 @@ func _process(delta: float) -> void:
 	var shove := action if _action == "shove" else 0.0
 	var countering := counter_until > Time.get_ticks_msec() * 0.001 or (_action == "counter" and _action_left > 0.0)
 	var motion := 0.0 if _reduced_motion else 1.0
-	_camera_position = _camera_position.lerp(_rig.bodies[2].global_position + Vector3.UP * 0.05, 1.0 - exp(-delta * 16.0))
+	var eye := _rig.bodies[2].global_position + Vector3.UP * 0.05
+	if is_local and not simulation_enabled and motor_enabled and health > 0.0:
+		eye += _view_lead
+	_camera_position = _camera_position.lerp(eye, 1.0 - exp(-delta * 16.0))
 	camera.global_position = _camera_position
 	# Feedback never modifies authoritative aim, and settles to the exact aim pose.
 	camera.rotation = Vector3(aim_pitch, 0.0, sin(_impact * 15.0) * _impact * 0.025 * motion)

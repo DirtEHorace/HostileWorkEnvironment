@@ -14,17 +14,26 @@ var ammo: int:
 		return remaining_parts.size()
 var available: bool = true:
 	set(value):
+		if available == value:
+			return
 		available = value
 		if is_node_ready():
 			_apply_availability()
 var dynamic_drop: bool = false
 var support_id: int = -1
 var home_position := Vector3.ZERO
-var holder_id: int = 0
+var holder_id: int = 0:
+	set(value):
+		if holder_id != value:
+			holder_id = value
+			if is_node_ready():
+				_apply_highlight()
 var simulation_enabled: bool = true:
 	set(value):
-		simulation_enabled = value
 		_simulation_explicit = true
+		if simulation_enabled == value:
+			return
+		simulation_enabled = value
 		if is_node_ready():
 			_apply_availability()
 
@@ -298,8 +307,7 @@ func _write_state(body: RigidBody3D, state: Dictionary) -> void:
 func apply_physics(state: Dictionary, snap: bool = false) -> void:
 	if simulation_enabled:
 		return
-	_target = state.duplicate(true)
-	_apply_availability()
+	_target = state
 	if snap:
 		_write_state(self, state)
 		for id in _bodies:
@@ -397,7 +405,10 @@ func set_highlight(active: bool) -> void:
 
 
 func set_component_highlight(id: String, charging: bool) -> void:
-	_highlighted_component = id if id in remaining_parts else ""
+	var component := id if id in remaining_parts else ""
+	if _highlighted_component == component and _component_charging == charging:
+		return
+	_highlighted_component = component
 	_component_charging = charging
 	_apply_highlight()
 

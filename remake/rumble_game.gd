@@ -568,8 +568,8 @@ func _physics_process(delta: float) -> void:
 			if not multiplayer.get_peers().is_empty():
 				_send_snapshot()
 	else:
-		if actors.has(local_id) and phase != "results":
-			actors[local_id].simulate(delta, input)
+		if actors.has(local_id):
+			actors[local_id].simulate(delta, {} if phase == "results" else input)
 		input_clock += delta
 		if input_clock >= 1.0 / 30.0:
 			input_clock = 0.0
