@@ -65,11 +65,11 @@ On the host, use `readlink /opt/hwe/current` to see the deployed revision, `jour
 
 ## Play
 
-- Each four-minute round starts with everyone in the locked break room for 30 seconds. The door then opens onto the main floor. Players inside the break room remain immune to damage; late arrivals spawn on the main floor with the current score and clock. After the twelve-second recap, everyone stages together again.
+- Each four-minute round starts with everyone in the locked break room for 30 seconds. Everyone starts empty-handed. When the door opens, the eight loose objects can be grabbed and combat is live inside the room. Late arrivals spawn on the main floor with the current score and clock. After the twelve-second recap, everyone stages together again.
 - One KO earns one point. A positive tied lead at time expiry triggers up to thirty seconds of overtime: take the outright lead to win. A remaining tie is a draw.
 - Players are always physical: eleven rigid bodies and ten limited joints form a force-driven active ragdoll. A KO disables its motors for three seconds, then resets the same bodies, not a separate corpse.
 - Every throw detaches the next authored piece at its actual physical source pose with inherited point velocity. Tap or charge for up to 0.9 seconds; either spends exactly one piece. Full-size rigid-body projectiles tumble, bounce, and remain as recoverable, disarmed debris when resting, with a 25-second lifetime.
-- Grab office furnishings and landscaping from 285 authored assemblies. Held items follow your grip through walls and other objects without snagging. Dropping releases the same object in place under gravity; swapping releases it before taking the new item.
+- Grab office furnishings and landscaping from 293 authored assemblies. Held items follow your grip through walls and other objects without snagging. Dropping releases the same object in place under gravity; swapping releases it before taking the new item.
 - Counter incoming pieces or shove nearby rivals. Physically heavy pieces can be braced against rather than reflected, regardless of charge.
 - With empty hands, aim at a nearby employee and hold **Interact** to grapple. Tap **Attack** to punch and release **Interact** to let go. If grabbed, hold **Brace** for one second to escape.
 - Scoreboards show score, deaths, and successful counters. Supplies replenish during the match.
@@ -143,9 +143,9 @@ Manual playtesting is still needed for movement and aiming feel, physical contro
 
 Loose furnishings use compound rigid-body collision; toilet lids, fridge doors, cabinet doors, and copier lids have limited hinges, desk drawers have limited sliders, and chair bases swivel on vertical hinges. Missiles can remove authored exterior wall sections; floors, stairs, and interior structures remain fixed. Physical collisions can move bodies; ordinary furniture contacts do not automatically cause health damage.
 
-The limits are 64 flying/debris pieces and 32 runtime pickup assemblies, including held starters and space reserved for roof objectives and crash wreckage. The initial scene has 285 original assemblies plus one physical starter per actor. Ordinary runtime pickups expire only when unheld, sleeping, and past their 60-second deadline. Originals restock only when unavailable, at a clear home pose; blocked returns retry after two seconds. Global restocks skip existing active assemblies rather than repairing them.
+The limits are 64 flying/debris pieces and 32 runtime pickup assemblies, including held starters and space reserved for roof objectives and crash wreckage. The initial scene has 293 original assemblies with starter chairs reserved for live-round joins and respawns. Ordinary runtime pickups expire only when unheld, sleeping, and past their 60-second deadline. Originals restock only when unavailable, at a clear home pose; blocked returns retry after two seconds. Global restocks skip existing active assemblies rather than repairing them.
 
-Protocol 10 adds server-owned grapple and punch state. Clients interpolate frozen replicas, including orientations, with replicated velocities, sleep, and articulated-body state. Local aim is immediate and the camera previews movement; the server decides movement, collisions, and hits.
+Protocol 11 includes the eight break-room supplies. Clients interpolate frozen replicas, including orientations, with replicated velocities, sleep, and articulated-body state. Local aim is immediate and the camera previews movement; the server decides movement, collisions, and hits.
 
 Active-ragdoll balance/locomotion, furniture mass and joint tuning, and fast rotating/thin-body CCD and contact-query edge cases remain risks. There is no rollback, lag compensation, replay, progression, matchmaking, or relay. Bot skill is randomized, not user-selected.
 

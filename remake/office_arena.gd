@@ -67,6 +67,9 @@ func _ready() -> void:
 	_build_grounds()
 	_build_roof_stairwell()
 	_build_objective_sites()
+	for x: float in [-3.6, -1.2, 1.2, 3.6]:
+		_pickup("chair" if x < 0 else "monitor", Vector3(x, 0, 21.7))
+		_pickup("keyboard" if x < 0 else "chair", Vector3(x, 0, 24.6))
 	_build_lighting()
 	_flush_art()
 	for y in [0.0, SECOND_FLOOR_Y]:
@@ -608,7 +611,7 @@ func _build_break_room() -> void:
 	_box(Vector3(0, 0.22, 25.45), Vector3(6, 0.44, 0.65), WOOD, true)
 	for x: float in [-2.8, 2.8]:
 		_box(Vector3(x, 3.43, 22), Vector3(0.42, 0.06, 3), Color("fff9e5"))
-	_label("BREAK ROOM  /  SAFE ZONE", Vector3(0, 2.4, 25.85), 38, CREAM, PI)
+	_label("BREAK ROOM", Vector3(0, 2.4, 25.85), 38, CREAM, PI)
 	_label("MAIN FLOOR", Vector3(0, 3.1, 18.18), 38, ORANGE)
 	break_door = StaticBody3D.new()
 	break_door.collision_mask = 0
@@ -1049,6 +1052,8 @@ func _build_navigation() -> void:
 	_grid.clear()
 	_stairs.clear()
 	_excluded.clear()
+	# Routes describe the live arena, when the staging door is open.
+	_excluded.append(break_door.get_rid())
 	# Main may already have spawned actors/loose props. Only fixed arena geometry
 	# belongs in this graph, even if external bodies also use collision layer 1.
 	for node: Node in get_tree().root.find_children("*", "CollisionObject3D", true, false):
@@ -1056,7 +1061,8 @@ func _build_navigation() -> void:
 			_excluded.append((node as CollisionObject3D).get_rid())
 	for floor_index in range(2):
 		for x in range(-24, 25):
-			for z in range(-17, 18):
+			var end_z := 26 if floor_index == 0 and absi(x) <= 4 else 18
+			for z in range(-17, end_z):
 				if absf(absf(float(x)) - 11.0) < 1.8 and z >= 8 and z <= 16:
 					continue
 				var p: Vector3 = to_global(Vector3(x, float(floor_index) * SECOND_FLOOR_Y, z))

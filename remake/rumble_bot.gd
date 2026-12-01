@@ -47,11 +47,6 @@ func think(delta: float, actor: RumbleActor, game: Node3D) -> Dictionary:
 		_progress_at = 0.0
 		return input
 	var feet: Vector3 = actor.global_position
-	if game.arena and game.arena.in_break_room(feet):
-		# The break room opens straight onto the main floor, outside the combat graph.
-		input.yaw = 0.0
-		input.move = Vector2.UP
-		return input
 	var eye: Vector3 = feet + Vector3.UP * 1.4
 	var armed: bool = not actor.weapon_kind.is_empty() and not actor.remaining_parts.is_empty()
 	var component_id: String = actor.remaining_parts[0] if armed else ""
@@ -70,8 +65,6 @@ func think(delta: float, actor: RumbleActor, game: Node3D) -> Dictionary:
 		_enemy_id = 0
 		for enemy: RumbleActor in game.actors.values():
 			if not is_instance_valid(enemy) or enemy == actor or enemy.health <= 0.0 or enemy.dead_until > now:
-				continue
-			if game.arena and game.arena.in_break_room(enemy.position):
 				continue
 			var score: float = feet.distance_to(enemy.global_position)
 			# Prefer a fight on this floor over a closer opponent through the slab.

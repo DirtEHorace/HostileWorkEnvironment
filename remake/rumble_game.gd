@@ -11,7 +11,7 @@ const Interface = preload("res://remake/rumble_ui.gd")
 const Effects = preload("res://remake/rumble_effects.gd")
 const RoofAccess = preload("res://remake/roof_access.gd")
 const Minion = preload("res://remake/rumble_minion.gd")
-const PROTOCOL := 10
+const PROTOCOL := 11
 const GRAPPLE_REACH := 1.5
 const GRAPPLE_BREAK_DISTANCE := 2.1
 ## Throwing a monitor component deploys a walking CRT instead of a projectile.
@@ -375,8 +375,9 @@ func _spawn_actor(id: int, nickname: String, bot: bool) -> RumbleActor:
 	add_child(actor)
 	actors[id] = actor
 	actor.reset_at(_safe_spawn(id))
-	actor.protected_until = _now() + 2.0
-	if multiplayer.is_server() and phase != "lobby":
+	if phase in ["running", "overtime"]:
+		actor.protected_until = _now() + 2.0
+	if multiplayer.is_server() and phase in ["running", "overtime"]:
 		_give_starter(actor)
 	if bot:
 		brains[id] = Bot.new()
@@ -461,8 +462,7 @@ func _begin_round() -> void:
 		actor.score = 0
 		actor.deaths = 0
 		actor.reset_at(_safe_spawn(actor.actor_id))
-		actor.protected_until = _now() + 6.0
-		_give_starter(actor)
+		actor.set_weapon("")
 		actor.set_meta("charging", false)
 		if actor.is_local:
 			local_pitch = 0.0
@@ -512,8 +512,6 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("attack") and local_charge < 0.0:
 		if actor and roof.pilot == actor.actor_id:
 			_send_action("roof_fire")
-		elif actor and arena.in_break_room(actor.position):
-			return
 		elif actor and not actor.weapon_kind.is_empty() and phase != "setup":
 			local_charge = _now()
 			audio.start_charge()
@@ -662,9 +660,6 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 			_end_grapple(id)
 		return
 	if phase not in ["running", "overtime"] or actor.health <= 0.0:
-		return
-	if action in ["charge", "fire", "shove", "bare_attack", "grapple"] and arena.in_break_room(actor.position):
-		charge_starts.erase(id)
 		return
 	if payload.has("yaw"):
 		var yaw := float(payload.yaw)
@@ -819,7 +814,7 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 
 
 func _grapple_candidate(actor: RumbleActor) -> RumbleActor:
-	if not actor.weapon_kind.is_empty() or actor.health <= 0.0 or actor.piloting or actor.grapple_holder != 0 or actor.grapple_target != 0 or arena.in_break_room(actor.position):
+	if not actor.weapon_kind.is_empty() or actor.health <= 0.0 or actor.piloting or actor.grapple_holder != 0 or actor.grapple_target != 0 or phase not in ["running", "overtime"]:
 		return null
 	var eye := actor.grapple_eye()
 	var query := PhysicsRayQueryParameters3D.create(eye, eye + actor.get_aim_direction() * GRAPPLE_REACH, 1 | 2 | 4)
@@ -831,7 +826,7 @@ func _grapple_candidate(actor: RumbleActor) -> RumbleActor:
 
 
 func _grapple_intact(actor: RumbleActor, target: RumbleActor) -> bool:
-	return _can_damage(target, actor.actor_id) and actor.health > 0.0 and not actor.piloting and not arena.in_break_room(actor.position) and actor.position.distance_to(target.position) <= GRAPPLE_BREAK_DISTANCE and _line_clear(actor.position + Vector3.UP, target.position + Vector3.UP)
+	return _can_damage(target, actor.actor_id) and actor.health > 0.0 and not actor.piloting and actor.position.distance_to(target.position) <= GRAPPLE_BREAK_DISTANCE and _line_clear(actor.position + Vector3.UP, target.position + Vector3.UP)
 
 
 func _end_grapple(id: int) -> void:
@@ -1227,7 +1222,7 @@ func _shot_contact(shot: RumbleProjectile, collider: Object, at: Vector3, _norma
 
 func _can_damage(target: RumbleActor, attacker: int) -> bool:
 	return phase in ["running", "overtime"] and target.health > 0.0 and target.protected_until <= _now() \
-		and target.actor_id != attacker and not target.piloting and not arena.in_break_room(target.position)
+		and target.actor_id != attacker and not target.piloting
 
 
 func _damage(target: RumbleActor, attacker: int, amount: float, impulse: Vector3, weapon: String, at: Vector3 = Vector3.INF) -> void:
@@ -1429,10 +1424,7 @@ func _update_local_ui(delta: float) -> void:
 		local_charge = -1.0
 		audio.stop_charge()
 		return
-	var in_break_room := arena.in_break_room(actor.position)
-	if local_charge >= 0.0 and (actor.health <= 0.0 or actor.weapon_kind.is_empty() or in_break_room):
-		if in_break_room:
-			_send_action("cancel")
+	if local_charge >= 0.0 and (actor.health <= 0.0 or actor.weapon_kind.is_empty() or phase == "setup"):
 		local_charge = -1.0
 		audio.stop_charge()
 	var selected: RumblePickup
@@ -1504,8 +1496,10 @@ func _update_local_ui(delta: float) -> void:
 	if roof.reveal_banner_until > _now():
 		event = RoofAccess.REVEAL_BANNER
 	var next_part := str(Catalog.component(actor.weapon_kind, actor.remaining_parts[0]).title) if not actor.remaining_parts.is_empty() else ""
-	ui.update_hud({"kind": actor.weapon_kind, "parts": actor.remaining_parts, "pilot_status": pilot_status, "missile_reload": missile_reload, "in_break_room": in_break_room,
-		"health": actor.health, "score": actor.score, "time": clock, "phase": phase, "room": arena.room_name(actor.position), "weapon": actor.weapon_kind.replace("_", " ") if not actor.weapon_kind.is_empty() else "Bare hands", "ammo": actor.ammo, "next_part": next_part, "charge": charge, "counter_ready": _now() >= float(counter_ready.get(actor.actor_id, 0.0)), "protected": actor.protected_until > _now() or arena.in_break_room(actor.position), "brace": _input_active() and Input.is_action_pressed("slide"), "prompt": prompt, "event": event, "alive": actor.health > 0.0})
+	if phase == "setup":
+		prompt = ""
+	ui.update_hud({"kind": actor.weapon_kind, "parts": actor.remaining_parts, "pilot_status": pilot_status, "missile_reload": missile_reload,
+		"health": actor.health, "score": actor.score, "time": clock, "phase": phase, "room": arena.room_name(actor.position), "weapon": actor.weapon_kind.replace("_", " ") if not actor.weapon_kind.is_empty() else "Bare hands", "ammo": actor.ammo, "next_part": next_part, "charge": charge, "counter_ready": _now() >= float(counter_ready.get(actor.actor_id, 0.0)), "protected": actor.protected_until > _now() or phase == "setup", "brace": _input_active() and Input.is_action_pressed("slide"), "prompt": prompt, "event": event, "alive": actor.health > 0.0})
 	if not roof_action.is_empty() or grapple_prompt:
 		ui.place_prompt(get_viewport().get_visible_rect().size * Vector2(0.5, 0.6))
 	elif hovered_piece or hovered:

@@ -67,7 +67,7 @@ func _run() -> void:
 	while not game.arena.navigation_ready:
 		await physics_frame
 	await physics_frame
-	check(game.pickups.size() == 285, "Authored office and grounds pickups")
+	check(game.pickups.size() == 293, "Authored office and grounds pickups")
 	check(actor.collision_rids().size() > 1, "Actor exposes physical ragdoll bodies")
 	for rid in actor.collision_rids():
 		check(rid in game.arena._excluded, "Initial graph excludes external ragdoll bodies")

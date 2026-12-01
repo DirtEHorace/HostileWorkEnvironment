@@ -146,7 +146,7 @@ func census() -> void:
 	var snapshot: Dictionary = game._snapshot()
 	var raw := var_to_bytes(snapshot).size()
 	check(raw <= 262144, "raw snapshot budget", "bytes=%d" % raw)
-	check(snapshot.actors.size() == 8 and snapshot.supplies.size() == 285 and snapshot.drops.size() <= 32 and snapshot.shots.size() <= 64, "snapshot entity budgets")
+	check(snapshot.actors.size() == 8 and snapshot.supplies.size() == 293 and snapshot.drops.size() <= 32 and snapshot.shots.size() <= 64, "snapshot entity budgets")
 	for person in snapshot.actors:
 		check(person.rig.size() == 11, "snapshot eleven limbs")
 	peaks.bodies = maxi(peaks.bodies, bodies.size())
@@ -188,7 +188,7 @@ func _run() -> void:
 	for id in game.pickups:
 		if not game.pickups[id].dynamic_drop:
 			supplies[id] = game.pickups[id].get_instance_id()
-	check(supplies.size() == 285, "285 authored indoor and outdoor supplies")
+	check(supplies.size() == 293, "293 authored indoor and outdoor supplies")
 	for id in game.actors:
 		var actor = game.actors[id]
 		stats[id] = {"identity": actor.get_instance_id(), "rids": actor.collision_rids(), "last": actor.position, "health": actor.health, "score": 0, "shots": 0, "kos": 0, "pickups": 0, "held": 0, "distance": 0.0, "routes": 0}

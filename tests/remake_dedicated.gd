@@ -10,9 +10,9 @@ var release := ""
 
 
 func physics_checks(authoritative: bool) -> void:
-	check(game.PROTOCOL == 10, "Protocol 10: replicated grapple roles")
+	check(game.PROTOCOL == 11, "Protocol 11: break-room supplies")
 	var state: Dictionary = game._snapshot()
-	check(state.frame is int and state.supplies.size() == 285, "frame and 285 non-dynamic supplies")
+	check(state.frame is int and state.supplies.size() == 293, "frame and 293 non-dynamic supplies")
 	for data: Dictionary in state.actors:
 		var actor = game.actors[int(data.id)]
 		check(actor is Node3D and not actor is PhysicsBody3D, "actor root is Node3D, not a fake physics body")
@@ -245,6 +245,10 @@ func check_match_rules() -> void:
 		check(game.phase == "setup" and game.remaining == before - 1.25, "joining does not restart setup")
 		for actor in game.actors.values():
 			check(game.arena.in_break_room(actor.position), "setup stages every actor")
+			check(actor.weapon_kind.is_empty() and not game.held_bodies.has(actor.actor_id), "setup stages everyone empty-handed")
+	var target = game.actors[2]
+	game._damage(target, 3, 10, Vector3.ZERO, "chair")
+	check(target.health == 100, "countdown blocks damage")
 	check(game.arena.break_door.visible and game.arena.break_door.collision_layer == 1, "setup door blocks exit")
 	check(game.SETUP_SECONDS == 30.0, "30-second break room")
 	game._process(game.remaining - 0.1)
@@ -252,10 +256,8 @@ func check_match_rules() -> void:
 	game._process(game.remaining)
 	check(game.phase == "running" and game.remaining == game.match_duration - 30.0, "setup consumes regulation time")
 	check(not game.arena.break_door.visible and game.arena.break_door.collision_layer == 0, "round opens exit")
-	var target = game.actors[2]
-	target.protected_until = 0
-	game._damage(target, 3, 1000, Vector3.ZERO, "chair")
-	check(target.health == 100, "room protection persists after opening")
+	game._damage(target, 3, 10, Vector3.ZERO, "chair")
+	check(target.health == 90, "break-room occupants take damage when the door opens")
 	game._add_human(8, "Late")
 	check(not game.arena.in_break_room(game.actors[8].position), "late human joins on floor")
 	for id in range(8, 1, -1):
