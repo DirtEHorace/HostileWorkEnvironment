@@ -164,6 +164,9 @@ func server() -> void:
 				var victim = game.actors[joined[0]]
 				game.phase = "running"
 				game.remaining = 60.0
+				# Deliver a fresh announcement after both clients have finished
+				# loading, independent of how long the late join took.
+				game._broadcast("announce", [game.RoofAccess.REVEAL_BANNER, "roof_reveal"])
 				game.roof.health = 0.0
 				victim.reset_at(Vector3(5, 0.1, 9))
 				victim.protected_until = 0.0
@@ -262,7 +265,6 @@ func client() -> void:
 	var id: int = game.multiplayer.get_unique_id()
 	var active_round: int = game.round_number
 	check(game.phase == "running" and game.remaining > 0 and game.remaining <= 90 and game.standings()[0].score == 7, "clients share active clock and existing leader's score")
-	check(game.roof.reveal_banner_until > game._now(), "Connected and late clients receive the roof reveal banner")
 	if "--late" in OS.get_cmdline_user_args():
 		check(not game.arena.in_break_room(game.actors[id].position), "late client starts on the arena floor")
 		check(game.roof.door_index >= 0 and game.roof._door.visible, "late client sees the already revealed door")
@@ -282,6 +284,7 @@ func client() -> void:
 	var saw_counter := false
 	var saw_motion := false
 	var saw_tilt := false
+	var saw_reveal := false
 	print("CLIENT READY")
 	deadline = Time.get_ticks_msec() + 15000
 	while not FileAccess.file_exists(release + ".begin") and Time.get_ticks_msec() < deadline:
@@ -295,6 +298,7 @@ func client() -> void:
 	var end := Time.get_ticks_msec() + 10000
 	while Time.get_ticks_msec() < end:
 		await physics_frame
+		saw_reveal = saw_reveal or game.ui._event.text == game.RoofAccess.REVEAL_BANNER
 		if game.last_snapshot == observed_frame:
 			continue
 		observed_frame = game.last_snapshot
@@ -321,6 +325,7 @@ func client() -> void:
 	check(game.last_snapshot > initial_frame + 10, "snapshots continue during ten-second observation")
 	check(saw_ko and saw_revive and saw_counter, "client lifecycle KO=%s revive=%s counter=%s" % [saw_ko, saw_revive, saw_counter])
 	check(saw_motion and saw_tilt, "selected chair snapshot motion=%s tilt=%s" % [saw_motion, saw_tilt])
+	check(saw_reveal, "Both clients display the reveal banner during the round")
 	check(game.roof.door_index >= 0 and game.roof._door.visible, "Server-selected door replicated")
 	check(game.roof.health == 0.0 and not game.roof.get_node("Helicopter").visible, "Helicopter destruction replicated")
 	check(not game.arena.exterior_panels[0].visible and game.arena.exterior_panels[0].collision_layer == 0,

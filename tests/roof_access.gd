@@ -62,6 +62,11 @@ func _run() -> void:
 	var first_surface: String = game.arena.roof_door_sites[game.roof.door_index].surface
 	var first_key_home := game.roof.key_home
 	check(game.roof.capture(game._now()).banner > 0.0, "Reveal banner is shared with joining clients")
+	var stale := game.roof.capture(game._now())
+	stale.banner = 0.0
+	game.roof.apply(stale, game._now())
+	game._update_local_ui(0.0)
+	check(game.ui._event.text == Roof.REVEAL_BANNER, "A stale motion frame cannot clear the reveal banner")
 	check(not game.roof.items.has("cuck_chair"), "Chair does not spawn until a player opens the door")
 
 	var surfaces: Dictionary = {}

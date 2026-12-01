@@ -372,7 +372,9 @@ func apply(state: Dictionary, now: float) -> void:
 	lift = float(state.lift)
 	flight_at = state.flight
 	flight_yaw = float(state.flight_yaw)
-	reveal_banner_until = now + float(state.banner)
+	# A motion snapshot sent before the reliable reveal may arrive after it.
+	if float(state.banner) > 0.0:
+		reveal_banner_until = maxf(reveal_banner_until, now + float(state.banner))
 	missile_ready = now + float(state.ready)
 	if breached != state.breached:
 		breached = state.breached

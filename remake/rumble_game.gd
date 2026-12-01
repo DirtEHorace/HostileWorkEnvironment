@@ -1582,6 +1582,8 @@ func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
 	remaining = state.time
 	event_name = state.event
 	counter_scores = state.counters
+	if new_round:
+		roof.reveal_banner_until = 0.0
 	roof.apply(state.roof, _now())
 	held_bodies.clear()
 	var present: Array = []
