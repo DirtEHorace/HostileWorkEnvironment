@@ -333,7 +333,7 @@ static func _build_recipe(kind: String) -> Dictionary:
 				_b("Notch", Vector3(0.045, 0.06, 0.0925), Vector3(0.078, 0.10, 0.108), paint)]))
 		"cuck_chair":
 			title = "Cuck Chair"
-			paint = Color("ad613c")
+			paint = Color("79543d")
 			material = "wood"
 			var frame := _legs(0.54, 0.55, 0.42, 0.075, paint)
 			frame.append_array([
@@ -363,7 +363,7 @@ static func _build_recipe(kind: String) -> Dictionary:
 				_s("Stone", Vector3(0, 0.25, 0), Vector3(0.65, 0.5, 0.52), paint)]))
 		"helicopter_wreck":
 			title = "Helicopter Wreckage"
-			paint = Color("e98a49")
+			paint = Color("854e4e")
 			material = "metal"
 			parts.append(_part("rotor_blade", "Rotor Blade", material, 8.0, [
 				_b("Blade", Vector3(0, 0, -0.19), Vector3(0.22, 0.09, 1.65), DARK),

@@ -2,15 +2,51 @@
 """Finite real-ENet dedicated test; default two clients, --clients 8 for full capacity."""
 
 import argparse
+import heapq
 import os
 from pathlib import Path
 import re
+import random
+import select
+import socket
 import subprocess
 import tempfile
+import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
 ERROR = re.compile(r"\b(?:SCRIPT ERROR|ERROR|Parse Error)\b")
+
+
+class ImpairedLink(threading.Thread):
+    """One UDP endpoint per client; impair both directions including ENet ACKs."""
+
+    def __init__(self, server_port, seed):
+        super().__init__(daemon=True)
+        self.server = ("127.0.0.1", server_port)
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.bind(("127.0.0.1", 0))
+        self.port = self.sock.getsockname()[1]
+        self.random = random.Random(seed)
+        self.done = threading.Event()
+
+    def run(self):
+        client, queue = None, []
+        with self.sock:
+            while not self.done.is_set():
+                now = time.monotonic()
+                while queue and queue[0][0] <= now:
+                    _, dest, data = heapq.heappop(queue)
+                    self.sock.sendto(data, dest)
+                delay = min(0.05, max(0, queue[0][0] - now)) if queue else 0.05
+                if select.select([self.sock], [], [], delay)[0]:
+                    data, source = self.sock.recvfrom(65535)
+                    if source != self.server:
+                        client = source
+                    dest = client if source == self.server else self.server
+                    if dest and self.random.random() >= 0.02:
+                        due = time.monotonic() + self.random.uniform(0.035, 0.045)
+                        heapq.heappush(queue, (due, dest, data))
 
 
 def main():
@@ -19,22 +55,30 @@ def main():
     parser.add_argument("--clients", type=int, choices=range(2, 9), default=2)
     parser.add_argument("--port", type=int, default=17977)
     parser.add_argument("--timeout", type=float, default=80)
+    parser.add_argument("--impaired", action="store_true", help="simulate ~80 ms RTT, jitter and 2%% packet loss")
     args = parser.parse_args()
     if not 1024 <= args.port <= 65535 or not 0 < args.timeout < float("inf"):
         parser.error("valid port and finite positive timeout required")
     processes, logs, streams = {}, {}, {}
+    links = []
     peak_kib = 0
     failure = None
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="remake-dedicated-") as directory:
         def launch(role, flags):
+            port = args.port
+            if args.impaired and role.startswith("client-"):
+                link = ImpairedLink(port, len(links))
+                links.append(link)
+                link.start()
+                port = link.port
             path = Path(directory) / (role + ".log")
             stream = path.open("wb")
             streams[role] = stream
             logs[role] = path
             processes[role] = subprocess.Popen(
                 [args.godot, "--headless", "--path", str(ROOT), "--script",
-                 "res://tests/remake_dedicated.gd", "--", f"--port={args.port}",
+                 "res://tests/remake_dedicated.gd", "--", f"--port={port}",
                   f"--clients={args.clients}", f"--release={directory}/release", *flags], cwd=ROOT,
                 env=dict(os.environ, XDG_DATA_HOME=str(Path(directory) / role)),
                 stdout=stream, stderr=subprocess.STDOUT,
@@ -86,6 +130,9 @@ def main():
         except (OSError, RuntimeError, subprocess.TimeoutExpired, KeyboardInterrupt) as error:
             failure = str(error) or type(error).__name__
         finally:
+            for link in links:
+                link.done.set()
+                link.join()
             for process in processes.values():
                 if process.poll() is None:
                     process.terminate()

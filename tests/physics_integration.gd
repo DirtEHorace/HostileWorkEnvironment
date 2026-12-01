@@ -154,10 +154,10 @@ func hold_and_fire(actor: Node) -> void:
 	if not check(game.held_bodies.get(1, -1) == prop.pickup_id, "pickup registers the actual rigid identity"):
 		return
 	check(prop.global_transform.is_equal_approx(pose), "pickup does not teleport")
-	check(prop.visible and not prop.freeze and prop.holder_id == 1, "held pickup remains visible and simulated")
+	check(prop.visible and prop.freeze and prop.holder_id == 1, "held pickup remains visible and gripped")
 	check(not actor._world_carry.visible and not actor._view_carry.visible, "no duplicate held meshes")
-	game._drive_holds(1.0 / Engine.physics_ticks_per_second)
-	check(prop.global_transform.is_equal_approx(pose), "Main hold driver applies forces, not transforms")
+	game._drive_holds()
+	check(prop.linear_velocity.is_zero_approx(), "grip does not impart momentum")
 	await wait_real(0.8)
 	pose = prop.global_transform
 	game.perform_action(1, "drop")
@@ -192,7 +192,7 @@ func hold_and_fire(actor: Node) -> void:
 		check(shot.component_id == ids[index] and shot.global_transform.is_equal_approx(expected), "source component detaches at physical pose, not camera: " + ids[index])
 		check(prop.get_instance_id() == identity and prop.remaining_parts == ids.slice(index + 1), "same body loses exactly one component: " + ids[index])
 		if index + 1 < ids.size():
-			check(prop.visible and not prop.freeze and game.held_bodies.get(1, -1) == prop.pickup_id, "partial assembly stays physically held")
+			check(prop.visible and prop.freeze and game.held_bodies.get(1, -1) == prop.pickup_id, "partial assembly stays physically held")
 		if index == 0:
 			pose = prop.global_transform
 			game.perform_action(1, "drop")

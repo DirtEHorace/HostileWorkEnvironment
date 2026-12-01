@@ -33,7 +33,7 @@ func physics_checks(authoritative: bool) -> void:
 	for data: Dictionary in state.supplies + state.drops:
 		var prop = game.pickups[int(data.id)]
 		check(prop.simulation_enabled == authoritative, "explicit furniture simulation_enabled authority")
-		check(prop.freeze == (not authoritative or not prop.available or prop.remaining_parts.is_empty()), "actual furniture freeze follows authority/availability")
+		check(prop.freeze == (not authoritative or not prop.available or prop.holder_id != 0 or prop.remaining_parts.is_empty()), "actual furniture freeze follows authority/grip/availability")
 		check(data.t is Transform3D and data.v is Vector3 and data.w is Vector3 and data.sleep is bool, "furniture t/v/w/sleep schema")
 		for key in prop._bodies:
 			var slider: bool = WeaponCatalog.joint_spec(prop.kind, key).type == "slider"
@@ -213,8 +213,11 @@ func check_match_rules() -> void:
 		for actor in game.actors.values():
 			check(game.arena.in_break_room(actor.position), "setup stages every actor")
 	check(game.arena.break_door.visible and game.arena.break_door.collision_layer == 1, "setup door blocks exit")
+	check(game.SETUP_SECONDS == 30.0, "30-second break room")
+	game._process(game.remaining - 0.1)
+	check(game.phase == "setup" and game.arena.break_door.visible, "door stays closed until the countdown ends")
 	game._process(game.remaining)
-	check(game.phase == "running" and game.remaining == game.match_duration - 5.0, "setup consumes regulation time")
+	check(game.phase == "running" and game.remaining == game.match_duration - 30.0, "setup consumes regulation time")
 	check(not game.arena.break_door.visible and game.arena.break_door.collision_layer == 0, "round opens exit")
 	var target = game.actors[2]
 	target.protected_until = 0
@@ -259,6 +262,7 @@ func client() -> void:
 	var id: int = game.multiplayer.get_unique_id()
 	var active_round: int = game.round_number
 	check(game.phase == "running" and game.remaining > 0 and game.remaining <= 90 and game.standings()[0].score == 7, "clients share active clock and existing leader's score")
+	check(game.roof.reveal_banner_until > game._now(), "Connected and late clients receive the roof reveal banner")
 	if "--late" in OS.get_cmdline_user_args():
 		check(not game.arena.in_break_room(game.actors[id].position), "late client starts on the arena floor")
 		check(game.roof.door_index >= 0 and game.roof._door.visible, "late client sees the already revealed door")
@@ -285,12 +289,19 @@ func client() -> void:
 	check(FileAccess.file_exists(release + ".begin"), "all clients ready before physics exercise")
 	var initial_frame: int = game.last_snapshot
 	var observed_frame := initial_frame
+	var complete_frames := 0
+	var last_arrival := Time.get_ticks_msec()
+	var worst_gap := 0
 	var end := Time.get_ticks_msec() + 10000
 	while Time.get_ticks_msec() < end:
 		await physics_frame
 		if game.last_snapshot == observed_frame:
 			continue
 		observed_frame = game.last_snapshot
+		complete_frames += 1
+		var arrival := Time.get_ticks_msec()
+		worst_gap = maxi(worst_gap, arrival - last_arrival)
+		last_arrival = arrival
 		check(roster() == stable_roster, "full roster names persist during observation")
 		var target: Dictionary = game.pickups[chair_id]._target
 		if not target.is_empty() and Time.get_ticks_msec() > end - 8500:
@@ -320,7 +331,7 @@ func client() -> void:
 		check(not shot.simulation_enabled and shot.component_id in game.Catalog.component_ids(shot.kind), "dedicated client projectiles retain component type without authority simulation")
 		check(shot.heavy == bool(game.Catalog.component(shot.kind, shot.component_id).heavy), "replicated physical weight derives from component metadata")
 	check(game.phase in ["setup", "running", "overtime"], "client remains in live match")
-	print("SNAPSHOTS %d" % (game.last_snapshot - initial_frame))
+	print("SNAPSHOTS %d complete of %d, longest observed gap %d ms" % [complete_frames, game.last_snapshot - initial_frame, worst_gap])
 	print("OBSERVED")
 	deadline = Time.get_ticks_msec() + 15000
 	while not FileAccess.file_exists(release) and Time.get_ticks_msec() < deadline:

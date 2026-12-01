@@ -88,31 +88,30 @@ func _run() -> void:
 	var held := prop("chair", Vector3(19.5, 0.05, 0))
 	var exclusions: Array[RID] = [partial.get_rid()]
 	held.begin_hold(2, exclusions)
-	check(held.visible and not held.freeze, "held body remains visible and simulated")
+	check(held.visible and held.freeze, "held body remains visible without free momentum")
 	check(partial in held.get_collision_exceptions(), "holder RID collision exclusion")
 	var target := Transform3D(Basis(Vector3.UP, 0.7), Vector3(22.5, 1, 0))
-	var start := held.global_transform
-	var force := held.drive_hold(target, 1.0 / 60.0)
-	check(held.global_transform == start and force.length() <= Pickup.HOLD_MAX_FORCE + 0.01, "spring is force limited, never teleports")
 	for i in range(120):
-		held.drive_hold(target, 1.0 / 60.0)
+		held.drive_hold(target, exclusions)
 		await ticks(1)
-	check(held.position.x < wall.position.x, "wall blocks spring-held body")
+	check(held.position.x < wall.position.x, "wall blocks held body")
 	held.end_hold()
 	check(held.holder_id == 0 and partial not in held.get_collision_exceptions(), "release removes exceptions")
 	held.reset_home(Transform3D(Basis.IDENTITY, Vector3(25, 1, 0)), Catalog.component_ids("chair"))
 	held.begin_hold(2, [])
 	var hover := held.global_transform
 	for i in range(60):
-		held.drive_hold(hover, 1.0 / 60.0)
+		held.drive_hold(hover, [])
 		await ticks(1)
 	check(held.global_position.distance_to(hover.origin) < 0.2, "hold compensates gravity")
 	var sprint := Vector3.RIGHT * RumbleActor.RUN_SPEED
 	for i in range(90):
 		await physics_frame
 		hover.origin += sprint / Engine.physics_ticks_per_second
-		held.drive_hold(hover, 1.0 / Engine.physics_ticks_per_second, sprint)
-	check(absf(held.position.x - hover.origin.x) < 0.4, "chair keeps pace with a sprinting grip")
+		held.drive_hold(hover, [])
+	check(held.global_transform.is_equal_approx(hover), "chair matches sprinting grip without lag")
+	await ticks(5)
+	check(held.global_transform.is_equal_approx(hover) and held.linear_velocity.is_zero_approx(), "stopped grip has no carrying momentum")
 	held.end_hold()
 	var client := prop("copier", Vector3(30, 4, 0), false)
 	await ticks(30)

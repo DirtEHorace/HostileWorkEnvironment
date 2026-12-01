@@ -173,6 +173,14 @@ for x in (25,70):
         d.ellipse((x-4,y-4,x+4,y+4), fill="#474844", outline="#bab5a2")
 d.text((33,42), "M-42", fill="#76766d")
 store("chair_plate", im)
+from generate_grounds import swatch
+for name in ("cast", "board", "leaves", "enamel"):
+    store(name, swatch(name).resize((96,96), Image.Resampling.NEAREST))
+im = tile("endgrain", base=(155,133,105))
+d = ImageDraw.Draw(im)
+for r in range(14, 140, 7):
+    d.ellipse((-r,40-r,r,40+r), outline="#827560")
+store("endgrain", im)
 keys = Image.new("RGB", (16*32, 5*32), "#ccc7b6")
 draw = ImageDraw.Draw(keys)
 for row, chars in enumerate(["1234567890-=[]", "QWERTYUIOP{};:", "ASDFGHJKL;'<>?",

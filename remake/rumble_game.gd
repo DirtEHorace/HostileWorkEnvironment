@@ -19,7 +19,7 @@ const MAX_MINIONS := 6
 ## Chance that an NPC employee's throw or shove actually lands on a CRT bot.
 const NPC_MINION_HIT_CHANCE := 0.5
 const MIN_ENTITIES := 5
-const SETUP_SECONDS := 5.0
+const SETUP_SECONDS := 30.0
 const PORT := 7777
 const ROUND_SECONDS := 240.0
 const BOT_NAMES := ["Pat from Payroll", "The Intern", "Reply All", "Lunch Thief", "Middle Management", "HR Representative", "Last-Minute Larry"]
@@ -600,7 +600,7 @@ func _physics_process(delta: float) -> void:
 				_release_hold(id)
 				actor.reset_at(_safe_spawn(id))
 		roof.step(delta, pilot_command)
-		_drive_holds(delta)
+		_drive_holds()
 		for shot: RumbleProjectile in projectiles.values():
 			if is_instance_valid(shot):
 				if shot.kind in Catalog.OBJECTIVE_ITEMS and roof.outside(shot.position):
@@ -620,7 +620,14 @@ func _physics_process(delta: float) -> void:
 				_send_snapshot()
 	else:
 		if actors.has(local_id):
-			actors[local_id].simulate(delta, {} if phase == "results" else input)
+			var actor: RumbleActor = actors[local_id]
+			actor.simulate(delta, {} if phase == "results" else input)
+			var held: RumblePickup = actor._rig.held_pickup
+			if is_instance_valid(held) and held.holder_id == local_id:
+				held.local_grip = true
+				var pose := _hold_pose(actor, held)
+				pose.origin += actor._view_lead
+				held.drive_hold(pose, actor.collision_rids())
 		input_clock += delta
 		if input_clock >= 1.0 / 30.0:
 			input_clock = 0.0
@@ -892,7 +899,7 @@ func _release_hold(id: int) -> void:
 		actor.set_weapon("")
 
 
-func _drive_holds(delta: float) -> void:
+func _drive_holds() -> void:
 	for id: int in held_bodies.keys():
 		var actor: RumbleActor = actors.get(id)
 		var prop: RumblePickup = pickups.get(int(held_bodies[id]))
@@ -903,10 +910,8 @@ func _drive_holds(delta: float) -> void:
 			_release_hold(id)
 			_action_notice(id, "Grip lost. The object was caught on the office.")
 			continue
-		var force := prop.drive_hold(_hold_pose(actor, prop), delta, actor.velocity)
+		prop.drive_hold(_hold_pose(actor, prop), actor.collision_rids())
 		prop.set_component_highlight(prop.remaining_parts[0], charge_starts.has(id))
-		# Equal-direction reaction is limited so a stuck cabinet cannot launch its holder.
-		actor._rig.bodies[0].apply_central_force((-Vector3(force.x, 0.0, force.z) * 0.12).limit_length(180.0))
 		if actor.remaining_parts != prop.remaining_parts:
 			actor.set_weapon(prop.kind, prop.remaining_parts)
 
@@ -1488,7 +1493,15 @@ func initial_state(state: Dictionary) -> void:
 func _send_snapshot() -> void:
 	# Keep UDP datagrams below the MTU. A lost partial frame never blocks the next.
 	snapshot_serial += 1
-	var encoded := var_to_bytes(_snapshot(true))
+	var state := _snapshot(true)
+	for actor: Dictionary in state.actors:
+		actor.rig = Actor.ActiveRagdoll.pack_pose(actor.rig)
+	var supplies: Array = state.supplies
+	state.supplies = []
+	var recipients := _connected_recipients()
+	for offset in range(0, supplies.size(), 8):
+		_send_supply_batch(supplies.slice(offset, offset + 8), recipients)
+	var encoded := var_to_bytes(state)
 	set_meta("snapshot_decoded_bytes", encoded.size())
 	if encoded.size() > 262144:
 		push_error("Physics snapshot exceeds decoded frame budget: %d / 262144 bytes" % encoded.size())
@@ -1500,11 +1513,32 @@ func _send_snapshot() -> void:
 	if count < 1 or count > 64:
 		push_error("Physics snapshot exceeds fragment budget: %d / 64 fragments, %d bytes" % [count, packet.size()])
 		return
-	var recipients := _connected_recipients()
 	for index in count:
 		var fragment := packet.slice(index * 960, (index + 1) * 960)
 		for id in recipients:
 			world_snapshot.rpc_id(id, snapshot_serial, index, count, fragment)
+
+
+# Each furniture datagram stands alone: a missing chair cannot stall actors.
+func _send_supply_batch(items: Array, recipients: PackedInt32Array) -> void:
+	var packet := var_to_bytes(items).compress(FileAccess.COMPRESSION_DEFLATE)
+	if packet.size() > 960 and items.size() > 1:
+		var mid := items.size() >> 1
+		_send_supply_batch(items.slice(0, mid), recipients)
+		_send_supply_batch(items.slice(mid), recipients)
+		return
+	for id in recipients:
+		supply_batch.rpc_id(id, round_number, snapshot_serial, packet)
+
+
+@rpc("authority", "call_remote", "unreliable", 3)
+func supply_batch(round_id: int, frame: int, packet: PackedByteArray) -> void:
+	if connecting or phase == "lobby" or round_id != round_number or packet.is_empty() or packet.size() > 4096:
+		return
+	var decoded := packet.decompress_dynamic(16384, FileAccess.COMPRESSION_DEFLATE)
+	var items: Variant = bytes_to_var(decoded) if not decoded.is_empty() else null
+	if items is Array:
+		_apply_supplies(items, frame, false)
 
 
 @rpc("authority", "call_remote", "unreliable", 3)
@@ -1570,7 +1604,8 @@ func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
 		if not actor.is_local:
 			actor.aim_yaw = data.y
 			actor.aim_pitch = data.a
-		actor.apply_physics(data.rig, force_snap or fresh or new_round or revived or warped)
+		var rig: Array = Actor.ActiveRagdoll.unpack_pose(data.rig) if data.rig is PackedByteArray else data.rig
+		actor.apply_physics(rig, force_snap or fresh or new_round or revived or warped)
 		actor.health = data.hp
 		actor.motor_enabled = float(data.hp) > 0.0
 		actor.score = data.s
@@ -1640,9 +1675,22 @@ func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
 		prop.support_id = int(data.support)
 		prop.set_available(bool(data.available))
 		prop.apply_physics(data, force_snap or fresh or new_round or changed)
-	for data: Dictionary in state.supplies:
+	_apply_supplies(state.supplies, int(state.frame), force_snap or new_round)
+	for prop: RumblePickup in pickups.values():
+		if prop.dynamic_drop:
+			if prop.pickup_id not in drop_ids:
+				_remove_drop(prop.pickup_id)
+	for actor: RumbleActor in actors.values():
+		actor._rig.held_pickup = pickups.get(int(held_bodies.get(actor.actor_id, -1)))
+		if actor.is_local and actor._rig.held_pickup:
+			actor._rig.held_pickup.local_grip = true
+
+
+func _apply_supplies(items: Array, frame: int, snap: bool) -> void:
+	for data: Dictionary in items:
 		var prop: RumblePickup = pickups.get(int(data.id))
-		if prop:
+		if prop and (snap or frame > int(prop.get_meta("supply_frame", -1))):
+			prop.set_meta("supply_frame", frame)
 			prop.simulation_enabled = false
 			prop.support_id = int(data.support)
 			prop.holder_id = int(data.holder)
@@ -1652,10 +1700,4 @@ func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
 				prop.set_parts(PackedStringArray(data.parts))
 			if prop.available != bool(data.available):
 				prop.set_available(bool(data.available))
-			prop.apply_physics(data, force_snap or new_round or changed or restored)
-	for prop: RumblePickup in pickups.values():
-		if prop.dynamic_drop:
-			if prop.pickup_id not in drop_ids:
-				_remove_drop(prop.pickup_id)
-	for actor: RumbleActor in actors.values():
-		actor._rig.held_pickup = pickups.get(int(held_bodies.get(actor.actor_id, -1)))
+			prop.apply_physics(data, snap or changed or restored)

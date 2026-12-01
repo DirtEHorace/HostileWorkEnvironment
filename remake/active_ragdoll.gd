@@ -179,6 +179,49 @@ func capture() -> Array:
 	return result
 
 
+# Moving limbs dominate the frequent player packet. Positions retain full
+# precision; unit quaternions and velocities need only half floats on replicas.
+const WIRE_LIMB_BYTES := 33
+
+
+static func pack_pose(states: Array) -> PackedByteArray:
+	var packet := PackedByteArray()
+	packet.resize(states.size() * WIRE_LIMB_BYTES)
+	var offset := 0
+	for limb: Array in states:
+		var pose: Transform3D = limb[0]
+		var rot := pose.basis.orthonormalized().get_rotation_quaternion()
+		for axis in 3:
+			packet.encode_float(offset + axis * 4, pose.origin[axis])
+		packet.encode_half(offset + 12, rot.x)
+		packet.encode_half(offset + 14, rot.y)
+		packet.encode_half(offset + 16, rot.z)
+		packet.encode_half(offset + 18, rot.w)
+		for axis in 3:
+			packet.encode_half(offset + 20 + axis * 2, clampf(limb[1][axis], -65504.0, 65504.0))
+			packet.encode_half(offset + 26 + axis * 2, clampf(limb[2][axis], -65504.0, 65504.0))
+		packet[offset + 32] = int(limb[3])
+		offset += WIRE_LIMB_BYTES
+	return packet
+
+
+static func unpack_pose(packet: PackedByteArray) -> Array:
+	var states := []
+	if packet.size() != 11 * WIRE_LIMB_BYTES:
+		return states
+	for offset in range(0, packet.size(), WIRE_LIMB_BYTES):
+		var origin := Vector3.ZERO
+		var rot := Quaternion(packet.decode_half(offset + 12), packet.decode_half(offset + 14), packet.decode_half(offset + 16), packet.decode_half(offset + 18))
+		var linear := Vector3.ZERO
+		var angular := Vector3.ZERO
+		for axis in 3:
+			origin[axis] = packet.decode_float(offset + axis * 4)
+			linear[axis] = packet.decode_half(offset + 20 + axis * 2)
+			angular[axis] = packet.decode_half(offset + 26 + axis * 2)
+		states.append([Transform3D(Basis(rot.normalized()), origin), linear, angular, packet[offset + 32] != 0])
+	return states
+
+
 func receive(states: Array, snap: bool) -> void:
 	if states.size() != bodies.size():
 		return

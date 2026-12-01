@@ -24,7 +24,7 @@ The 29 catalog kinds are authored component assemblies. Each successful throw re
 | Rule | Implemented Value |
 | --- | --- |
 | Mode | Timed free-for-all, up to eight humans/bots combined |
-| Setup | First 5 seconds of regulation: all arrivals stage in the locked break room; the door then opens |
+| Setup | First 30 seconds of regulation: all arrivals stage in the locked break room; the door then opens |
 | Regulation | 240 seconds including setup |
 | Score | 1 point per KO; deaths tracked separately |
 | Overtime | Up to 30 seconds when the top score is tied and positive |
@@ -67,7 +67,7 @@ Counter opens a 0.24-second facing-dependent window with a 1.1-second cooldown. 
 
 ## Pickups And Drops
 
-`E` grabs an available, unheld pickup within 3.4 metres of a reachable point, with server distance and architecture/furniture line-of-sight checks. The actual same world body remains collidable and full-size while held: a spring capped at 2400 N and angular PD torque capped at 650 Nm drive it toward the grip. There is no fake scaled held-object substitute. Holder-limb collision exceptions apply to the assembly and articulated children and are removed on release. The grip can be lost when the object gets caught too far away.
+`E` grabs an available, unheld pickup within 3.4 metres of a reachable point, with server distance and architecture/furniture line-of-sight checks. The full-size assembly freezes in the grip, sweeps against obstacles, and resumes free physics on release. The holder previews that same grip locally. Holder-limb collision exceptions apply to the assembly and articulated children and are removed on release. The grip can be lost when the object gets caught too far away.
 
 Dropping releases the body in place with its pose, motion, and remaining components intact; there is no floor-placement transaction. A validated swap releases the old body and holds the target. `E` can also recover an unarmed projectile within 3.4 metres with architecture line of sight, converting it to a one-component physical pickup at the same geometry pose with linear/angular velocity retained. Launch collision exceptions cover the thrower's limbs and remaining assembly, and expire after both 0.3 seconds and sufficient separation.
 
@@ -97,9 +97,9 @@ Players can jump off the roof to fight on bounded grounds and walk back into the
 
 ## Authority And Network
 
-ENet direct-IP sessions use UDP 7777 by default. All eight slots are available to remote players; the dedicated server has no player of its own. Registration checks remake protocol **6** and times out unregistered connections after twelve seconds. A reliable initial baseline includes actor rigs, held-body IDs, component inventories, projectiles, original/runtime furniture, roof access, helicopter state, and exterior breaches. A server disconnect returns clients to the lobby.
+ENet direct-IP sessions use UDP 7777 by default. All eight slots are available to remote players; the dedicated server has no player of its own. Registration checks protocol **9** and times out unregistered connections after twelve seconds. A reliable initial baseline includes actor rigs, held-body IDs, component inventories, projectiles, original/runtime furniture, roof access, gunship flight, and exterior breaches. A server disconnect returns clients to the lobby.
 
-The server owns all rigid-body simulation, bot decisions, charge timing, holds, contacts, damage, scoring, respawns, phases, and restocks. Clients submit bounded movement/aim commands at approximately 30 Hz and reliable action requests. Full world snapshots target 20 Hz, DEFLATE-compressed with a 262144-byte decoded budget and at most 64 fragments of 960 bytes each on unreliable channel 3. Oversized frames are rejected; frame ordering and stale incomplete-frame cleanup bound assembly.
+The server owns all rigid-body simulation, bot decisions, charge timing, holds, contacts, damage, scoring, respawns, phases, and restocks. Clients submit bounded movement/aim commands at approximately 30 Hz and reliable action requests. After the reliable join baseline, player and combat snapshots target 20 Hz on unreliable channel 3 (DEFLATE, 262144-byte decoded budget, up to 64 fragments of 960 bytes). Authored furniture travels in independent compressed batches; clients discard stale updates per item. Losing a furniture batch no longer delays player movement.
 
 Clients are frozen physics replicas: they interpolate body transforms including orientation and copy authoritative linear/angular velocity and sleep state, including articulated furniture children. Initial baselines, new bodies, respawns, and resets can snap. Local aim responds immediately. The first-person camera previews up to 0.4 m of unobstructed horizontal movement and settles back to the replicated head when input stops. This affects only the view; the server still determines movement, collisions, and hits.
 
@@ -118,7 +118,7 @@ remake/
   rumble_bot.gd                 Bot decisions and navigation/combat behavior
   weapon_catalog.gd            Component recipes, models, and per-piece stats/bounds
   roof_access.gd               Roof objectives, helicopter, missiles, and wreckage
-  rumble_pickup.gd              Compound rigid furniture, joints, spring holds, state
+  rumble_pickup.gd              Compound rigid furniture, joints, collision-tested grips, state
   rumble_projectile.gd          CCD rigid pieces, contact delivery, disarming, debris
   rumble_effects.gd             Cosmetic combat effects
   rumble_ui.gd                  Lobby, HUD, standings, recap

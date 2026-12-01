@@ -66,7 +66,7 @@ func acquire(kind: String) -> Node3D:
 			await wait_real(0.15)
 			game.perform_action(1, "pickup", {"id": prop.pickup_id})
 			if game.held_bodies.get(1, -1) == prop.pickup_id:
-				check(prop.holder_id == 1 and not prop.freeze, "actual " + kind + " body held and simulated")
+				check(prop.holder_id == 1 and prop.freeze, "actual " + kind + " body fixed in grip")
 				await wait_real(3.0)
 				check(not actor._world_carry.visible and not actor._view_carry.visible, "no fake duplicate " + kind)
 				print("PHYSICS HOLD ", kind, " actor=", actor.global_position, " prop=", prop.global_position, " camera=", actor.camera.global_position)

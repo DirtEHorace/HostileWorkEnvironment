@@ -29,6 +29,10 @@ func run() -> void:
 		rig[i][1] = Vector3(i, -i, i * 0.5)
 		rig[i][2] = Vector3(i * 0.2, 0, -i * 0.3)
 		rig[i][3] = i % 2 == 0
+	var decoded := Actor.ActiveRagdoll.unpack_pose(Actor.ActiveRagdoll.pack_pose(rig))
+	for i in rig.size():
+		check(decoded[i][0].origin == rig[i][0].origin and decoded[i][0].basis.get_rotation_quaternion().angle_to(rig[i][0].basis.get_rotation_quaternion()) < 0.002, "wire limb pose precision")
+		check(decoded[i][1].distance_to(rig[i][1]) < 0.005 and decoded[i][2].distance_to(rig[i][2]) < 0.005 and decoded[i][3] == rig[i][3], "wire limb motion precision")
 	client.apply_physics(rig, true)
 	check_rig(client.capture_physics(), rig)
 	# Withhold snapshots for half a second. Input should move only the view,
