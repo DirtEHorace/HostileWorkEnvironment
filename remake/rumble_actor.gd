@@ -26,12 +26,13 @@ var aim_yaw: float = 0.0
 var aim_pitch: float = 0.0
 var camera: Camera3D
 var motor_enabled: bool = true
+var piloting := false
 var simulation_enabled: bool = true:
 	set(value):
 		simulation_enabled = value
 		_simulation_explicit = true
 		if is_instance_valid(_rig):
-			_rig.set_authoritative(value)
+			_rig.set_authoritative(value and not piloting)
 var velocity: Vector3:
 	get:
 		return _rig.bodies[0].linear_velocity if is_instance_valid(_rig) else Vector3.ZERO
@@ -126,7 +127,7 @@ func _physics_process(delta: float) -> void:
 		if brace:
 			wish *= 0.45
 		var jump: bool = _motor_input.get("jump", false)
-		_rig.step(delta, wish, aim_yaw, jump and not _jump_held, motor_enabled and health > 0.0 and dead_until <= Time.get_ticks_msec() * 0.001, brace)
+		_rig.step(delta, wish, aim_yaw, jump and not _jump_held, not piloting and motor_enabled and health > 0.0 and dead_until <= Time.get_ticks_msec() * 0.001, brace)
 		_jump_held = jump
 	else:
 		# Replica floor queries serve UI/bots only; no client forces or integration.
@@ -176,6 +177,18 @@ func apply_physics(states: Array, snap: bool = false) -> void:
 		_rig.receive(states, snap)
 		if snap:
 			_sync_root()
+			_camera_position = _rig.bodies[2].global_position + Vector3.UP * 0.05
+			camera.global_position = _camera_position
+
+
+func set_piloting(value: bool) -> void:
+	if piloting == value:
+		return
+	piloting = value
+	_rig.set_authoritative(simulation_enabled and not value)
+	for body in _rig.bodies:
+		body.collision_layer = 0 if value else 2
+		body.collision_mask = 0 if value else 1 | 2 | 4 | 8 | 16
 
 
 func get_aim_direction() -> Vector3:
@@ -391,15 +404,15 @@ func _process(delta: float) -> void:
 
 func _update_visibility() -> void:
 	var alive := health > 0.0 and dead_until <= Time.get_ticks_msec() * 0.001
-	_avatar.visible = not is_local or not alive
+	_avatar.visible = not piloting and (not is_local or not alive)
 	for body: RigidBody3D in _rig.bodies:
 		for child: Node in body.get_children():
 			if child is Node3D and not child is CollisionShape3D:
-				child.visible = not is_local or not alive
-	_view.visible = alive and is_local
+				child.visible = not piloting and (not is_local or not alive)
+	_view.visible = alive and is_local and not piloting
 	_world_carry.visible = alive and not is_local and not bool(get_meta("physical_hold", false))
 	_view_carry.visible = alive and not bool(get_meta("physical_hold", false))
-	_nameplate.visible = alive and not is_local
+	_nameplate.visible = alive and not is_local and not piloting
 	_nameplate.text = nickname
 	_protection_ring.visible = alive and protected_until > Time.get_ticks_msec() * 0.001
 	# The same collidable rig remains visible during KO; main owns respawn timing.

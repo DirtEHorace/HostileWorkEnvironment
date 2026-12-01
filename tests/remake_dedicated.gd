@@ -10,9 +10,9 @@ var release := ""
 
 
 func physics_checks(authoritative: bool) -> void:
-	check(game.PROTOCOL == 5, "PROTOCOL5 physics contract")
+	check(game.PROTOCOL == 6, "Roof Access protocol")
 	var state: Dictionary = game._snapshot()
-	check(state.frame is int and state.supplies.size() == 277, "frame and 277 non-dynamic supplies")
+	check(state.frame is int and state.supplies.size() == 285, "frame and 285 non-dynamic supplies")
 	for data: Dictionary in state.actors:
 		var actor = game.actors[int(data.id)]
 		check(actor is Node3D and not actor is PhysicsBody3D, "actor root is Node3D, not a fake physics body")
@@ -152,6 +152,11 @@ func server() -> void:
 				var victim = game.actors[joined[0]]
 				game.phase = "running"
 				game.remaining = 60.0
+				game.active_round_play = 120.0
+				game.roof.step(0.0)
+				game.roof.breached.append(0)
+				game.arena.set_breaches(game.roof.breached)
+				game.roof.health = 0.0
 				victim.reset_at(Vector3(5, 0.1, 9))
 				victim.protected_until = 0.0
 				victim.counter_until = game._now() + 0.75
@@ -284,6 +289,10 @@ func client() -> void:
 	check(game.last_snapshot > initial_frame + 10, "snapshots continue during ten-second observation")
 	check(saw_ko and saw_revive and saw_counter, "client lifecycle KO=%s revive=%s counter=%s" % [saw_ko, saw_revive, saw_counter])
 	check(saw_motion and saw_tilt, "selected chair snapshot motion=%s tilt=%s" % [saw_motion, saw_tilt])
+	check(game.roof.door_index >= 0 and game.roof._door.visible, "Server-selected door replicated")
+	check(game.roof.health == 0.0 and not game.roof.get_node("Helicopter").visible, "Helicopter destruction replicated")
+	check(not game.arena.exterior_panels[0].visible and game.arena.exterior_panels[0].collision_layer == 0,
+		"Wall breach removes the replicated mesh and collision")
 	physics_checks(false)
 	print("PHYSICS CLEAN chair=%d victim=%d" % [chair_id, victim_id])
 	for shot in game.projectiles.values():

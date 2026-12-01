@@ -5,7 +5,11 @@ extends RefCounted
 
 const KINDS := ["chair", "keyboard", "monitor", "cushion", "extinguisher", "copier",
 	"toilet", "desk", "table", "cabinet", "couch", "plant", "bin", "lamp", "whiteboard",
-	"water_cooler", "coffee_machine", "microwave", "fridge", "sink", "dispenser", "phone", "server_rack"]
+	"water_cooler", "coffee_machine", "microwave", "fridge", "sink", "dispenser", "phone", "server_rack",
+	"shrub", "fence_board", "garden_rock", "helicopter_key", "cuck_chair", "helicopter_wreck"]
+const OBJECTIVE_ITEMS := ["helicopter_key", "cuck_chair"]
+const OBJECTIVE_GLOW := Color.WHITE
+const OBJECTIVE_GLOW_ENERGY := 3.5
 const DARK := Color("273438")
 const STEEL := Color("7e9294")
 const PAPER := Color("f4efdb")
@@ -286,7 +290,7 @@ static func make_component_model(kind: String, id: String, centered: bool = true
 	var center: Vector3 = data.bounds.get_center() if centered else Vector3.ZERO
 	for index in entry.geometry.size():
 		var descriptor: Dictionary = entry.geometry[index]
-		var art := OfficeArt.finish(kind, id, data.material, descriptor, index)
+		var art := descriptor if kind == "helicopter_key" else OfficeArt.finish(kind, id, data.material, descriptor, index)
 		var mesh := MeshInstance3D.new()
 		mesh.name = descriptor.name
 		mesh.mesh = art.mesh
@@ -318,6 +322,59 @@ static func _build_recipe(kind: String) -> Dictionary:
 	var material := "plastic"
 	var parts: Array = []
 	match kind:
+		"helicopter_key":
+			title = "Helicopter Key"
+			paint = OBJECTIVE_GLOW
+			material = "metal"
+			parts.append(_part("key", title, material, 0.24, [
+				_torus("Bow", Vector3(-0.12, 0.06, 0), Vector3(0.17, 0.046, 0.17), paint),
+				_b("Blade", Vector3(0.045, 0.06, 0), Vector3(0.22, 0.044, 0.058), paint),
+				_b("Tooth", Vector3(0.12, 0.06, 0.042), Vector3(0.056, 0.042, 0.055), paint),
+				_b("Notch", Vector3(0.018, 0.06, 0.037), Vector3(0.031, 0.04, 0.043), paint)]))
+		"cuck_chair":
+			title = "Cuck Chair"
+			paint = Color("ad613c")
+			material = "wood"
+			var frame := _legs(0.54, 0.55, 0.42, 0.075, paint)
+			frame.append_array([
+				_b("Seat", Vector3(0, 0.43, 0), Vector3(0.60, 0.11, 0.62), Color("e7bb77")),
+				_b("Backrest", Vector3(0, 0.75, 0.28), Vector3(0.58, 0.55, 0.11), paint),
+				_b("BackCushion", Vector3(0, 0.77, 0.21), Vector3(0.48, 0.38, 0.08), Color("924a58"))])
+			parts.append(_part("whole_chair", title, material, 6.0, frame))
+		"shrub":
+			title = "Boxwood Shrub"
+			paint = Color("638242")
+			material = "wood"
+			parts.append(_part("shrub", title, material, 4.2, [
+				_s("Crown", Vector3(0, 0.48, 0), Vector3(0.78, 0.75, 0.68), paint),
+				_s("Leaves", Vector3(0.24, 0.43, 0.03), Vector3(0.45, 0.53, 0.52), Color("78994e")),
+				_c("RootBall", Vector3(0, 0.12, 0), 0.25, 0.24, Color("735845"))]))
+		"fence_board":
+			title = "Loose Fence Board"
+			paint = Color("a6875d")
+			material = "wood"
+			parts.append(_part("board", title, material, 2.4, [
+				_b("Slat", Vector3(0, 0.055, 0), Vector3(0.24, 0.11, 1.18), paint)]))
+		"garden_rock":
+			title = "Landscaping Stone"
+			paint = Color("899389")
+			material = "stone"
+			parts.append(_part("stone", title, material, 4.8, [
+				_s("Stone", Vector3(0, 0.25, 0), Vector3(0.65, 0.5, 0.52), paint)]))
+		"helicopter_wreck":
+			title = "Helicopter Wreckage"
+			paint = Color("e98a49")
+			material = "metal"
+			parts.append(_part("rotor_blade", "Rotor Blade", material, 8.0, [
+				_b("Blade", Vector3(0, 0, -0.19), Vector3(0.22, 0.09, 1.65), DARK),
+				_b("Mount", Vector3(0, 0, 0.67), Vector3(0.30, 0.12, 0.24), STEEL)]))
+			parts.append(_part("landing_skid", "Landing Skid", material, 6.0, [
+				_b("Runner", Vector3(0, -0.12, 0), Vector3(0.16, 0.16, 1.54), DARK),
+				_b("Strut", Vector3(0, 0.106, 0.40), Vector3(0.13, 0.41, 0.15), STEEL),
+				_b("BentTip", Vector3(0, -0.03, -0.75), Vector3(0.15, 0.28, 0.18), DARK, Vector3(-0.46, 0, 0))]))
+			parts.append(_part("cowling", "Cowling Panel", material, 11.0, [
+				_b("Panel", Vector3.ZERO, Vector3(0.88, 0.14, 0.76), paint),
+				_b("Seam", Vector3(0.29, 0.06, 0), Vector3(0.10, 0.07, 0.71), DARK)]))
 		"chair":
 			title = "Executive Chair"
 			paint = Color("596575")
@@ -708,6 +765,11 @@ static func _finish(title: String, color: Color, material: String, parts: Array)
 			"recovery": clampf(0.28 + sqrt(mass) * 0.095, 0.28, 0.85),
 			"material": part.material, "throw_scale": 1.0,
 			"heavy": mass >= 5.0 or extent >= 0.85, "special": part.special, "mass": mass}
+		if title == "Helicopter Key":
+			data.damage = 1.5
+		elif title == "Cuck Chair":
+			data.damage = 100.0
+			data.speed = 29.0
 		data.make_read_only()
 		part.geometry.make_read_only()
 		var entry := {"spec": data, "geometry": part.geometry}
@@ -794,7 +856,7 @@ static func _geometry(type: String, label: String, position: Vector3, size: Vect
 				sphere.radius = 0.5
 				sphere.height = 1.0
 				sphere.radial_segments = 20
-				sphere.rings = 10
+				sphere.rings = 11 # Include the equator used by the convex hull.
 				mesh = sphere
 			"torus":
 				var torus := TorusMesh.new()
@@ -809,6 +871,10 @@ static func _geometry(type: String, label: String, position: Vector3, size: Vect
 		surface.albedo_color = color
 		surface.metallic = 0.65 if color == STEEL else 0.0
 		surface.roughness = 0.38 if color == STEEL else 0.78
+		if color == OBJECTIVE_GLOW:
+			surface.emission_enabled = true
+			surface.emission = OBJECTIVE_GLOW
+			surface.emission_energy_multiplier = OBJECTIVE_GLOW_ENERGY
 		_materials[color] = surface
 	var basis := Basis.from_euler(rotation)
 	if type == "sphere":

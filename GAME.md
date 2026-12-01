@@ -11,7 +11,7 @@ This document describes the current `res://remake/Rumble.tscn` implementation, n
 5. Counter an incoming projectile or shove at close range, then score KOs and rearm.
 6. Respawn after a KO, review the standings, and continue into the next round automatically.
 
-The 23 catalog kinds are authored component assemblies. Each successful throw removes exactly the next component in recipe order from the physical assembly. A component may contain several meshes, such as a chair arm plus its support. Remaining component IDs, not an independent ammo counter, define inventory, geometry, collision, and replicated state. The actor/pickup `ammo` name is a getter-only alias for `remaining_parts.size()`. Fired pieces remain physical debris and can be recovered once disarmed.
+The 29 catalog kinds are authored component assemblies. Each successful throw removes exactly the next component in recipe order from the physical assembly. A component may contain several meshes, such as a chair arm plus its support. Remaining component IDs, not an independent ammo counter, define inventory, geometry, collision, and replicated state. The actor/pickup `ammo` name is a getter-only alias for `remaining_parts.size()`. Fired pieces remain physical debris and can be recovered once disarmed.
 
 ## Physical Players
 
@@ -67,7 +67,7 @@ Counter opens a 0.24-second facing-dependent window with a 1.1-second cooldown. 
 
 Dropping releases the body in place with its pose, motion, and remaining components intact; there is no floor-placement transaction. A validated swap releases the old body and holds the target. `E` can also recover an unarmed projectile within 3.4 metres with architecture line of sight, converting it to a one-component physical pickup at the same geometry pose with linear/angular velocity retained. Launch collision exceptions cover the thrower's limbs and remaining assembly, and expire after both 0.3 seconds and sufficient separation.
 
-All 277 originals begin under live gravity and can sleep, plus one runtime physical starter chair per actor when capacity permits. Pickups have compound shapes and authored mass distribution/materials, with assembly mass capped at 80 kg. Constructed articulation is one child per eligible assembly: limited hinges for toilet `seat_lid`, copier `scanner_lid`, and fridge/cabinet `door_0`; a 0-0.20-metre `SliderJoint3D` for desk `drawer_0` with rotation locked; and a free vertical-axis hinge swivel for chair `base`. Other doors/drawers remain compound root geometry, not independently jointed parts. Removing support wakes linked contents to fall physically, rather than teleporting them to a lower support.
+All 285 original office and grounds pickups begin under live gravity and can sleep, plus one runtime physical starter chair per actor when capacity permits. Pickups have compound shapes and authored mass distribution/materials, with assembly mass capped at 80 kg. Constructed articulation is one child per eligible assembly: limited hinges for toilet `seat_lid`, copier `scanner_lid`, and fridge/cabinet `door_0`; a 0-0.20-metre `SliderJoint3D` for desk `drawer_0` with rotation locked; and a free vertical-axis hinge swivel for chair `base`. Other doors/drawers remain compound root geometry, not independently jointed parts. Removing support wakes linked contents to fall physically, rather than teleporting them to a lower support.
 
 The 32-runtime-pickup budget includes held starters and recovered pieces, not just dropped items. Unheld runtime pickups expire once sleeping and past a 60-second deadline; release refreshes that deadline. Capacity reclamation can remove an unheld sleeper at least five metres from every actor. A full budget can block debris recovery or a new starter, not an ordinary in-place drop. Explicit `dynamic_drop` state separates runtime pickups from originals in `drops` and `supplies` snapshots.
 
@@ -75,7 +75,7 @@ Empty originals become unavailable and schedule a return after eighteen seconds.
 
 ## Arena And Bots
 
-The procedural office has two floors separated by 3.6 metres, two staircase routes, eight spawn points, and 277 authored pickups spanning all 23 catalog kinds. Furnishings include 24 desks, 25 monitors and 25 keyboards, 13 tables, four copiers, and two server racks. Eight department offices, central workstations, four conference rooms, break/idea rooms, reception, and the upper lounge have distinct furniture and presentation details: charts, posters, acoustic ceiling strips, sockets, appliances, and seating.
+The procedural office has two floors separated by 3.6 metres, two interior staircase routes, eight spawn points, and 277 authored office pickups. The grounds add eight shrub, fence board, and landscaping stone pickups. Furnishings include 24 desks, 25 monitors and 25 keyboards, 13 tables, four copiers, and two server racks. Eight department offices, central workstations, four conference rooms, break/idea rooms, reception, and the upper lounge have distinct furniture and presentation details: charts, posters, acoustic ceiling strips, sockets, appliances, and seating.
 
 Both restroom areas are furnished rooms: six toilets total, four restroom sinks plus two break-room sinks, pickupable dispensers/bins, tiled floors and wall bands, numbered stalls, installed paper outlets, and framed mirror art. Mirrors are decorative geometry, not live reflections. Cream, petrol, mint, and orange geometry and paper-like UI form the presentation, with Forward+ SSAO and batched contact-shadow art. Loose desks and fixtures remain physical when collected; the shell, floors, stairs, installed counters, partitions, and decoration remain fixed.
 
@@ -83,9 +83,17 @@ Both restroom areas are furnished rooms: six toilets total, four restroom sinks 
 
 The first human starts the clock. Bots fill the roster to five and yield slots as humans join; there are no bots with five or more humans. Once setup ends, new arrivals and respawns go to the main floor. The break room remains damage-free. When the last human leaves, the server clears the match and waits for the next human.
 
+### Roof Access
+
+After 120 seconds of active play, one emissive white door and one matching key appear indoors. The door can surface on floors, ceilings, stairs, cubicle panels, interior hallways, or shell walls. Interacting takes an employee to a three-flight stairwell with a return door and roof landing. The office key blocks other pickups and can be thrown for 1.5 damage once per throw, then recovered. It drops on KO or disconnect; a lost key returns indoors.
+
+The key unlocks the helicopter for the round. A pilot lifts to a fixed hover and can fire a missile every 3.2 seconds. Direct and clear blast hits one-shot damageable opponents. Missiles that strike an exterior panel remove both its art and collision. Armed thrown items damage the 150-HP airframe. The one-piece Cuck Chair spawns by a random tree, facing the building, when the first employee enters the door; its hit KOs an opponent or destroys the helicopter outright. Destroyed helicopters do not return until the next round. An airborne crash scatters a physical rotor blade, landing skid, and cowling panel that can be picked up and thrown.
+
+Players can jump off the roof to fight on bounded grounds and walk back into the building via the main entrance, reception lobby, and stairs. Bots can route between the office and grounds; the helicopter objective is player-operated.
+
 ## Authority And Network
 
-ENet direct-IP sessions use UDP 7777 by default. All eight slots are available to remote players; the dedicated server has no player of its own. Registration checks remake protocol **5** and times out unregistered connections after twelve seconds. A reliable initial baseline includes actor rigs, held-body IDs, component inventories, projectiles, and original/runtime furniture state. A server disconnect returns clients to the lobby.
+ENet direct-IP sessions use UDP 7777 by default. All eight slots are available to remote players; the dedicated server has no player of its own. Registration checks remake protocol **6** and times out unregistered connections after twelve seconds. A reliable initial baseline includes actor rigs, held-body IDs, component inventories, projectiles, original/runtime furniture, roof access, helicopter state, and exterior breaches. A server disconnect returns clients to the lobby.
 
 The server owns all rigid-body simulation, bot decisions, charge timing, holds, contacts, damage, scoring, respawns, phases, and restocks. Clients submit bounded movement/aim commands at approximately 30 Hz and reliable action requests. Full world snapshots target 20 Hz, DEFLATE-compressed with a 262144-byte decoded budget and at most 64 fragments of 960 bytes each on unreliable channel 3. Oversized frames are rejected; frame ordering and stale incomplete-frame cleanup bound assembly.
 
@@ -104,7 +112,8 @@ remake/
   rumble_actor.gd               Movement, actor presentation, held weapon, feedback
   active_ragdoll.gd             Eleven rigid limbs, limited joints, force/PD motors
   rumble_bot.gd                 Bot decisions and navigation/combat behavior
-  weapon_catalog.gd            23 component recipes, models, per-piece stats/bounds
+  weapon_catalog.gd            Component recipes, models, and per-piece stats/bounds
+  roof_access.gd               Roof objectives, helicopter, missiles, and wreckage
   rumble_pickup.gd              Compound rigid furniture, joints, spring holds, state
   rumble_projectile.gd          CCD rigid pieces, contact delivery, disarming, debris
   rumble_effects.gd             Cosmetic combat effects

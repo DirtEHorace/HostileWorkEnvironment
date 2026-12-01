@@ -87,7 +87,7 @@ func think(delta: float, actor: RumbleActor, game: Node3D) -> Dictionary:
 		if not armed:
 			best = INF
 			for pickup: RumblePickup in game.pickups.values():
-				if not is_instance_valid(pickup) or not pickup.available or pickup.holder_id != 0 or pickup.remaining_parts.is_empty():
+				if not is_instance_valid(pickup) or not pickup.available or pickup.holder_id != 0 or pickup.remaining_parts.is_empty() or pickup.kind == "helicopter_key":
 					continue
 				if float(_unreachable.get(pickup.pickup_id, 0.0)) > now:
 					continue
@@ -120,7 +120,7 @@ func think(delta: float, actor: RumbleActor, game: Node3D) -> Dictionary:
 			# Tabletop origins and tall bounds must not select an upstairs graph node.
 			var local_goal: Vector3 = game.arena.to_local(goal)
 			var base_height: float = game.arena.to_local(pickup.global_position).y
-			local_goal.y = floorf((base_height + 0.1) / game.arena.SECOND_FLOOR_Y) * game.arena.SECOND_FLOOR_Y
+			local_goal.y = game.arena.GROUNDS_Y if base_height < -0.6 else floorf((base_height + 0.1) / game.arena.SECOND_FLOOR_Y) * game.arena.SECOND_FLOOR_Y
 			goal = game.arena.to_global(local_goal)
 	elif has_enemy:
 		goal = enemy.global_position
@@ -180,7 +180,7 @@ func think(delta: float, actor: RumbleActor, game: Node3D) -> Dictionary:
 			move = Vector3.ZERO
 	if not armed and now >= _pickup_at:
 		for nearby: RumblePickup in game.pickups.values():
-			if not is_instance_valid(nearby) or not nearby.available or nearby.holder_id != 0 or nearby.remaining_parts.is_empty():
+			if not is_instance_valid(nearby) or not nearby.available or nearby.holder_id != 0 or nearby.remaining_parts.is_empty() or nearby.kind == "helicopter_key":
 				continue
 			if float(_unreachable.get(nearby.pickup_id, 0.0)) > now:
 				continue
@@ -196,8 +196,8 @@ func think(delta: float, actor: RumbleActor, game: Node3D) -> Dictionary:
 				break
 		if actor.remaining_parts.is_empty() and now >= _pickup_at:
 			for id: int in game.projectiles:
-				var piece: RigidBody3D = game.projectiles[id] as RigidBody3D
-				if not is_instance_valid(piece) or bool(piece.get("armed")) or not piece.sleeping:
+				var piece: RumbleProjectile = game.projectiles[id]
+				if not is_instance_valid(piece) or piece.armed or not piece.sleeping or piece.kind == "helicopter_key":
 					continue
 				if eye.distance_to(piece.global_position) <= 2.2 and _visible(actor, eye, piece.global_position, piece):
 					game.perform_action(actor.actor_id, "pickup_piece", {"id": id})

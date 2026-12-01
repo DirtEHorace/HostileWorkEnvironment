@@ -60,7 +60,7 @@ func _ready() -> void:
 	radius = bounds.size.length() * 0.5
 	_special = descriptor["special"]
 	collision_layer = 8
-	collision_mask = 15
+	collision_mask = 1 | 2 | 4 | 8 | 16
 	continuous_cd = true
 	contact_monitor = true
 	max_contacts_reported = 32
@@ -147,9 +147,10 @@ func simulate(delta: float) -> void:
 	if armed and _special == "rocket" and charged >= 0.8 and linear_velocity.length() < 24.0:
 		apply_central_force(linear_velocity.normalized() * mass * 9.0)
 	if life <= 0.0:
-		_expired = true
 		armed = false
-		expired.emit(self)
+		if kind not in Catalog.OBJECTIVE_ITEMS:
+			_expired = true
+			expired.emit(self)
 
 
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:

@@ -4,6 +4,13 @@ extends Node3D
 ## Instantiate at identity before actors; pickups belong to the main scene.
 
 const SECOND_FLOOR_Y: float = 3.6
+const ROOF_Y := 7.16
+const GROUNDS_Y := -2.7
+const GROUNDS_LIMIT := Vector2(42, 43)
+const STAIRWELL_ENTRY := Vector3(-20.4, GROUNDS_Y + 0.06, -22.5)
+const STAIRWELL_RETURN := Vector3(-22.83, GROUNDS_Y + 1.1, -22.5)
+const CHAIR_SITES := [Vector3(-34, GROUNDS_Y, -11), Vector3(-35, GROUNDS_Y, 11),
+	Vector3(-31, GROUNDS_Y, 21), Vector3(-29, GROUNDS_Y, -25)]
 const ACTOR_HEIGHT: float = 1.7
 const ACTOR_RADIUS: float = 0.35
 const CREAM: Color = Color("eee5cd")
@@ -43,6 +50,9 @@ var _contact_shadows: Array[Transform3D] = []
 var _furnishing_bounds: Array[AABB] = []
 var _navigation_bounds: Array[AABB] = []
 var _tracked_pickups: Dictionary[int, WeakRef] = {}
+var roof_door_sites: Array[Dictionary] = []
+var key_sites: PackedVector3Array = []
+var exterior_panels: Array[StaticBody3D] = []
 
 
 func _ready() -> void:
@@ -52,6 +62,9 @@ func _ready() -> void:
 	for floor_index in range(2):
 		_build_department_floor(float(floor_index) * SECOND_FLOOR_Y, floor_index)
 	_build_stairs()
+	_build_grounds()
+	_build_roof_stairwell()
+	_build_objective_sites()
 	_build_lighting()
 	_flush_art()
 	for y in [0.0, SECOND_FLOOR_Y]:
@@ -69,9 +82,10 @@ func _ready() -> void:
 
 func _box(at: Vector3, size: Vector3, color: Color, solid: bool = false, tilt: float = 0.0) -> void:
 	var basis: Basis = Basis(Vector3.RIGHT, tilt)
-	if not _batches.has(color):
-		_batches[color] = []
-	_batches[color].append(Transform3D(basis.scaled(size), at))
+	if color.a > 0.0:
+		if not _batches.has(color):
+			_batches[color] = []
+		_batches[color].append(Transform3D(basis.scaled(size), at))
 	if solid:
 		var bottom: float = at.y - size.y * 0.5
 		if tilt == 0.0 and size.y >= 0.5 and size.y < 2.4 and (absf(bottom) < 0.01 or absf(bottom - SECOND_FLOOR_Y) < 0.01):
@@ -246,20 +260,215 @@ func _build_shell() -> void:
 	_box(Vector3(0, 3.48, 17.25), Vector3(50, 0.24, 1.5), FLOOR, true)
 	for segment in [Vector3(-18.75, 12.5, 0), Vector3(0, 19, 0), Vector3(18.75, 12.5, 0)]:
 		_box(Vector3(segment.x, 3.48, 12.25), Vector3(segment.y, 0.24, 8.5), FLOOR, true)
-	_box(Vector3(0, 7.07, 0), Vector3(50, 0.18, 36), CREAM, true)
+	_box(Vector3(0, ROOF_Y - 0.09, 0), Vector3(50, 0.18, 36), CREAM, true)
 	for y in [0.0, SECOND_FLOOR_Y]:
-		_wall(Vector3(-25, y, -18), Vector3(25, y, -18), 3.6)
+		_facade(Vector3(-25, y, -18), Vector3(25, y, -18))
 		if y == 0.0:
-			_wall(Vector3(-25, y, 18), Vector3(-5, y, 18), 3.6)
-			_wall(Vector3(5, y, 18), Vector3(25, y, 18), 3.6)
+			_facade(Vector3(-25, y, 18), Vector3(-5, y, 18))
+			_facade(Vector3(5, y, 18), Vector3(6.5, y, 18))
+			_facade(Vector3(9.7, y, 18), Vector3(25, y, 18))
+			_box(Vector3(8.1, 3.16, 18), Vector3(3.2, 0.88, 0.18), PETROL, true)
 			_build_break_room()
 		else:
-			_wall(Vector3(-25, y, 18), Vector3(25, y, 18), 3.6)
-		_wall(Vector3(-25, y, -18), Vector3(-25, y, 18), 3.6)
-		_wall(Vector3(25, y, -18), Vector3(25, y, 18), 3.6)
+			_facade(Vector3(-25, y, 18), Vector3(25, y, 18))
+		_facade(Vector3(-25, y, -18), Vector3(-25, y, 18))
+		_facade(Vector3(25, y, -18), Vector3(25, y, 18))
 		_box(Vector3(0, y + 0.012, -8), Vector3(49, 0.012, 1.8), PETROL)
 		_box(Vector3(0, y + 0.02, -7.2), Vector3(49, 0.012, 0.1), ORANGE)
 		_box(Vector3(0, y + 0.012, 5.9), Vector3(24, 0.012, 1.1), PETROL)
+
+
+func _plain_material(color: Color) -> StandardMaterial3D:
+	if not _materials.has(color):
+		var material := StandardMaterial3D.new()
+		material.albedo_color = color
+		material.roughness = 0.85
+		_materials[color] = material
+	return _materials[color]
+
+
+func _facade(a: Vector3, b: Vector3) -> void:
+	var count := ceili(a.distance_to(b) / 5.0)
+	var segment := (b - a) / float(count)
+	var size := Vector3(maxf(segment.x, 0.18), 3.6, maxf(segment.z, 0.18))
+	for i in count:
+		var panel := StaticBody3D.new()
+		panel.position = a + segment * (float(i) + 0.5)
+		panel.collision_mask = 0
+		panel.set_meta("exterior_panel", exterior_panels.size())
+		add_child(panel)
+		exterior_panels.append(panel)
+		var collision := CollisionShape3D.new()
+		var shape := BoxShape3D.new()
+		shape.size = size
+		collision.shape = shape
+		collision.position.y = 1.8
+		panel.add_child(collision)
+		for section in [[1.8, size, CREAM], [0.52, Vector3(size.x + 0.02, 1.04, size.z + 0.02), PETROL],
+				[1.07, Vector3(size.x + 0.035, 0.06, size.z + 0.035), WOOD]]:
+			var part := MeshInstance3D.new()
+			var mesh := BoxMesh.new()
+			mesh.size = section[1]
+			mesh.material = _plain_material(section[2])
+			part.mesh = mesh
+			part.position.y = section[0]
+			panel.add_child(part)
+
+
+func set_breaches(breached: PackedInt32Array) -> void:
+	for panel in exterior_panels:
+		var intact: bool = int(panel.get_meta("exterior_panel")) not in breached
+		if panel.visible != intact:
+			panel.visible = intact
+			panel.collision_layer = 1 if intact else 0
+
+
+func _build_grounds() -> void:
+	var y := GROUNDS_Y
+	_box(Vector3(0, y - 0.2, 0), Vector3(86, 0.4, 88), Color("79906c"), true)
+	for side in [-1.0, 1.0]:
+		_box(Vector3(25 * side, y * 0.5, 0), Vector3(0.24, -y, 36), INK, true)
+		_box(Vector3(0, y * 0.5, 18 * side), Vector3(50, -y, 0.24), INK, true)
+		_box(Vector3(GROUNDS_LIMIT.x * side, 10, 0), Vector3(0.22, 26, 86), Color.TRANSPARENT, true)
+		_box(Vector3(0, 10, GROUNDS_LIMIT.y * side), Vector3(84, 26, 0.22), Color.TRANSPARENT, true)
+		for height in [0.23, 1.12]:
+			_box(Vector3(GROUNDS_LIMIT.x * side, y + height, 0), Vector3(0.23, 0.13, 86), INK)
+			_box(Vector3(0, y + height, GROUNDS_LIMIT.y * side), Vector3(84, 0.13, 0.23), INK)
+		for at in range(-40, 41, 4):
+			_box(Vector3(GROUNDS_LIMIT.x * side, y + 0.72, at), Vector3(0.24, 1.48, 0.22), PETROL)
+			_box(Vector3(at, y + 0.72, GROUNDS_LIMIT.y * side), Vector3(0.22, 1.48, 0.24), PETROL)
+	for site: Vector3 in CHAIR_SITES:
+		var tree := site + Vector3(-1.9, 0, 0.8)
+		_box(tree + Vector3.UP * 1.65, Vector3(0.58, 3.3, 0.58), Color("795a43"), true)
+		for offset: Vector3 in [Vector3(0, 3.6, 0), Vector3(-0.78, 3.18, 0.5), Vector3(0.72, 3.38, -0.32)]:
+			_landscape_cylinder(tree + offset, 1.12, 1.85, Color("486c50"), 6)
+	for at: Vector3 in [Vector3(-34, y, 1), Vector3(31, y, 8), Vector3(19, y, 33)]:
+		_pickup("shrub", at)
+	for at: Vector3 in [Vector3(-38, y, 7), Vector3(37, y, 20)]:
+		_pickup("fence_board", at)
+	for at: Vector3 in [Vector3(-0.9, y, 34), Vector3(5.8, y, 35.7), Vector3(-32, y, -5)]:
+		_pickup("garden_rock", at)
+	var fountain := Vector3(2.2, y, 34.5)
+	_landscape_cylinder(fountain + Vector3.UP * 0.28, 2.35, 0.56, Color("bdc4bd"), 16, true)
+	_landscape_cylinder(fountain + Vector3.UP * 0.57, 2.16, 0.03, Color("61b3bc"), 16)
+	_landscape_cylinder(fountain + Vector3.UP * 0.77, 0.3, 0.42, CREAM, 12)
+	_landscape_cylinder(fountain + Vector3.UP * 1.06, 0.63, 0.16, CREAM, 12)
+	_landscape_cylinder(fountain + Vector3.UP * 1.29, 0.06, 0.42, Color("b5e7e8"), 8)
+	_build_main_entrance()
+
+
+func _landscape_cylinder(at: Vector3, radius: float, height: float, color: Color, sides: int, solid := false) -> void:
+	var mesh := CylinderMesh.new()
+	mesh.height = height
+	mesh.top_radius = radius * (0.78 if sides == 6 else 1.0)
+	mesh.bottom_radius = radius
+	mesh.radial_segments = sides
+	mesh.material = _plain_material(color)
+	var art := MeshInstance3D.new()
+	art.mesh = mesh
+	art.position = at
+	add_child(art)
+	if solid:
+		var body := StaticBody3D.new()
+		body.position = at
+		var collision := CollisionShape3D.new()
+		var shape := CylinderShape3D.new()
+		shape.radius = radius
+		shape.height = height
+		collision.shape = shape
+		body.add_child(collision)
+		add_child(body)
+
+
+func _build_main_entrance() -> void:
+	var y := GROUNDS_Y
+	_box(Vector3(10.25, y + 0.018, 25), Vector3(10, 0.03, 14), TILE_FLOOR)
+	_box(Vector3(10.25, 3.14, 24), Vector3(10, 0.22, 12), CREAM, true)
+	for x in [5.25, 15.25]:
+		_wall(Vector3(x, y, 18), Vector3(x, y, 30), 5.75)
+	_wall(Vector3(5.25, y, 30), Vector3(8.3, y, 30), 5.75)
+	_wall(Vector3(12.2, y, 30), Vector3(15.25, y, 30), 5.75)
+	_box(Vector3(10.25, 1.82, 30), Vector3(3.9, 2.46, 0.25), PETROL, true)
+	_label("MAIN ENTRANCE", Vector3(10.25, 1.8, 30.16), 54, CREAM)
+	_label("RECEPTION  /  L1 ↑", Vector3(10.25, 1.2, 29.84), 32, CREAM, PI)
+	_box(Vector3(12.9, y + 0.56, 25.2), Vector3(2.8, 1.12, 0.85), ORANGE, true)
+	_box(Vector3(12.9, y + 1.15, 25.2), Vector3(2.9, 0.12, 0.94), WOOD, true)
+	_box(Vector3(8.1, -0.12, 18.35), Vector3(3.2, 0.24, 0.9), FLOOR, true)
+	_stair_flight(Vector3(8.1, y, 25.8), Vector3(8.1, 0, 18.8), 3.2)
+
+
+func _stair_flight(start: Vector3, end: Vector3, width: float) -> void:
+	var along := Vector3(end.x - start.x, 0, end.z - start.z)
+	var across := along.normalized().cross(Vector3.UP) * width * 0.5
+	var body := StaticBody3D.new()
+	body.collision_mask = 0
+	var points := PackedVector3Array()
+	for side in [-1.0, 1.0]:
+		for at: Vector3 in [start, end, start - Vector3.UP * 0.2, Vector3(end.x, start.y - 0.2, end.z)]:
+			points.append(at + across * side)
+	var shape := ConvexPolygonShape3D.new()
+	shape.points = points
+	var collision := CollisionShape3D.new()
+	collision.shape = shape
+	body.add_child(collision)
+	add_child(body)
+	var steps := ceili((end.y - start.y) / 0.18)
+	var size := Vector3(width, 0.18, along.length() / steps)
+	if absf(along.x) > absf(along.z):
+		size = Vector3(size.z, size.y, size.x)
+	for index in steps:
+		var at := start.lerp(end, (float(index) + 0.5) / float(steps))
+		_box(at - Vector3.UP * 0.11, size, PETROL)
+		_box(at - Vector3.UP * 0.018, Vector3(size.x * 0.98, 0.018, size.z * 0.98), MINT)
+
+
+func _build_roof_stairwell() -> void:
+	var z := STAIRWELL_ENTRY.z
+	var x := -23.0
+	var y := GROUNDS_Y
+	_box(Vector3(-20.7, y - 0.1, z), Vector3(4.6, 0.2, 3.6), FLOOR, true)
+	for flight in 3:
+		var start := Vector3(x + 4.6, y, z)
+		var end := Vector3(start.x + 8.0, lerpf(GROUNDS_Y, ROOF_Y, float(flight + 1) / 3.0), z)
+		_stair_flight(start, end, 3.6)
+		_box(end + Vector3(2.3, -0.1, 0), Vector3(4.6, 0.2, 3.6), FLOOR, true)
+		for side in [-1.0, 1.0]:
+			var wall_height := end.y - start.y + 3.3
+			_box(Vector3(start.x + 4, start.y + wall_height * 0.5 - 0.15, z + side * 1.8), Vector3(8, wall_height, 0.18), INK, true)
+			if flight != 2 or side == -1.0:
+				_box(end + Vector3(2.3, 1.5, side * 1.8), Vector3(4.6, 3, 0.18), INK, true)
+		x += 12.6
+		y = end.y
+	for side in [-1.0, 1.0]:
+		_box(Vector3(-20.7, GROUNDS_Y + 1.5, z + side * 1.8), Vector3(4.6, 3, 0.18), INK, true)
+	_box(Vector3(-23, GROUNDS_Y + 1.5, z), Vector3(0.18, 3, 3.6), INK, true)
+	_box(Vector3(19.4, ROOF_Y + 0.65, z), Vector3(0.18, 1.3, 3.6), INK, true)
+	_box(Vector3(17.1, ROOF_Y - 0.1, -19), Vector3(4.6, 0.2, 3.6), PETROL, true)
+	for x_edge in [14.8, 19.4]:
+		_box(Vector3(x_edge, ROOF_Y + 0.6, -19), Vector3(0.12, 1.2, 3.6), INK, true)
+	_box(Vector3(-19, ROOF_Y + 0.018, 2), Vector3(8, 0.035, 8), INK)
+	for side in [-1.0, 1.0]:
+		_box(Vector3(-19 + side * 0.75, ROOF_Y + 0.039, 2), Vector3(0.22, 0.01, 2.8), CREAM)
+	_box(Vector3(-19, ROOF_Y + 0.039, 2), Vector3(1.5, 0.01, 0.22), CREAM)
+
+
+func _build_objective_sites() -> void:
+	for y in [0.0, SECOND_FLOOR_Y]:
+		_roof_site("floor", Vector3(-4.2, y + 0.075, -7.65), Basis(Vector3.RIGHT, -PI / 2), Vector3(-4.2, y, -6.15))
+		_roof_site("hallway", Vector3(2.7, y + 1.2, -9.87), Basis.IDENTITY, Vector3(2.7, y, -8.35))
+		_roof_site("cubicle", Vector3(8.5, y + 0.74, -2.46), Basis(Vector3.UP, PI), Vector3(8.5, y, -3.95), 0.55)
+		_roof_site("wall", Vector3(24.85, y + 1.2, -8), Basis(Vector3.UP, -PI / 2), Vector3(23.25, y, -8))
+		for at: Vector3 in [Vector3(-3.2, y, 7.6), Vector3(14.5, y, -8.05), Vector3(2.5, y, -13.8)]:
+			key_sites.append(at)
+	for height in [3.36, ROOF_Y - 0.18]:
+		var floor_y := 0.0 if height < SECOND_FLOOR_Y else SECOND_FLOOR_Y
+		_roof_site("ceiling", Vector3(-3.25, height - 0.075, -7.65), Basis(Vector3.RIGHT, PI / 2), Vector3(-3.25, floor_y, -6.55))
+	for x in [-11.0, 11.0]:
+		_roof_site("stairs", Vector3(x, 1.53, 12.75), Basis(Vector3.RIGHT, -atan(1.0 / 0.45)), Vector3(x, 0.72, 14.4), 0.87)
+
+
+func _roof_site(surface: String, at: Vector3, facing: Basis, approach: Vector3, scale_factor := 1.0) -> void:
+	roof_door_sites.append({"surface": surface, "pose": Transform3D(facing, at), "approach": approach, "scale": scale_factor})
 
 
 func _build_break_room() -> void:
@@ -419,7 +628,7 @@ func _build_department_floor(y: float, level: int) -> void:
 		else:
 			_box(Vector3(x, y + 0.01, -14), Vector3(9.7, 0.015, 6.2), MINT if i % 2 == 0 else Color("cfb99a"))
 		var desk_id: int = _desk(Vector3(x, y, -15), 0.0 if accounts else PI, accounts)
-		_pickup("phone", Vector3(x - 0.5, y, -14.85), PI, desk_id)
+		_pickup("phone", Vector3(x + (0.5 if accounts else -0.5), y, -14.85), PI, desk_id)
 		_pickup("plant", Vector3(x + 4.3, y, -16.8))
 		_pickup("cabinet", Vector3(x - 4, y, -16.8))
 		if i == 0:
@@ -604,6 +813,8 @@ func _build_lighting() -> void:
 	environment.ambient_light_color = Color("f3eee2")
 	environment.ambient_light_energy = 0.38
 	if RenderingServer.get_current_rendering_method() == "forward_plus":
+		environment.glow_enabled = true
+		environment.glow_hdr_threshold = 2.0
 		environment.ssao_enabled = true
 		environment.ssao_radius = 0.65
 		environment.ssao_intensity = 1.8
@@ -729,7 +940,52 @@ func _build_navigation() -> void:
 			if chain[i] >= 0 and chain[i + 1] >= 0 and _clear(_graph.get_point_position(chain[i]), _graph.get_point_position(chain[i + 1])):
 				_graph.connect_points(chain[i], chain[i + 1])
 		_stairs.append(chain)
+	_build_grounds_navigation()
 	navigation_ready = true
+
+
+func _build_grounds_navigation() -> void:
+	var entrance := _grid.get(Vector3i(8, 0, 17), -1) as int
+	if entrance < 0:
+		return
+	var walk: PackedVector3Array = [Vector3(8.1, 0, 18.8)]
+	for step in range(1, 9):
+		walk.append(walk[0].lerp(Vector3(8.1, GROUNDS_Y, 25.8), float(step) / 8.0))
+	walk.append_array(PackedVector3Array([Vector3(8.1, GROUNDS_Y, 27.5),
+		Vector3(10.25, GROUNDS_Y, 29.2), Vector3(10.25, GROUNDS_Y, 31.5)]))
+	var previous := entrance
+	for at in walk:
+		if not _clear(_graph.get_point_position(previous), at):
+			push_error("Grounds navigation blocked at the lobby: %s" % at)
+			return
+		var id := _graph.get_available_point_id()
+		_graph.add_point(id, at)
+		_graph.connect_points(previous, id)
+		previous = id
+	var exterior: Dictionary[Vector2i, int] = {}
+	var entry := walk[walk.size() - 1]
+	for x in range(-40, 41, 4):
+		for z in range(-40, 41, 4):
+			if (absi(x) < 26 and absi(z) < 19) or (x > 5 and x < 15 and z > 18 and z < 30):
+				continue
+			var at := Vector3(x, GROUNDS_Y, z)
+			if not _clear(at, at):
+				continue
+			var id := _graph.get_available_point_id()
+			_graph.add_point(id, at)
+			exterior[Vector2i(x, z)] = id
+			if at.distance_squared_to(entry) < 25.0 and _clear(entry, at):
+				_graph.connect_points(previous, id)
+	for cell: Vector2i in exterior:
+		var id := exterior[cell]
+		for offset: Vector2i in [Vector2i(4, 0), Vector2i(0, 4), Vector2i(4, 4), Vector2i(4, -4)]:
+			var neighbor := exterior.get(cell + offset, -1) as int
+			if neighbor >= 0 and _clear(_graph.get_point_position(id), _graph.get_point_position(neighbor)):
+				_graph.connect_points(id, neighbor)
+	# Omit isolated spots under the stairwell or between the building and its annex.
+	for id: int in exterior.values():
+		if _graph.get_id_path(previous, id).is_empty():
+			_graph.remove_point(id)
 
 
 func _nearest(at: Vector3) -> int:
@@ -836,6 +1092,14 @@ func room_name(at: Vector3) -> String:
 	if in_break_room(at):
 		return "BREAK ROOM"
 	var p: Vector3 = to_local(at)
+	if p.z < -20.7 and p.z > -24.35 and p.x > -23 and p.x < 19.4:
+		return "Roof stairwell"
+	if p.y >= ROOF_Y - 0.15:
+		return "Roof"
+	if p.z > 18 and p.z < 30 and p.x > 5.25 and p.x < 15.25:
+		return "Main entrance / Lobby"
+	if absf(p.x) > 25 or absf(p.z) > 18:
+		return "Grounds"
 	var upper: bool = p.y >= SECOND_FLOOR_Y - 0.3
 	var prefix: String = "L2 / " if upper else "L1 / "
 	if absf(absf(p.x) - 11) < 1.6 and p.z >= 8 and p.z <= 16.5:
@@ -957,6 +1221,8 @@ func validate_furnishings() -> bool:
 				valid = false
 		var accessible: bool = false
 		var floor_y: float = SECOND_FLOOR_Y if bounds.position.y >= SECOND_FLOOR_Y - 0.1 else 0.0
+		if bounds.position.y < -1.0:
+			floor_y = GROUNDS_Y
 		for id in _graph.get_point_ids():
 			var approach: Vector3 = _graph.get_point_position(id)
 			if absf(approach.y - floor_y) > 0.1 or approach.distance_to(bounds.get_center()) > 2.5:

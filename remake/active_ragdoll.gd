@@ -31,7 +31,7 @@ func build(actor: Node3D, authoritative: bool) -> void:
 		body.mass = masses[i]
 		total_mass += body.mass
 		body.collision_layer = 2
-		body.collision_mask = 1 | 2 | 4 | 8
+		body.collision_mask = 1 | 2 | 4 | 8 | 16
 		body.set_meta("actor_id", actor.get("actor_id"))
 		body.set_meta("actor", actor)
 		body.continuous_cd = true
