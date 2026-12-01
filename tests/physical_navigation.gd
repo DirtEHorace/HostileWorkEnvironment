@@ -58,6 +58,11 @@ func _run() -> void:
 	enemy.simulation_enabled = false
 	enemy.position = Vector3(5, 0, 9)
 	game.add_child(enemy)
+	# The frozen target marks the route endpoint. Its limbs must not form a
+	# static platform the navigating actor can climb instead of reaching it.
+	for body: RigidBody3D in enemy._rig.bodies:
+		body.collision_layer = 0
+		body.collision_mask = 0
 	game.actors = {1: actor, 2: enemy}
 	while not game.arena.navigation_ready:
 		await physics_frame
