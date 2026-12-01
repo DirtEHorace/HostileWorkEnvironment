@@ -10,7 +10,14 @@ const Bot = preload("res://remake/rumble_bot.gd")
 const Interface = preload("res://remake/rumble_ui.gd")
 const Effects = preload("res://remake/rumble_effects.gd")
 const RoofAccess = preload("res://remake/roof_access.gd")
-const PROTOCOL := 6
+const Minion = preload("res://remake/rumble_minion.gd")
+const PROTOCOL := 7
+## Throwing a monitor component deploys a walking CRT instead of a projectile.
+const MINION_KIND := "monitor"
+## Most CRT bots in the office at once; a monitor throw past the cap fires a normal piece.
+const MAX_MINIONS := 6
+## Chance that an NPC employee's throw or shove actually lands on a CRT bot.
+const NPC_MINION_HIT_CHANCE := 0.5
 const MIN_ENTITIES := 5
 const SETUP_SECONDS := 5.0
 const PORT := 7777
@@ -23,6 +30,8 @@ var active_round_play := 0.0
 var actors: Dictionary = {}
 var pickups: Dictionary = {}
 var projectiles: Dictionary = {}
+var minions: Dictionary = {}
+var minion_serial := 0
 var brains: Dictionary = {}
 var commands: Dictionary = {}
 var command_times: Dictionary = {}
@@ -343,6 +352,9 @@ func _remove_actor(id: int) -> void:
 		if shot.owner_id == id:
 			shot.arm(0, [])
 			shot.armed = false
+	for minion: RumbleMinion in minions.values():
+		if minion.owner_id == id:
+			_destroy_minion(minion, 0)
 	if actors.has(id):
 		actors[id].free()
 		actors.erase(id)
@@ -427,6 +439,7 @@ func _reset_round_world() -> void:
 	for shot: RumbleProjectile in projectiles.values():
 		shot.free()
 	projectiles.clear()
+	_clear_minions()
 	for data: Dictionary in [charge_starts, attack_ready, counter_ready, counter_scores, pickup_returns]:
 		data.clear()
 	_clear_drops()
@@ -592,6 +605,11 @@ func _physics_process(delta: float) -> void:
 					_remove_shot(shot)
 				else:
 					shot.simulate(delta)
+		for minion: RumbleMinion in minions.values():
+			if phase in ["running", "overtime"]:
+				minion.simulate(delta, self)
+			if minion.life <= 0.0 or minion.position.y < -8.0:
+				_destroy_minion(minion, 0)
 		snapshot_clock += delta
 		if snapshot_clock >= 0.05:
 			snapshot_clock = 0.0
@@ -696,10 +714,15 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 			var inherited := prop.component_velocity(component_id)
 			var remaining_parts := prop.remaining_parts.slice(1)
 			prop.set_parts(remaining_parts)
-			projectile_serial += 1
-			var shot := _spawn_shot(projectile_serial, id, actor.weapon_kind, component_id, charge, release, inherited + direction * float(spec.speed) * lerpf(1.0, 1.45, charge))
-			shot.arm(id, actor.collision_rids() + _pickup_rids(prop))
-			actor.apply_impulse(-direction * shot.mass * lerpf(0.6, 1.8, charge))
+			if actor.weapon_kind == MINION_KIND and minions.size() < MAX_MINIONS:
+				# Each monitor part becomes a little walking CRT that hops out toward the aim.
+				var hop := Vector3(direction.x, 0.0, direction.z).normalized() * lerpf(3.0, 6.0, charge) + Vector3.UP * 3.0
+				_spawn_minion(minion_serial + 1, id, Transform3D(Basis(Vector3.UP, actor.aim_yaw), release.origin - Vector3.UP * 0.3), hop)
+			else:
+				projectile_serial += 1
+				var shot := _spawn_shot(projectile_serial, id, actor.weapon_kind, component_id, charge, release, inherited + direction * float(spec.speed) * lerpf(1.0, 1.45, charge))
+				shot.arm(id, actor.collision_rids() + _pickup_rids(prop))
+				actor.apply_impulse(-direction * shot.mass * lerpf(0.6, 1.8, charge))
 			attack_ready[id] = now + float(spec.recovery)
 			actor.protected_until = 0.0
 			_broadcast("combat_event", ["fire", id, 0, release.origin, actor.weapon_kind, component_id])
@@ -731,6 +754,14 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 				var offset := target.position - actor.position
 				if target.actor_id != id and offset.length() < 2.1 and actor.get_aim_direction().dot(offset.normalized()) > 0.45 and _line_clear(actor.position + Vector3.UP, target.position + Vector3.UP):
 					_damage(target, id, 18.0, offset.normalized() * 9.0, "shove")
+			# Shoves flatten enemy CRT bots; they sit low, so compare horizontally.
+			var facing := actor.get_aim_direction()
+			facing.y = 0.0
+			for minion: RumbleMinion in minions.values():
+				var offset := minion.position - actor.position
+				var flat := Vector3(offset.x, 0.0, offset.z)
+				if minion.owner_id != id and flat.length() < 2.1 and absf(offset.y) < 1.2 and facing.normalized().dot(flat.normalized()) > 0.3:
+					_hit_minion(minion, id)
 
 
 func _action_notice(id: int, message: String) -> void:
@@ -1009,11 +1040,84 @@ func _remove_shot(shot: RumbleProjectile) -> void:
 	shot.queue_free()
 
 
+func _spawn_minion(serial: int, owner: int, pose: Transform3D, motion: Vector3) -> RumbleMinion:
+	minion_serial = maxi(minion_serial, serial)
+	var minion := Minion.new()
+	minion.minion_id = serial
+	minion.owner_id = owner
+	minion.simulation_enabled = multiplayer.is_server()
+	minion.name = "CRTBot_%d" % serial
+	minion.transform = pose
+	minion.velocity = motion
+	add_child(minion)
+	minions[serial] = minion
+	return minion
+
+
+## Looks up an actor or a CRT bot by combat ID (bots use negative IDs below -1000).
+func combatant(id: int) -> Node3D:
+	if actors.has(id):
+		return actors[id]
+	if id <= -1000:
+		return minions.get(-1000 - id)
+	return null
+
+
+func minion_attack(minion: RumbleMinion, target: Node3D) -> void:
+	var at := target.global_position + Vector3.UP * 0.4
+	if target is RumbleMinion:
+		_hit_minion(target, minion.owner_id)
+		return
+	var push := (target.global_position - minion.global_position)
+	push.y = 0.0
+	_damage(target as RumbleActor, minion.owner_id, Minion.ATTACK_DAMAGE, push.normalized() * 0.6, MINION_KIND, at)
+
+
+## True when an attack from this employee should count against a CRT bot.
+## NPC employees land only half of their throws and shoves on them.
+func _minion_hit_lands(attacker: int) -> bool:
+	var actor: RumbleActor = actors.get(attacker)
+	if actor and actor.is_bot:
+		return randf() < NPC_MINION_HIT_CHANCE
+	return true
+
+
+## One hit dents a CRT bot; the second (Minion.HITS) knocks it out.
+func _hit_minion(minion: RumbleMinion, attacker: int) -> void:
+	if not minions.has(minion.minion_id) or not _minion_hit_lands(attacker):
+		return
+	if minion.take_hit():
+		_destroy_minion(minion, attacker)
+	else:
+		_broadcast("combat_event", ["impact", attacker, 0, minion.global_position + Vector3.UP * 0.3, MINION_KIND, "bezel"])
+
+
+func _destroy_minion(minion: RumbleMinion, _killer: int) -> void:
+	if not minions.has(minion.minion_id):
+		return
+	minions.erase(minion.minion_id)
+	minion.health = 0.0
+	if multiplayer.is_server():
+		_broadcast("combat_event", ["impact", minion.owner_id, 0, minion.global_position + Vector3.UP * 0.3, MINION_KIND, "screen"])
+	minion.queue_free()
+
+
+func _clear_minions() -> void:
+	for minion: RumbleMinion in minions.values():
+		minion.queue_free()
+	minions.clear()
+
+
 func _shot_contact(shot: RumbleProjectile, collider: Object, at: Vector3, _normal: Vector3) -> void:
 	if phase not in ["running", "overtime"] or not is_instance_valid(shot) or not shot.armed:
 		return
 	if roof.hit_helicopter(shot, collider):
 		shot.armed = false
+		return
+	if collider is RumbleMinion:
+		var minion: RumbleMinion = collider
+		if minion.owner_id != shot.owner_id and minions.has(minion.minion_id):
+			_hit_minion(minion, shot.owner_id)
 		return
 	var target := _actor_for(collider)
 	if shot.kind in Catalog.OBJECTIVE_ITEMS:
@@ -1220,6 +1324,7 @@ func _finish_round() -> void:
 		shot.simulation_enabled = false
 		shot.queue_free()
 	projectiles.clear()
+	_clear_minions()
 	_broadcast("announce", ["PERFORMANCE REVIEWS ARE IN", "info"])
 	if ui:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -1351,7 +1456,10 @@ func _snapshot(incremental: bool = false) -> Dictionary:
 					continue
 				sent_supplies[prop.pickup_id] = item
 			supplies.append(item)
-	return {"frame": snapshot_serial, "round": round_number, "phase": phase, "time": remaining, "actors": people, "shots": shots, "supplies": supplies, "drops": drops, "event": event_name, "counters": counter_scores, "roof": roof.capture(now)}
+	var bots: Array = []
+	for minion: RumbleMinion in minions.values():
+		bots.append(minion.capture_physics())
+	return {"frame": snapshot_serial, "round": round_number, "phase": phase, "time": remaining, "actors": people, "shots": shots, "supplies": supplies, "drops": drops, "minions": bots, "event": event_name, "counters": counter_scores, "roof": roof.capture(now)}
 
 
 @rpc("authority", "reliable")
@@ -1483,6 +1591,19 @@ func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
 	for id: int in projectiles.keys():
 		if id not in shot_ids:
 			_remove_shot(projectiles[id])
+	var minion_ids: Array = []
+	for data: Dictionary in state.get("minions", []):
+		var id := int(data.id)
+		minion_ids.append(id)
+		var minion: RumbleMinion = minions.get(id)
+		var fresh := not is_instance_valid(minion)
+		if fresh:
+			minion = _spawn_minion(id, int(data.owner), data.t, data.v)
+		minion.simulation_enabled = false
+		minion.apply_physics(data, force_snap or fresh or new_round)
+	for id: int in minions.keys():
+		if id not in minion_ids:
+			_destroy_minion(minions[id], 0)
 	var drop_ids: Array = []
 	for data: Dictionary in state.drops:
 		var id := int(data.id)

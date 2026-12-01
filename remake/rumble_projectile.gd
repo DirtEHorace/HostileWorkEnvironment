@@ -60,7 +60,8 @@ func _ready() -> void:
 	radius = bounds.size.length() * 0.5
 	_special = descriptor["special"]
 	collision_layer = 8
-	collision_mask = 1 | 2 | 4 | 8 | 16
+	# 16 = roof helicopter; 32 = walking CRT bots, which any armed piece knocks out.
+	collision_mask = 1 | 2 | 4 | 8 | 16 | 32
 	continuous_cd = true
 	contact_monitor = true
 	max_contacts_reported = 32
