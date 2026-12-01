@@ -5,7 +5,7 @@ const Catalog = preload("res://remake/weapon_catalog.gd")
 const RumbleActor = preload("res://remake/rumble_actor.gd")
 const RumblePickup = preload("res://remake/rumble_pickup.gd")
 
-var skill: float = randf_range(0.55, 0.85)
+var skill: float = randf_range(0.45, 0.75)
 var _enemy_id: int = 0
 var _pickup_id: int = -1
 var _choose_at: float = 0.0
