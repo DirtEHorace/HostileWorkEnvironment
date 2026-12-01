@@ -93,6 +93,7 @@ func _run() -> void:
 	actor.set_weapon("")
 	if is_instance_valid(starter):
 		starter.reset_home(Transform3D(Basis.IDENTITY, Vector3(30, 50.05, 20)), starter.remaining_parts)
+	furniture_impact(actor)
 	await hold_and_fire(actor)
 	await debris_and_damage(actor, victim)
 	await knockout(actor, victim)
@@ -202,6 +203,28 @@ func hold_and_fire(actor: Node) -> void:
 				break
 	check(actor.ammo == 0 and actor.remaining_parts.is_empty() and prop.remaining_parts.is_empty(), "full dismantling reaches zero without regenerated parts")
 	check(not game.held_bodies.has(1) and (not prop.visible or prop.is_queued_for_deletion()), "depletion releases hold and removes ghost geometry")
+
+
+func furniture_impact(actor: Node) -> void:
+	var parts := Catalog.component_ids("chair")
+	var pose := Transform3D(Basis.IDENTITY, Vector3(25, 50.05, 8))
+	var prop: RumblePickup = game._new_pickup("chair", parts, pose)
+	game.projectile_serial += 1
+	var launch := pose.translated(Vector3(0, 0.6, 3))
+	var shot: RumbleProjectile = game._spawn_shot(game.projectile_serial, actor.actor_id,
+		"chair", "base", 0.0, launch, Vector3.FORWARD * 25.0)
+	var debris_id := shot.projectile_id + 1
+	shot.contacted.emit(shot, prop, prop.global_position, Vector3.BACK)
+
+	var debris: RumbleProjectile = game.projectiles.get(debris_id)
+	if check(is_instance_valid(debris), "furniture impact registers detached debris"):
+		check(debris.owner_id == 0 and not debris.armed and not debris.freeze,
+			"impact debris stays physical without an owner or damage")
+		check(debris.component_id == parts[0] and prop.remaining_parts == parts.slice(1),
+			"impact removes exactly the component spawned as debris")
+		game._remove_shot(debris)
+	game._remove_shot(shot)
+	game._remove_drop(prop.pickup_id)
 
 
 func debris_and_damage(actor: Node, victim: Node) -> void:
