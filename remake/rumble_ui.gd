@@ -6,7 +6,7 @@ extends CanvasLayer
 
 signal play_requested(bot_count: int)
 signal host_requested(bot_count: int)
-signal join_requested(address: String)
+signal join_requested
 signal leave_requested
 signal restart_requested
 signal settings_requested
@@ -18,7 +18,6 @@ const ORANGE := Color("bb431d")
 const RULE := Color("c9c3af")
 
 var name_input: LineEdit
-var address_input: LineEdit
 var bot_selector: SpinBox
 
 var _root: Control
@@ -34,7 +33,6 @@ var _heavy_cue: Label
 var _attack_binding := "LMB"
 var _connect_buttons: Array[Button] = []
 var _cancel: Button
-var _connecting := false
 var _hud: Control
 var _clock: Label
 var _score: Label
@@ -321,17 +319,7 @@ func _build_lobby() -> void:
 	_connect_buttons.append(_button(actions, "SOLO  /  CLOCK IN", func() -> void: play_requested.emit(int(bot_selector.value)), true))
 	_connect_buttons.append(_button(actions, "HOST", func() -> void: host_requested.emit(int(bot_selector.value))))
 	_label(column, "02  /  JOIN AN EXISTING DISPUTE", 12, ORANGE)
-	var connection := _box(column, true)
-	address_input = LineEdit.new()
-	address_input.placeholder_text = "Server address"
-	address_input.text = SessionMenu.DEFAULT_SERVER_ADDRESS
-	address_input.max_length = 255
-	address_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	connection.add_child(address_input)
-	_connect_buttons.append(_button(connection, "JOIN", _join))
-	_connect_buttons.back().size_flags_horizontal = Control.SIZE_FILL
-	_connect_buttons.back().custom_minimum_size.x = 84
-	address_input.text_submitted.connect(func(_text: String) -> void: _join())
+	_connect_buttons.append(_button(column, "Join Online Server", func() -> void: join_requested.emit()))
 	var footer := _box(column, true)
 	_connect_buttons.append(_button(footer, "SETTINGS", func() -> void: settings_requested.emit()))
 	_cancel = _button(footer, "CANCEL CONNECTION", func() -> void: leave_requested.emit())
@@ -341,16 +329,6 @@ func _build_lobby() -> void:
 	_lobby_message.max_lines_visible = 2
 	_wrap(_label(column, "EVERY PIECE COUNTS", 11, ORANGE))
 	_lobby_controls = _wrap(_label(column, "", 12, MUTED))
-
-
-func _join() -> void:
-	if _connecting:
-		return
-	var address := address_input.text.strip_edges()
-	if address.is_empty():
-		address = SessionMenu.DEFAULT_SERVER_ADDRESS
-		address_input.text = address
-	join_requested.emit(address)
 
 
 func _binding(action: String, fallback: String) -> String:
@@ -596,11 +574,9 @@ func show_lobby(message: String = "") -> void:
 
 
 func set_connecting(connecting: bool) -> void:
-	_connecting = connecting
 	for button: Button in _connect_buttons:
 		button.disabled = connecting
 	name_input.editable = not connecting
-	address_input.editable = not connecting
 	bot_selector.editable = not connecting
 	_cancel.visible = connecting
 	_lobby_message.text = "Connecting. Your desk is being assigned..." if connecting else ""

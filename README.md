@@ -6,7 +6,7 @@ This is an implemented, playable remake under development, not a final commercia
 
 ## Run
 
-Select **Join** to connect to the public server at `108.61.215.215:7777`. You can enter another address for this session; every launch starts with the public server.
+Select **Join Online Server** to connect to the public server. To join a different host, use `--join` as shown below.
 
 Open the project in Godot 4.7.1 and run the project, or launch from the repository root:
 
@@ -17,7 +17,7 @@ godot --path . res://remake/Rumble.tscn -- --host --port=7777
 godot --path . res://remake/Rumble.tscn -- --join=127.0.0.1 --port=7777
 ```
 
-The lobby offers Solo, Host, Join, a name/address field, and a bot-count selector. Solo is offline. Bot count defaults to five and is clamped to 1-7; there is no bot-difficulty selector. Hosting starts immediately with a local player and the requested bots. A listen server accepts up to seven remote humans.
+The lobby offers Solo, Host, Join Online Server, a player name field, and a bot-count selector. Solo is offline. Bot count defaults to five and is clamped to 1-7; there is no bot-difficulty selector. Hosting starts immediately with a local player and the requested bots. A listen server accepts up to seven remote humans.
 
 ### Dedicated Server
 

@@ -27,7 +27,6 @@ const CHAOS_MODIFIER_NAMES := ["STANDARD POLICY", "PAPERWEIGHT OFFICE", "EXECUTI
 @onready var players: Node3D = $Players
 @onready var corpses: Node3D = $Corpses
 @onready var lobby: Control = $UI/Lobby
-@onready var address_input: LineEdit = $UI/Lobby/Panel/VBox/Address
 @onready var name_input: LineEdit = $UI/Lobby/Panel/VBox/Name
 @onready var status_label: Label = $UI/Lobby/Panel/VBox/Status
 @onready var hud: Control = $UI/HUD
@@ -164,18 +163,15 @@ func _ready() -> void:
 			if argument.begins_with("--join-dedicated-network-smoke="):
 				dedicated_smoke_client = true
 				listen_port = PORT + 2
-				address_input.text = argument.trim_prefix("--join-dedicated-network-smoke=")
-				call_deferred("_join_game")
+				call_deferred("_join_game", argument.trim_prefix("--join-dedicated-network-smoke="))
 				break
 			if argument.begins_with("--join-network-smoke="):
 				network_smoke_client = true
 				listen_port = PORT + 1
-				address_input.text = argument.trim_prefix("--join-network-smoke=")
-				call_deferred("_join_game")
+				call_deferred("_join_game", argument.trim_prefix("--join-network-smoke="))
 				break
 			if argument.begins_with("--join="):
-				address_input.text = argument.trim_prefix("--join=")
-				call_deferred("_join_game")
+				call_deferred("_join_game", argument.trim_prefix("--join="))
 				break
 
 
@@ -184,7 +180,6 @@ func _setup_session_ui() -> void:
 	add_child(session_menu)
 	session_menu.leave_requested.connect(_leave_session)
 	name_input.text = session_menu.player_name
-	address_input.text = session_menu.server_address
 	lobby.visibility_changed.connect(func() -> void: session_menu.set_match_active(not lobby.visible))
 	match_guide = preload("res://scripts/ui/match_guide.gd").new()
 	add_child(match_guide)
@@ -679,7 +674,7 @@ func _host_game() -> void:
 	if connecting or not lobby.visible:
 		return
 	if session_menu:
-		session_menu.remember_connection(name_input.text, address_input.text)
+		session_menu.remember_player_name(name_input.text)
 		session_menu.save_settings()
 	if not _create_server(MAX_PLAYERS - 1):
 		return
@@ -742,14 +737,14 @@ func _prepare_network_smoke_baseline() -> void:
 			break
 
 
-func _join_game() -> void:
+func _join_game(address: String = SessionMenu.DEFAULT_SERVER_ADDRESS) -> void:
 	if connecting or not lobby.visible:
 		return
 	if session_menu:
-		session_menu.remember_connection(name_input.text, address_input.text)
+		session_menu.remember_player_name(name_input.text)
 		session_menu.save_settings()
 	var peer := ENetMultiplayerPeer.new()
-	var error := peer.create_client(address_input.text.strip_edges(), listen_port)
+	var error := peer.create_client(address.strip_edges(), listen_port)
 	if error != OK:
 		status_label.text = "Could not connect: %s" % error_string(error)
 		audio.play_ui("error")

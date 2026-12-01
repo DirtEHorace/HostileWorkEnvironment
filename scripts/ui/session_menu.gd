@@ -50,8 +50,7 @@ var hide_lobby_shortcut: bool = false:
 		if is_instance_valid(_lobby_button):
 			_lobby_button.visible = not value and not match_active and not is_open
 var player_name: String = "Player"
-var server_address: String = DEFAULT_SERVER_ADDRESS
-## A snapshot for consumers; change preferences through the UI/remember_connection.
+## A snapshot for consumers; change preferences through the UI/remember_player_name.
 var settings: Dictionary:
 	get:
 		return {
@@ -59,7 +58,7 @@ var settings: Dictionary:
 			"master_volume": master_volume, "sfx_volume": sfx_volume,
 			"ambience_volume": ambience_volume, "reduced_motion": reduced_motion,
 			"reduced_flashes": reduced_flashes, "player_name": player_name,
-			"server_address": server_address, "toggle_sprint": toggle_sprint,
+			"toggle_sprint": toggle_sprint,
 		}
 
 var _root: Control
@@ -74,7 +73,6 @@ var _status: Label
 var _save_timer: Timer
 var _previous_focus: Control
 var _name_edit: LineEdit
-var _address_edit: LineEdit
 var _default_bindings: Dictionary = {}
 var _binding_buttons: Dictionary = {}
 var _capture_action: String = ""
@@ -194,15 +192,11 @@ func _on_focus_lost() -> void:
 		open_menu()
 
 
-func remember_connection(nickname: String, address: String) -> void:
+func remember_player_name(nickname: String) -> void:
 	player_name = nickname.strip_edges().left(18)
 	if player_name.is_empty():
 		player_name = "Player"
-	server_address = address.strip_edges().left(255)
-	if server_address.is_empty():
-		server_address = DEFAULT_SERVER_ADDRESS
 	_name_edit.text = player_name
-	_address_edit.text = server_address
 	_changed()
 
 
@@ -434,15 +428,10 @@ func _build_ui() -> void:
 			set(key, value)
 			_changed()
 		)
-	_label(_settings, "Connection defaults (used on your next join)", 16)
+	_label(_settings, "Employee details", 16)
 	_name_edit = _text_field("Player name", player_name, 18)
-	_address_edit = _text_field("Server address (this session)", server_address, 255)
 	_name_edit.text_changed.connect(func(_value: String) -> void:
 		player_name = _name_edit.text.strip_edges()
-		_changed()
-	)
-	_address_edit.text_changed.connect(func(_value: String) -> void:
-		server_address = _address_edit.text.strip_edges()
 		_changed()
 	)
 	if not _default_bindings.is_empty():

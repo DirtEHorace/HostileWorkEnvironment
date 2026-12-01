@@ -116,7 +116,6 @@ func _ready() -> void:
 		menu.leave_requested.connect(leave_session)
 		menu.open_changed.connect(_menu_changed)
 		ui.name_input.text = menu.player_name
-		ui.address_input.text = menu.server_address
 		ui.play_requested.connect(func(count: int) -> void: start_game(count, true))
 		ui.host_requested.connect(func(count: int) -> void: start_game(count, false))
 		ui.join_requested.connect(join_game)
@@ -130,7 +129,7 @@ func _ready() -> void:
 	multiplayer.peer_connected.connect(_peer_connected)
 	multiplayer.peer_disconnected.connect(_peer_left)
 	multiplayer.connected_to_server.connect(func() -> void: register_employee.rpc_id(1, PROTOCOL, _nickname()))
-	multiplayer.connection_failed.connect(func() -> void: leave_session("Could not connect. Check the address and UDP port."))
+	multiplayer.connection_failed.connect(func() -> void: leave_session("Could not connect to the server. Please try again."))
 	multiplayer.server_disconnected.connect(func() -> void: leave_session("The host left. Your next office awaits."))
 	if dedicated or "--host" in args:
 		call_deferred("start_game", requested_bots, false)
@@ -191,7 +190,7 @@ func start_game(bot_count: int = 5, offline: bool = true) -> void:
 			return
 		multiplayer.multiplayer_peer = peer
 	if menu:
-		menu.remember_connection(ui.name_input.text, ui.address_input.text)
+		menu.remember_player_name(ui.name_input.text)
 		menu.save_settings()
 	if not dedicated:
 		_spawn_actor(1, _nickname(), false)
@@ -202,7 +201,7 @@ func start_game(bot_count: int = 5, offline: bool = true) -> void:
 	print("Rumble ready: %s, %d employees, UDP %d" % ["solo" if solo else "host", actors.size(), listen_port])
 
 
-func join_game(address: String) -> void:
+func join_game(address: String = SessionMenu.DEFAULT_SERVER_ADDRESS) -> void:
 	if phase != "lobby" or connecting:
 		return
 	var peer := ENetMultiplayerPeer.new()
@@ -210,7 +209,7 @@ func join_game(address: String) -> void:
 	if error != OK:
 		ui.show_lobby("Unable to connect: %s" % error_string(error))
 		return
-	menu.remember_connection(ui.name_input.text, address)
+	menu.remember_player_name(ui.name_input.text)
 	multiplayer.multiplayer_peer = peer
 	connecting = true
 	connection_deadline = _now() + 12.0
@@ -1062,7 +1061,7 @@ func announce(text: String, kind: String = "info") -> void:
 
 func _process(delta: float) -> void:
 	if connecting and _now() > connection_deadline:
-		leave_session("Connection timed out. Check the address and UDP port.")
+		leave_session("Connection timed out. Please try again.")
 	if phase == "lobby":
 		return
 	if multiplayer.is_server():

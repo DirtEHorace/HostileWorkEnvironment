@@ -88,18 +88,13 @@ layout_mode = 2
 placeholder_text = "Player name"
 max_length = 18
 
-[node name="Address" type="LineEdit" parent="UI/Lobby/Panel/VBox"]
-layout_mode = 2
-text = "127.0.0.1"
-placeholder_text = "Host IP address"
-
 [node name="Host" type="Button" parent="UI/Lobby/Panel/VBox"]
 layout_mode = 2
 text = "HOST FFA  (PORT 7777)"
 
 [node name="Join" type="Button" parent="UI/Lobby/Panel/VBox"]
 layout_mode = 2
-text = "JOIN BY IP"
+text = "Join Online Server"
 
 [node name="Controls" type="Label" parent="UI/Lobby/Panel/VBox"]
 layout_mode = 2
