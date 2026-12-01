@@ -12,7 +12,7 @@ if [[ $(godot --version 2>/dev/null || true) != 4.7.1.stable.official.a13da4feb 
   bash install-godot.sh
 fi
 sudo -Hu hwe-deploy env GIT_SSH_COMMAND='ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no' \
-  git ls-remote --exit-code git@github.com:f-prime/HostileWorkEnvironment.git refs/heads/master >/dev/null
+  git -C /home/hwe-deploy ls-remote --exit-code git@github.com:f-prime/HostileWorkEnvironment.git refs/heads/master >/dev/null
 install -d -o hwe-deploy -g hwe-deploy -m 755 /opt/hwe /opt/hwe/releases
 install -m 755 hwe-update /usr/local/bin/
 install -m 644 hwe.service hwe-update.service hwe-update.timer /etc/systemd/system/
