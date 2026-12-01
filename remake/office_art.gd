@@ -8,12 +8,18 @@ const TILES := ["plastic", "wood", "cloth", "brushed", "glaze", "screen", "rubbe
 	"service", "crt", "inventory", "records", "fridge", "coffee", "soap", "fire",
 	"cooler", "phone", "wash", "tag", "terminal", "lcd", "mesh", "speaker",
 	"louvers", "weave", "leaf", "planner", "drawer", "socket", "rings", "dial", "power", "shade",
-	"powder", "twill", "porcelain", "desk_edge", "chair_plate"]
+	"powder", "twill", "porcelain", "desk_edge", "chair_plate", "cast", "board", "leaves", "enamel", "endgrain"]
 static var _pieces := {}
 static var _surfaces := {}
 
 
 static func _stock(kind: String, name: String, material: String, color: Color) -> String:
+	match kind:
+		"garden_rock": return "cast"
+		"fence_board": return "board"
+		"shrub": return "leaves" if name != "RootBall" else "wood"
+		"helicopter_wreck": return "enamel" if name == "Panel" else "brushed"
+		"cuck_chair": return "twill" if name in ["Seat", "BackCushion"] else "wood"
 	if kind in ["couch", "cushion"] and material == "fabric":
 		return "twill"
 	if material == "ceramic" and kind in ["sink", "toilet"]:
@@ -41,6 +47,7 @@ static func _stock(kind: String, name: String, material: String, color: Color) -
 ## Face artwork belongs to the named submesh, never to the assembled object.
 ## Directions: up=top, down=underside, front=-Z, back=+Z.
 const INLAYS := {
+	"fence_board/Slat": ["front", "endgrain"],
 	"chair/SeatPan": ["down", "chair_plate"], "chair/Backrest": ["back", "weave"],
 	"chair/UpholsteredSeat": ["up", "weave"], "chair/ArmPad": ["down", "socket"],
 	"keyboard/KeyWell": ["up", "socket"],
@@ -83,7 +90,7 @@ static func finish(kind: String, id: String, material: String, d: Dictionary, in
 		return _pieces[key]
 	# Tone down synthetic primaries and warm the neutral injection-moulded housings.
 	var tint := Color.from_hsv(color.h, color.s * 0.73, color.v * 0.94)
-	if key_pos.x >= 0 or name in ["Glass", "Timer", "PanelDisplay"]:
+	if key_pos.x >= 0 or name in ["Glass", "Timer", "PanelDisplay"] or stock in ["cast", "board", "leaves", "enamel"]:
 		tint = Color.WHITE
 	var mat_key := [stock, tint, key_pos.x >= 0]
 	if not _surfaces.has(mat_key):

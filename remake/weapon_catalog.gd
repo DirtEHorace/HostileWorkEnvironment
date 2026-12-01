@@ -328,16 +328,16 @@ static func _build_recipe(kind: String) -> Dictionary:
 			material = "metal"
 			parts.append(_part("key", title, material, 0.24, [
 				_torus("Bow", Vector3(-0.12, 0.06, 0), Vector3(0.17, 0.046, 0.17), paint),
-				_b("Blade", Vector3(0.045, 0.06, 0), Vector3(0.22, 0.044, 0.058), paint),
-				_b("Tooth", Vector3(0.12, 0.06, 0.042), Vector3(0.056, 0.042, 0.055), paint),
-				_b("Notch", Vector3(0.018, 0.06, 0.037), Vector3(0.031, 0.04, 0.043), paint)]))
+				_b("Blade", Vector3(0.045, 0.06, 0), Vector3(0.22, 0.044, 0.058), AMBER),
+				_b("Tooth", Vector3(0.12, 0.06, 0.042), Vector3(0.056, 0.042, 0.055), AMBER),
+				_b("Notch", Vector3(0.018, 0.06, 0.037), Vector3(0.031, 0.04, 0.043), AMBER)]))
 		"cuck_chair":
 			title = "Cuck Chair"
-			paint = Color("ad613c")
+			paint = Color("79543d")
 			material = "wood"
 			var frame := _legs(0.54, 0.55, 0.42, 0.075, paint)
 			frame.append_array([
-				_b("Seat", Vector3(0, 0.43, 0), Vector3(0.60, 0.11, 0.62), Color("e7bb77")),
+				_b("Seat", Vector3(0, 0.43, 0), Vector3(0.60, 0.11, 0.62), Color("897b65")),
 				_b("Backrest", Vector3(0, 0.75, 0.28), Vector3(0.58, 0.55, 0.11), paint),
 				_b("BackCushion", Vector3(0, 0.77, 0.21), Vector3(0.48, 0.38, 0.08), Color("924a58"))])
 			parts.append(_part("whole_chair", title, material, 6.0, frame))
@@ -363,7 +363,7 @@ static func _build_recipe(kind: String) -> Dictionary:
 				_s("Stone", Vector3(0, 0.25, 0), Vector3(0.65, 0.5, 0.52), paint)]))
 		"helicopter_wreck":
 			title = "Helicopter Wreckage"
-			paint = Color("e98a49")
+			paint = Color("854e4e")
 			material = "metal"
 			parts.append(_part("rotor_blade", "Rotor Blade", material, 8.0, [
 				_b("Blade", Vector3(0, 0, -0.19), Vector3(0.22, 0.09, 1.65), DARK),
