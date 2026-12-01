@@ -612,9 +612,13 @@ func update_hud(state: Dictionary) -> void:
 	_crosshair.set_charge(charge)
 	_crosshair.visible = alive
 	_counter.visible = alive and bool(state.get("counter_ready", false))
-	_heavy_cue.visible = alive and charge >= 1.0
+	var no_throw := bool(state.get("in_break_room", false))
+	_heavy_cue.visible = alive and (no_throw or charge >= 1.0)
+	_heavy_cue.text = "BREAK ROOM • NO THROWING" if no_throw else "READY: POWER THROW\nRELEASE ONE PART"
 	_weapon_hint.text = "READY: POWER THROW\nRELEASE ONE PART" if charge >= 1.0 else "TAP %s / ONE PART\nHOLD .9s / SAME PART, HARDER" % _attack_binding
 	var pilot_status := str(state.get("pilot_status", ""))
+	if no_throw:
+		_weapon_hint.text = "Step outside the break room to throw."
 	if not pilot_status.is_empty():
 		_weapon.text = "Gunship"
 		_next_part.text = pilot_status

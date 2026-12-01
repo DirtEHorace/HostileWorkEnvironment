@@ -512,6 +512,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_released("attack") and local_charge >= 0.0:
 		local_charge = -1.0
 		audio.stop_charge()
+		elif actor and arena.in_break_room(actor.position):
+			return
 		_send_action("fire")
 	if event.is_action_pressed("counter"):
 		local_charge = -1.0
@@ -1348,7 +1350,10 @@ func _update_local_ui(delta: float) -> void:
 		local_charge = -1.0
 		audio.stop_charge()
 		return
-	if local_charge >= 0.0 and (actor.health <= 0.0 or actor.weapon_kind.is_empty()):
+	var in_break_room := arena.in_break_room(actor.position)
+	if local_charge >= 0.0 and (actor.health <= 0.0 or actor.weapon_kind.is_empty() or in_break_room):
+		if in_break_room:
+			_send_action("cancel")
 		local_charge = -1.0
 		audio.stop_charge()
 	var selected: RumblePickup
@@ -1411,7 +1416,7 @@ func _update_local_ui(delta: float) -> void:
 	if roof.reveal_banner_until > _now():
 		event = RoofAccess.REVEAL_BANNER
 	var next_part := str(Catalog.component(actor.weapon_kind, actor.remaining_parts[0]).title) if not actor.remaining_parts.is_empty() else ""
-	ui.update_hud({"kind": actor.weapon_kind, "parts": actor.remaining_parts, "pilot_status": pilot_status, "missile_reload": missile_reload,
+	ui.update_hud({"kind": actor.weapon_kind, "parts": actor.remaining_parts, "pilot_status": pilot_status, "missile_reload": missile_reload, "in_break_room": in_break_room,
 		"health": actor.health, "score": actor.score, "time": clock, "phase": phase, "room": arena.room_name(actor.position), "weapon": actor.weapon_kind.replace("_", " ") if not actor.weapon_kind.is_empty() else "Bare hands", "ammo": actor.ammo, "next_part": next_part, "charge": charge, "counter_ready": _now() >= float(counter_ready.get(actor.actor_id, 0.0)), "protected": actor.protected_until > _now() or arena.in_break_room(actor.position), "brace": _input_active() and Input.is_action_pressed("slide"), "prompt": prompt, "event": event, "alive": actor.health > 0.0})
 	if not roof_action.is_empty():
 		ui.place_prompt(get_viewport().get_visible_rect().size * Vector2(0.5, 0.6))
