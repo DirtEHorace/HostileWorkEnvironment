@@ -284,16 +284,6 @@ func _build_lobby() -> void:
 	column.add_child(gap)
 	_connect_buttons.append(_button(column, "Join game", func() -> void: join_requested.emit(), true))
 	_connect_buttons.append(_button(column, "Settings", func() -> void: settings_requested.emit()))
-	for button in _connect_buttons:
-		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		button.add_theme_font_size_override("font_size", 24)
-		button.add_theme_stylebox_override("normal", _style(Color.TRANSPARENT, INK, 0))
-		var selected := _style(Color("48373a"), Color("e3a482"), 0)
-		selected.border_width_left = 3
-		for state in ["hover", "focus", "pressed"]:
-			button.add_theme_stylebox_override(state, selected)
-		for state in ["font_color", "font_hover_color", "font_focus_color", "font_pressed_color"]:
-			button.add_theme_color_override(state, PAPER)
 	var identity := _box(column, true)
 	_label(identity, "Playing as", 14, PAPER)
 	name_input = LineEdit.new()
@@ -303,10 +293,26 @@ func _build_lobby() -> void:
 	name_input.custom_minimum_size.y = 38
 	name_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	name_input.accessibility_name = "Player name"
-	name_input.add_theme_stylebox_override("normal", _style(Color("413639"), Color("625457")))
+	var field := _style(Color("413639"), Color("625457"))
+	name_input.add_theme_stylebox_override("normal", field)
+	name_input.add_theme_stylebox_override("read_only", field)
 	name_input.add_theme_color_override("font_color", PAPER)
+	name_input.add_theme_color_override("font_uneditable_color", Color("b9aaa9"))
 	identity.add_child(name_input)
 	_cancel = _button(column, "Cancel connection", func() -> void: leave_requested.emit())
+	var idle := _style(Color.TRANSPARENT, INK, 0)
+	var selected := _style(Color("48373a"), Color("e3a482"), 0)
+	selected.border_width_left = 3
+	for button: Button in _connect_buttons + [_cancel]:
+		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		button.add_theme_font_size_override("font_size", 24)
+		for state in ["normal", "disabled"]:
+			button.add_theme_stylebox_override(state, idle)
+		for state in ["hover", "focus", "pressed"]:
+			button.add_theme_stylebox_override(state, selected)
+		for state in ["font_color", "font_hover_color", "font_focus_color", "font_pressed_color"]:
+			button.add_theme_color_override(state, PAPER)
+		button.add_theme_color_override("font_disabled_color", Color("b9aaa9"))
 	_cancel.hide()
 	_lobby_message = _wrap(_label(column, "", 14, PAPER))
 	_lobby_message.max_lines_visible = 2
