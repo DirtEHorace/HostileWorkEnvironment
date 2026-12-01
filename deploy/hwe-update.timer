@@ -2,8 +2,9 @@
 Description=Poll the game repository for changes to master
 
 [Timer]
-OnBootSec=90s
-OnUnitInactiveSec=3min
+OnBootSec=30s
+OnUnitInactiveSec=30s
+AccuracySec=1s
 
 [Install]
 WantedBy=timers.target

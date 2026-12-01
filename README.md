@@ -50,7 +50,7 @@ Server and clients must use the same remake build. Allow the selected UDP port t
 
 ### Production deployment
 
-GitHub Actions builds and publishes the server on each push to `master` without running the test suites. The Debian game server checks every three minutes for the release matching `master` and verifies the executable's SHA-256 before activation. A pending or failed build leaves the current match running. Activation restarts the game, disconnecting players; if startup fails, the updater restores the previous build.
+GitHub Actions builds and publishes the server on each push to `master` without running the test suites. The Debian game server checks every 30 seconds for the release matching `master` and verifies the executable's SHA-256 before activation. A pending or failed build leaves the current match running. Activation restarts the game, disconnecting players; if startup fails, the updater restores the previous build.
 
 To provision a Debian x86-64 host, copy `deploy/` to the host and run `sudo bash deploy/setup-debian.sh` to install the release downloader and systemd units. Allow inbound UDP 7777 at the provider firewall. Changes to the installed updater or units require re-running setup.
 
