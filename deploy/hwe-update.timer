@@ -1,0 +1,9 @@
+[Unit]
+Description=Check GitHub for a new game server
+
+[Timer]
+OnBootSec=90s
+OnUnitInactiveSec=3min
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,43 @@
+#!/bin/bash
+set -euo pipefail
+cd /opt/hwe
+api=https://api.github.com/repos/f-prime/HostileWorkEnvironment
+fetch=(curl --proto '=https' -fsSL --connect-timeout 10 --max-time 120)
+sha=$("${fetch[@]}" "$api/git/ref/heads/master" | jq -er '.object.sha')
+[[ $sha =~ ^[0-9a-f]{40}$ ]]
+target=releases/$sha
+previous=$(readlink current || true)
+[[ $previous != "$target" ]] || exit 0
+tmp=$(mktemp -d releases/.stage.XXXXXXXX)
+trap 'rm -rf "$tmp"' EXIT
+status=$(curl -sS --connect-timeout 10 --max-time 30 -o "$tmp/release" -w '%{http_code}' "$api/releases/tags/server-$sha")
+[[ $status != 404 ]] || exit 0  # master is still building, or its checks failed
+[[ $status == 200 ]]
+asset=$(jq -er '.assets[] | select(.name == "hwe-server")' "$tmp/release")
+digest=$(jq -er '.digest | select(test("^sha256:[a-f0-9]{64}$"))' <<<"$asset")
+"${fetch[@]}" "$(jq -er '.browser_download_url' <<<"$asset")" -o "$tmp/hwe-server"
+echo "${digest#sha256:}  $tmp/hwe-server" | sha256sum -c -
+chmod 755 "$tmp" "$tmp/hwe-server"
+rm "$tmp/release"
+if [[ ! -d $target ]]; then mv -T "$tmp" "$target"; fi
+activate() {
+  ln -sfn "$1" current.next
+  mv -Tf current.next current
+  sudo -n /usr/bin/systemctl restart hwe.service
+}
+if activate "$target"; then
+  for _ in {1..20}; do
+    if systemctl is-active --quiet hwe.service && ss -Huln 'sport = :7777' | grep -q .; then
+      echo "Deployed $sha"
+      # Keep the previous working build for rollback.
+      for old in releases/*; do
+        [[ $old == "$previous" || $old == "$target" || ! -d $old ]] || rm -rf "$old"
+      done
+      exit 0
+    fi
+    sleep 1
+  done
+fi
+echo "Startup failed for $sha" >&2
+if [[ -n $previous ]]; then activate "$previous"; else rm -f current; fi
+exit 1

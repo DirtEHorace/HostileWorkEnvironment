@@ -1,0 +1,18 @@
+[Unit]
+Description=Hostile Work Environment dedicated game server
+After=network.target
+
+[Service]
+User=hwe
+StateDirectory=hwe
+Environment=HOME=/var/lib/hwe
+ExecStart=/opt/hwe/current/hwe-server --headless -- --dedicated-server --bots=7 --port=7777
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

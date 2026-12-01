@@ -1,0 +1,62 @@
+name: Build and deploy game server
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Godot 4.7.1 and Linux release template
+        working-directory: ${{ runner.temp }}
+        run: |
+          base=https://github.com/godotengine/godot/releases/download/4.7.1-stable
+          curl -fLsS --retry 3 "$base/Godot_v4.7.1-stable_linux.x86_64.zip" -o editor.zip
+          curl -fLsS --retry 3 "$base/Godot_v4.7.1-stable_export_templates.tpz" -o templates.zip
+          echo '4ccdab7a48eeccbe8819a2fc1f6262f8d72065d98601bcb3743fcbd7ebd39f373758a788ee3293a05ec5b2c48538266c437404312e372225cd2df273945a2de9  editor.zip' | sha512sum -c -
+          echo 'afcc83d8d3d298038f19c58744a0d660fa75dd4baa33cb55d1011bb2565a2a8c2381728924564cb909e37c205a23f21b521b23bd057993afd43ae4da0b2f9d47  templates.zip' | sha512sum -c -
+          unzip -q editor.zip
+          sudo install Godot_v4.7.1-stable_linux.x86_64 /usr/local/bin/godot
+          unzip -jq templates.zip templates/linux_release.x86_64 -d "$HOME/.local/share/godot/export_templates/4.7.1.stable"
+      - name: Test and export
+        run: |
+          # Godot 4.7.1 can crash importing audio in parallel on a clean checkout.
+          printf '\n[threading]\nworker_pool/max_threads=2\n\n[editor]\nimport/use_multiple_threads=false\n' >> project.godot
+          godot --headless --import
+          git restore project.godot
+          python3 tools/run_physics_tests.py
+          python3 tools/run_remake_dedicated.py
+          godot --headless --export-release 'Linux Server' "$RUNNER_TEMP/hwe-server"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-server
+          path: ${{ runner.temp }}/hwe-server
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-server
+      - name: Publish for the Debian deployment timer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="server-$GITHUB_SHA"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" hwe-server --target "$GITHUB_SHA" --prerelease \
+              --title "Dedicated server ${GITHUB_SHA:0:12}" --notes "Automated Linux server build."
+          fi

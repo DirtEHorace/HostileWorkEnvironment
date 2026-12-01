@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for a tested master build of Hostile Work Environment
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=hwe-deploy
+ExecStart=/usr/local/bin/hwe-update
+TimeoutStartSec=5min

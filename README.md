@@ -27,6 +27,14 @@ There is no local player on a dedicated server, so it accepts eight remote human
 
 Host and guests must use the same remake build. Allow the selected UDP port through the server firewall and forward it on the router for direct internet hosting. Replace `127.0.0.1` with the server's reachable address when joining from another machine. There is no matchmaking, relay, or automatic NAT traversal. The remake reads `--port` but does not implement the legacy `--bind` argument.
 
+### Production deployment
+
+The Debian x86-64 server is at **108.61.215.215:7777 (UDP)**. A push to `master` runs `.github/workflows/server.yml`: GitHub Actions imports the project, runs the physics and multiplayer checks, exports the Linux executable, and publishes a prerelease tagged `server-<commit>`. Failed checks leave the running game alone.
+
+The host checks the public repository every three minutes, verifies the download against GitHub's SHA-256 digest, switches releases, and restarts the game (disconnecting active players). If startup fails, it restores the previous build. No GitHub deploy secrets are needed. To provision another Debian host, copy `deploy/` there and run `sudo bash deploy/setup-debian.sh`; allow inbound UDP 7777 at the provider firewall as well.
+
+On the host, use `readlink /opt/hwe/current` to see the deployed revision, `journalctl -u hwe.service` for game logs, or `sudo systemctl start hwe-update.service` to check for an update immediately. Deployment logs are in `journalctl -u hwe-update.service`.
+
 ## Play
 
 - Five-second warmup, four-minute match, twelve-second recap, then an automatic new warmup.
