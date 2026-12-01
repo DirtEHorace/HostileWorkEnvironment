@@ -352,7 +352,7 @@ func _remove_actor(id: int) -> void:
 		if shot.owner_id == id:
 			shot.arm(0, [])
 			shot.armed = false
-	for minion: RumbleMinion in minions.values():
+	for minion: Minion in minions.values():
 		if minion.owner_id == id:
 			_destroy_minion(minion, 0)
 	if actors.has(id):
@@ -605,7 +605,7 @@ func _physics_process(delta: float) -> void:
 					_remove_shot(shot)
 				else:
 					shot.simulate(delta)
-		for minion: RumbleMinion in minions.values():
+		for minion: Minion in minions.values():
 			if phase in ["running", "overtime"]:
 				minion.simulate(delta, self)
 			if minion.life <= 0.0 or minion.position.y < -8.0:
@@ -757,7 +757,7 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 			# Shoves flatten enemy CRT bots; they sit low, so compare horizontally.
 			var facing := actor.get_aim_direction()
 			facing.y = 0.0
-			for minion: RumbleMinion in minions.values():
+			for minion: Minion in minions.values():
 				var offset := minion.position - actor.position
 				var flat := Vector3(offset.x, 0.0, offset.z)
 				if minion.owner_id != id and flat.length() < 2.1 and absf(offset.y) < 1.2 and facing.normalized().dot(flat.normalized()) > 0.3:
@@ -1040,7 +1040,7 @@ func _remove_shot(shot: RumbleProjectile) -> void:
 	shot.queue_free()
 
 
-func _spawn_minion(serial: int, owner: int, pose: Transform3D, motion: Vector3) -> RumbleMinion:
+func _spawn_minion(serial: int, owner: int, pose: Transform3D, motion: Vector3) -> Minion:
 	minion_serial = maxi(minion_serial, serial)
 	var minion := Minion.new()
 	minion.minion_id = serial
@@ -1063,9 +1063,9 @@ func combatant(id: int) -> Node3D:
 	return null
 
 
-func minion_attack(minion: RumbleMinion, target: Node3D) -> void:
+func minion_attack(minion: Minion, target: Node3D) -> void:
 	var at := target.global_position + Vector3.UP * 0.4
-	if target is RumbleMinion:
+	if target is Minion:
 		_hit_minion(target, minion.owner_id)
 		return
 	var push := (target.global_position - minion.global_position)
@@ -1083,7 +1083,7 @@ func _minion_hit_lands(attacker: int) -> bool:
 
 
 ## One hit dents a CRT bot; the second (Minion.HITS) knocks it out.
-func _hit_minion(minion: RumbleMinion, attacker: int) -> void:
+func _hit_minion(minion: Minion, attacker: int) -> void:
 	if not minions.has(minion.minion_id) or not _minion_hit_lands(attacker):
 		return
 	if minion.take_hit():
@@ -1092,7 +1092,7 @@ func _hit_minion(minion: RumbleMinion, attacker: int) -> void:
 		_broadcast("combat_event", ["impact", attacker, 0, minion.global_position + Vector3.UP * 0.3, MINION_KIND, "bezel"])
 
 
-func _destroy_minion(minion: RumbleMinion, _killer: int) -> void:
+func _destroy_minion(minion: Minion, _killer: int) -> void:
 	if not minions.has(minion.minion_id):
 		return
 	minions.erase(minion.minion_id)
@@ -1103,7 +1103,7 @@ func _destroy_minion(minion: RumbleMinion, _killer: int) -> void:
 
 
 func _clear_minions() -> void:
-	for minion: RumbleMinion in minions.values():
+	for minion: Minion in minions.values():
 		minion.queue_free()
 	minions.clear()
 
@@ -1114,8 +1114,8 @@ func _shot_contact(shot: RumbleProjectile, collider: Object, at: Vector3, _norma
 	if roof.hit_helicopter(shot, collider):
 		shot.armed = false
 		return
-	if collider is RumbleMinion:
-		var minion: RumbleMinion = collider
+	if collider is Minion:
+		var minion: Minion = collider
 		if minion.owner_id != shot.owner_id and minions.has(minion.minion_id):
 			_hit_minion(minion, shot.owner_id)
 		return
@@ -1457,7 +1457,7 @@ func _snapshot(incremental: bool = false) -> Dictionary:
 				sent_supplies[prop.pickup_id] = item
 			supplies.append(item)
 	var bots: Array = []
-	for minion: RumbleMinion in minions.values():
+	for minion: Minion in minions.values():
 		bots.append(minion.capture_physics())
 	return {"frame": snapshot_serial, "round": round_number, "phase": phase, "time": remaining, "actors": people, "shots": shots, "supplies": supplies, "drops": drops, "minions": bots, "event": event_name, "counters": counter_scores, "roof": roof.capture(now)}
 
@@ -1595,7 +1595,7 @@ func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
 	for data: Dictionary in state.get("minions", []):
 		var id := int(data.id)
 		minion_ids.append(id)
-		var minion: RumbleMinion = minions.get(id)
+		var minion: Minion = minions.get(id)
 		var fresh := not is_instance_valid(minion)
 		if fresh:
 			minion = _spawn_minion(id, int(data.owner), data.t, data.v)
