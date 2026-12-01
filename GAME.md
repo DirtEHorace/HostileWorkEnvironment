@@ -39,6 +39,19 @@ Firing, countering, or shoving ends the actor's protection. Damage does not hurt
 
 Live standings and recap show names, scores, deaths, and successful counters. The recap includes employee/counter awards and Leave/Settings controls; the host or solo player can restart early. Display ordering uses score, then fewer deaths and name, but tied top scores still count as a draw, not a death-count tiebreak victory.
 
+## Killstreaks And Minimap
+
+Kills are counted per actor, are awarded only through authoritative damage, and reset when that actor is KO'd. Rewards are granted at exactly 3, 6, 9, and 12 kills; later KOs do not re-grant them. Streak state and active plane poses are replicated in snapshots. Bots can earn streaks but do not spend them.
+
+| Kills | Reward | Details |
+| --- | --- | --- |
+| 3 | Paperwork Airstrike | Launches a controllable paper airplane carrying one grenade. Left mouse / right trigger detonates it early; otherwise it detonates after 20 seconds. The blast has a 5 m radius, requires line of sight, and excludes its owner. No announcement. |
+| 6 | Security Camera Access | Enemies appear as static minimap pings every 4 seconds for 36 seconds. Announces **The walls have ears**. |
+| 9 | Human Resource Firing | Mark three living enemies. Each marked employee loses 50 of 100 base health as ten 5-damage ticks over 10 seconds, credited to the attacker, with zero impulse. Announces **You're fired!** |
+| 12 | Active Shooter | Grants a semi-automatic M16 with 60 rounds. Each hit deals 50 damage, so two shots KO a 100-health employee; misses still spend ammo. Announces **There's an active shooter in the buildling.** |
+
+Attack input is contextual when several rewards are held, in this priority: detonate active plane, fire M16, mark an HR target, launch the airstrike, then the normal throw or shove. The HUD prompt shows the current action and the status strip shows all ready or active rewards. The circular top-right minimap is world-aligned with north at the top, fits the full arena inside its circle, draws floor-specific authored obstacles and large furnishings, places the player arrow at their actual position, and uses the same floor threshold as room names for pings.
+
 ## Weapons
 
 `remake/weapon_catalog.gd` defines each piece's ID, geometry/bounds, material, mass, damage, launch speed, knockback, recovery, physical-heavy flag, throw scale, and optional special behavior. Combat values derive from authored mass/material, not simulated impact energy. Larger/heavier parts generally hit harder, launch more slowly, and recover more slowly; fabric reduces damage. An object's role changes as pieces are removed.
@@ -85,7 +98,7 @@ Solo and listen hosting start with one human plus 1-7 requested bots. Dedicated 
 
 ## Authority And Network
 
-ENet direct-IP sessions use UDP 7777 by default. Listen hosting reserves one local slot and accepts seven remotes; dedicated hosting accepts eight. Registration checks remake protocol **4** and times out unregistered connections after twelve seconds. A reliable initial baseline includes actor rigs, held-body IDs, component inventories, projectiles, and original/runtime furniture state. Host departure returns clients to the lobby rather than migrating authority.
+ENet direct-IP sessions use UDP 7777 by default. Listen hosting reserves one local slot and accepts seven remotes; dedicated hosting accepts eight. Registration checks remake protocol **5** and times out unregistered connections after twelve seconds. A reliable initial baseline includes actor rigs, held-body IDs, component inventories, projectiles, killstreak state, active plane poses, and original/runtime furniture state. Host departure returns clients to the lobby rather than migrating authority.
 
 The server owns all rigid-body simulation, bot decisions, charge timing, holds, contacts, damage, scoring, respawns, phases, and restocks. Clients submit bounded movement/aim commands at approximately 30 Hz and reliable action requests. Full world snapshots target 20 Hz, DEFLATE-compressed with a 262144-byte decoded budget and at most 64 fragments of 960 bytes each on unreliable channel 3. Oversized frames are rejected; frame ordering and stale incomplete-frame cleanup bound assembly.
 
@@ -107,15 +120,18 @@ remake/
   weapon_catalog.gd            23 component recipes, models, per-piece stats/bounds
   rumble_pickup.gd              Compound rigid furniture, joints, spring holds, state
   rumble_projectile.gd          CCD rigid pieces, contact delivery, disarming, debris
+  rumble_paper_plane.gd         Pilotable paper airplane, camera, grenade timer
   rumble_effects.gd             Cosmetic combat effects
-  rumble_ui.gd                  Lobby, HUD, standings, recap
+  rumble_ui.gd                  Lobby, HUD, circular minimap, standings, recap
 scripts/ui/session_menu.gd      Shared local menu, settings, rebinding
 scripts/audio/game_audio.gd     Shared audio playback
 tests/remake_*.gd               Gameplay, network, drops, endurance, capture checks
 tests/component_*.gd            Catalog, projectile, arena, integration, capture checks
+tests/minimap_geometry.gd       Circular minimap layout and ping checks
+tests/killstreaks.gd            Server-authoritative streak award checks
 tests/bot_components.gd         Component-aware bot combat checks
 tests/room_capture.gd           Furnished-room rendered captures
-tools/run_physics_tests.py      Primary seven-suite physical-contract runner
+tools/run_physics_tests.py      Primary nine-suite physical-contract runner
 tools/run_remake_tests.py       Historical retired-kinematic-contract runner
 tools/run_remake_dedicated.py   Dedicated multi-client runner
 Main.tscn, main.gd, player.gd   Retained legacy entry/controller/player
@@ -128,6 +144,6 @@ The remake is a new entry/controller stack, not a removal of the previous game. 
 
 There are no accounts, matchmaking, relay/NAT traversal, replay, persistent progression, fully destructible shell/cover, or bot-difficulty UI. Legacy policies, disasters, and reusable corpse ammunition are not current features. Live office furniture and active ragdolls are implemented, not proof of finished feel or release readiness.
 
-Use [README.md](README.md) for commands. `tools/run_physics_tests.py` covers catalog, actor, furniture, rigid projectiles, integration, navigation, and replication in seven isolated suites. The updated dedicated runner supports `--clients 8` with the new physical state. Older kinematic suites remain historical, not primary acceptance checks. Isolated joint-stress samples and finite local ENet scenarios are not commercial benchmarks or eight-human/WAN validation; no pass result is asserted here.
+Use [README.md](README.md) for commands. `tools/run_physics_tests.py` covers catalog, actor, furniture, rigid projectiles, integration, navigation, replication, minimap geometry, and killstreaks in nine isolated suites. The updated dedicated runner supports `--clients 8` with the new physical state. Older kinematic suites remain historical, not primary acceptance checks. Isolated joint-stress samples and finite local ENet scenarios are not commercial benchmarks or eight-human/WAN validation; no pass result is asserted here.
 
 Known risks include active-ragdoll balance and stair/contact tuning, heavy holds and joint stress, fast rotating or thin-body CCD/contact reporting, query edge cases, and bandwidth/loss behavior of all-or-nothing snapshots. Manual checks remain necessary for server-delayed movement feel, controller mappings, audio, accessibility, visual readability, and complete human matches.

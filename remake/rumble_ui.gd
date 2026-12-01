@@ -16,6 +16,8 @@ const INK := Color("173c43")
 const MUTED := Color("53696a")
 const ORANGE := Color("bb431d")
 const RULE := Color("c9c3af")
+const MAP_INK := Color("173c43")
+const MAP_PAPER := Color("f4ecd9")
 
 var name_input: LineEdit
 var address_input: LineEdit
@@ -51,6 +53,7 @@ var _counter: Label
 var _prompt: Label
 var _event: Label
 var _crosshair: Reticle
+var _minimap: MiniMap
 var _feed: VBoxContainer
 var _notices: Array[Dictionary] = []
 var _results: PanelContainer
@@ -138,6 +141,77 @@ class Reticle extends Control:
 			for direction: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:
 				draw_line(center + direction * 12.0, center + direction * (19.0 if lethal else 16.0), Color("173c43"), 5.0, true)
 				draw_line(center + direction * 12.0, center + direction * (19.0 if lethal else 16.0), hit_color, 2.0, true)
+
+
+class MiniMap extends Control:
+
+	static func floor_for(y: float) -> float:
+		return RumbleArena.SECOND_FLOOR_Y if y >= RumbleArena.SECOND_FLOOR_Y - 0.3 else 0.0
+
+	var obstacles: Array[Dictionary] = []
+	var floor_y := 0.0
+	var player_position := Vector3.ZERO
+	var player_yaw := 0.0
+	var pings: Array[Vector3] = []
+	var _center := Vector2(94.0, 94.0)
+	var _radius := 86.0
+	var _scale := 2.78
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func set_map_size(map_size: Vector2) -> void:
+		custom_minimum_size = map_size
+		_center = map_size * 0.5
+		_radius = minf(map_size.x, map_size.y) * 0.46
+		_scale = _radius / sqrt(25.0 * 25.0 + 18.0 * 18.0)
+		queue_redraw()
+
+	func update_map(map_obstacles: Array[Dictionary], level: float, position: Vector3, yaw: float, enemy_pings: Array[Vector3]) -> void:
+		obstacles = map_obstacles
+		floor_y = level
+		player_position = position
+		player_yaw = yaw
+		pings = []
+		for ping: Vector3 in enemy_pings:
+			if floor_for(ping.y) == level:
+				pings.append(ping)
+		queue_redraw()
+
+	func _point(position: Vector3) -> Vector2:
+		return _center + Vector2(position.x, position.z) * _scale
+
+	func _draw() -> void:
+		draw_circle(_center, _radius, Color(MAP_INK, 0.92))
+		for distance in [0.33, 0.66]:
+			draw_arc(_center, _radius * distance, 0, TAU, 48, Color(MAP_PAPER, 0.16), 1.0, true)
+		draw_line(_center + Vector2(-_radius, 0), _center + Vector2(_radius, 0), Color(MAP_PAPER, 0.12), 1.0)
+		draw_line(_center + Vector2(0, -_radius), _center + Vector2(0, _radius), Color(MAP_PAPER, 0.12), 1.0)
+		for obstacle: Dictionary in obstacles:
+			var position: Vector3 = obstacle.position
+			var size: Vector3 = obstacle.size
+			var half := Vector2(size.x, size.z) * (_scale * 0.5)
+			var point := _point(position)
+			var corners := PackedVector2Array([point - half, point + Vector2(half.x, -half.y), point + half, point + Vector2(-half.x, half.y)])
+			var inside := true
+			for corner: Vector2 in corners:
+				inside = inside and corner.distance_to(_center) <= _radius
+			if inside:
+				draw_colored_polygon(corners, Color("b7ad92"))
+		for ping: Vector3 in pings:
+			if floor_for(ping.y) != floor_y:
+				continue
+			var marker := _point(ping)
+			if marker.distance_to(_center) <= _radius - 3.0:
+				draw_circle(marker, 4.0, Color("ef8247"))
+				draw_arc(marker, 6.0, 0, TAU, 20, Color("ef8247"), 1.0, true)
+		var player_point := _point(player_position)
+		var facing := Vector2(-sin(player_yaw), -cos(player_yaw))
+		var tip := player_point + facing * 10.0
+		var side := facing.orthogonal() * 5.0
+		draw_colored_polygon(PackedVector2Array([tip, player_point - facing * 5.0 + side, player_point - facing * 5.0 - side]), MAP_PAPER)
+		draw_arc(_center, _radius, 0, TAU, 64, Color(MAP_PAPER, 0.85), 2.0, true)
+		draw_string(ThemeDB.fallback_font, _center + Vector2(-12, -_radius + 14), "N", HORIZONTAL_ALIGNMENT_CENTER, -1, 10, MAP_PAPER)
 
 
 func _ready() -> void:
@@ -480,6 +554,9 @@ func _build_hud() -> void:
 	_crosshair = Reticle.new()
 	_hud.add_child(_crosshair)
 	_place(_crosshair, Vector2(0.5, 0.5), Vector2(0.5, 0.5), Vector4(-32, -32, 32, 32))
+	_minimap = MiniMap.new()
+	_minimap.name = "MiniMap"
+	_hud.add_child(_minimap)
 	_hud_controls = _wrap(_label(_hud, "", 12, PAPER))
 	_hud_controls.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_hud_controls.add_theme_color_override("font_outline_color", INK)
@@ -580,8 +657,14 @@ func _resize() -> void:
 	var report_height := minf(510, viewport_size.y - 48)
 	for report: PanelContainer in [_results, _scoreboard]:
 		_place(report, Vector2(0.5, 0.5), Vector2(0.5, 0.5), Vector4(-report_width / 2, -report_height / 2, report_width / 2, report_height / 2))
-	# Keep notifications outside the central event ribbon at 800px as well.
-	_place(_feed, Vector2(1, 0), Vector2(1, 0), Vector4(-250 if compact else -278, 196, -24, 196))
+	# Circular floor map sits top-right; notifications start below it.
+	var map_size := 156.0 if compact else 188.0
+	var map_margin := 20.0 if compact else 24.0
+	_minimap.set_map_size(Vector2(map_size, map_size))
+	_place(_minimap, Vector2(1, 0), Vector2(1, 0), Vector4(-map_size - map_margin, 12 if compact else 16, -map_margin, (12 if compact else 16) + map_size))
+	# Keep notifications outside the map and central event ribbon at 800px as well.
+	_place(_feed, Vector2(1, 0), Vector2(1, 0), Vector4(-250 if compact else -278, 184 if compact else 224, -24, 184 if compact else 224))
+	_place(_event, Vector2(0.5, 0), Vector2(0.5, 0), Vector4(-150 if compact else -235, 118, 150 if compact else 235, 180))
 	# The compact prompt stays in the gap between the two bottom cards.
 	_place(_prompt, Vector2(0.5, 0.5), Vector2(0.5, 0.5), Vector4(-108 if compact else -220, 86 if compact else 102, 96 if compact else 220, 148))
 	_prompt.max_lines_visible = 3 if compact else 2
@@ -650,13 +733,37 @@ func update_hud(state: Dictionary) -> void:
 	_charge.value = charge
 	_crosshair.set_charge(charge)
 	_crosshair.visible = alive
-	_counter.visible = alive and bool(state.get("counter_ready", false))
+	var status: Array[String] = []
+	var streak: Dictionary = state.get("streak", {})
+	if bool(streak.get("plane_active", false)):
+		status.append("AIRSTRIKE %02d SECONDS" % ceili(float(streak.get("plane_remaining", 0.0))))
+	if int(streak.get("rifle_ammo", 0)) > 0:
+		status.append("M16 ROUNDS %d" % int(streak.rifle_ammo))
+	if int(streak.get("hr_targets", 0)) > 0:
+		status.append("HR TARGETS %d" % int(streak.hr_targets))
+	if bool(streak.get("plane_ready", false)):
+		status.append("PAPERWORK AIRSTRIKE READY")
+	var radar := float(state.get("radar_remaining", 0.0))
+	if radar > 0.0:
+		status.append("CAMERAS %02d" % ceili(radar))
+	if int(streak.get("kills", 0)) > 0:
+		status.append("KILLSTREAK %d" % int(streak.kills))
+	if bool(state.get("counter_ready", false)):
+		status.append("COUNTER READY")
+	_counter.text = " / ".join(status)
+	_counter.visible = alive and not status.is_empty()
 	_heavy_cue.visible = alive and charge >= 1.0
 	_weapon_hint.text = "READY: POWER THROW\nRELEASE ONE PART" if charge >= 1.0 else "TAP %s / ONE PART\nHOLD .9s / SAME PART, HARDER" % _attack_binding
 	_prompt.text = str(state.get("prompt", ""))
 	_prompt.visible = not _prompt.text.is_empty()
 	_event.text = str(state.get("event", ""))
 	_event.visible = not _event.text.is_empty()
+
+
+func update_minimap(arena: RumbleArena, position: Vector3, yaw: float, enemy_pings: Array[Vector3] = []) -> void:
+	var local_position := arena.to_local(position)
+	var floor_y := MiniMap.floor_for(local_position.y)
+	_minimap.update_map(arena.minimap_obstacles(floor_y), floor_y, local_position, yaw, enemy_pings)
 
 
 func show_results(entries: Array, headline: String, countdown: float) -> void:

@@ -64,8 +64,13 @@ def main():
                     last_sample = time.monotonic()
                     pids = [str(p.pid) for p in processes.values() if p.poll() is None]
                     if pids:
-                        sample = subprocess.run(["ps", "-o", "rss=", "-p", ",".join(pids)], capture_output=True, text=True, timeout=3)
-                        peak_kib = max(peak_kib, sum(int(n) for n in sample.stdout.split()))
+                        try:
+                            sample = subprocess.run(["ps", "-o", "rss=", "-p", ",".join(pids)], capture_output=True, text=True, timeout=3)
+                        except (FileNotFoundError, OSError):
+                            # RSS sampling is optional on platforms without ps.
+                            pass
+                        else:
+                            peak_kib = max(peak_kib, sum(int(n) for n in sample.stdout.split()))
                 if len(processes) == args.clients + 2 and all(p.poll() == 0 for p in processes.values()):
                     rosters = [re.findall(r"^ROSTER (.+)$", output[role], re.M) for role in processes if role != "bad-version"]
                     if any(len(r) != 1 for r in rosters) or len({r[0] for r in rosters}) != 1:

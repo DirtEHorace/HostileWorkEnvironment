@@ -21,23 +21,38 @@ SUITES = {
     "integration": ("physics_integration.gd", rb"PHYSICS INTEGRATION: PASS \(\d+ checks, 0 failures\)"),
     "nav": ("physical_navigation.gd", rb"PHYSICAL NAVIGATION: 0 failures"),
     "replication": ("physics_replication.gd", rb"PHYSICS REPLICATION: PASS \(0 failures\)"),
+    "minimap": ("minimap_geometry.gd", rb"MINIMAP GEOMETRY: PASS \(0 failures\)"),
+    "killstreaks": ("killstreaks.gd", rb"KILLSTREAKS: PASS \(0 failures\)"),
 }
 ERROR = re.compile(rb"\b(?:ERROR|SCRIPT ERROR|Parse Error)\b", re.IGNORECASE)
 
 
-def stop(process):
-    """Reap the whole session, including children that inherited output pipes."""
+def terminate_tree(process):
+    """Terminate the process and any children that inherited output pipes."""
+    if os.name == "nt":
+        subprocess.run(
+            ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        return
     try:
         os.killpg(process.pid, signal.SIGTERM)
     except ProcessLookupError:
         pass
+
+
+def stop(process):
+    terminate_tree(process)
     try:
         return process.communicate(timeout=3)[0]
     except subprocess.TimeoutExpired:
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        if os.name != "nt":
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
         return process.communicate()[0]
 
 
@@ -54,11 +69,12 @@ def run_suite(name, args):
             directory.mkdir(mode=0o700)
             env[f"XDG_{kind}_HOME" if kind != "RUNTIME" else "XDG_RUNTIME_DIR"] = str(directory)
         try:
+            popen_options = {} if os.name == "nt" else {"start_new_session": True}
             process = subprocess.Popen(
                 [args.godot, "--headless", "--path", str(ROOT),
                  "--script", "res://tests/" + filename],
                 cwd=ROOT, env=env, stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT, start_new_session=True,
+                stderr=subprocess.STDOUT, **popen_options,
             )
             # A pass marker is insufficient: the script must explicitly quit zero.
             output = process.communicate(timeout=args.timeout)[0]
@@ -74,10 +90,18 @@ def run_suite(name, args):
                     output = stop(process)
                 else:
                     # Also clean up descendants after a normally exiting parent.
-                    try:
-                        os.killpg(process.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
+                    if os.name == "nt":
+                        subprocess.run(
+                            ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            check=False,
+                        )
+                    else:
+                        try:
+                            os.killpg(process.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
                 process.stdout.close()
         if ERROR.search(output):
             failure = (failure + "; " if failure else "") + "Godot emitted ERROR (including shutdown)"

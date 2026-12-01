@@ -30,6 +30,7 @@ var _excluded: Array[RID] = []
 var _contact_shadows: Array[Transform3D] = []
 var _furnishing_bounds: Array[AABB] = []
 var _navigation_bounds: Array[AABB] = []
+var _map_boxes: Array[Dictionary] = []
 var _tracked_pickups: Dictionary[int, WeakRef] = {}
 
 
@@ -61,6 +62,7 @@ func _box(at: Vector3, size: Vector3, color: Color, solid: bool = false, tilt: f
 		_batches[color] = []
 	_batches[color].append(Transform3D(basis.scaled(size), at))
 	if solid:
+		_map_boxes.append({"position": at, "size": size})
 		var bottom: float = at.y - size.y * 0.5
 		if tilt == 0.0 and size.y >= 0.5 and size.y < 2.4 and (absf(bottom) < 0.01 or absf(bottom - SECOND_FLOOR_Y) < 0.01):
 			_contact_shadows.append(Transform3D(Basis.IDENTITY.scaled(Vector3(size.x + 0.6, 1, size.z + 0.6)), Vector3(at.x, bottom + 0.041, at.z)))
@@ -544,6 +546,25 @@ func track_pickup(prop: RumblePickup) -> void:
 	# replaces its weak reference without retaining a previous scene instance.
 	if prop.pickup_id >= 0 and prop.pickup_id < pickup_spawns.size():
 		_tracked_pickups[prop.pickup_id] = weakref(prop)
+
+
+func minimap_obstacles(floor_y: float) -> Array[Dictionary]:
+	var obstacles: Array[Dictionary] = []
+	for box: Dictionary in _map_boxes:
+		var center: Vector3 = box.position
+		var size: Vector3 = box.size
+		if center.y + size.y * 0.5 > floor_y + 0.12 and center.y - size.y * 0.5 < floor_y + ACTOR_HEIGHT:
+			obstacles.append({"position": to_global(center), "size": size})
+	for id in pickup_spawns.size():
+		var spawn: Dictionary = pickup_spawns[id]
+		if int(spawn.support_id) >= 0 or absf(float(spawn.position.y) - floor_y) > 0.2:
+			continue
+		var bounds: AABB = Catalog.assembly_bounds(spawn.kind, Catalog.component_ids(spawn.kind))
+		if maxf(bounds.size.x, bounds.size.z) < 0.9 or bounds.size.x * bounds.size.z < 0.8:
+			continue
+		var world_bounds := Transform3D(Basis(Vector3.UP, float(spawn.yaw)), spawn.position) * bounds
+		obstacles.append({"position": world_bounds.get_center(), "size": world_bounds.size})
+	return obstacles
 
 
 func _clear(a: Vector3, b: Vector3) -> bool:
