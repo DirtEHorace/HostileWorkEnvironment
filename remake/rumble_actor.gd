@@ -94,9 +94,15 @@ func _ready() -> void:
 	var shirt := _shirt_material()
 	var skin := _material(Color(0.82, 0.59, 0.40))
 	for side: float in [-1.0, 1.0]:
-		var sleeve := _rounded(_view, Vector3(0.24 + side * 0.14, -0.36, -0.61), Vector3(0.095, 0.105, 0.40), shirt)
-		sleeve.rotation = Vector3(-0.35, side * 0.18, -side * 0.12)
-		_rounded(_view, Vector3(0.24 + side * 0.13, -0.30, -0.79), Vector3(0.08, 0.085, 0.10), skin)
+		var wrist := Vector3(side*0.23, -0.305, -0.61)
+		var elbow := Vector3(side*0.39, -0.52, -0.16)
+		var axis := (wrist-elbow).normalized()
+		_sleeve(elbow, wrist, 0.084, 0.057, shirt)
+		_sleeve(wrist-axis*0.015, wrist+axis*0.026, 0.061, 0.060, _material(shirt.albedo_color.lightened(0.2)))
+		var palm := wrist + axis*0.066
+		var hand := _rounded(_view, palm, Vector3(0.102,0.082,0.14), skin)
+		hand.rotation.x = 0.22
+		_rounded(_view, palm+Vector3(-side*0.040,0.017,-0.026), Vector3(0.051,0.046,0.077), skin)
 	_view_carry = Node3D.new()
 	_view_carry.position = Vector3(0.24, -0.18, -0.84)
 	_view.add_child(_view_carry)
@@ -519,6 +525,20 @@ func _bind_physical_art() -> void:
 		shin.position.y = -0.49
 		for child: Node in leg.get_children():
 			child.reparent(_rig.bodies[7 + i * 2 + (1 if child.position.y < -0.3 else 0)], true)
+
+
+func _sleeve(start: Vector3, end: Vector3, lower: float, upper: float, cloth: Material) -> void:
+	var mesh := CylinderMesh.new()
+	mesh.radial_segments = 8
+	mesh.rings = 0
+	mesh.bottom_radius = lower
+	mesh.top_radius = upper
+	mesh.height = start.distance_to(end)
+	var piece := MeshInstance3D.new()
+	piece.mesh = mesh
+	piece.material_override = cloth
+	piece.transform = Transform3D(Basis(Quaternion(Vector3.UP, (end-start).normalized())), (start+end)*0.5)
+	_view.add_child(piece)
 
 
 func _shirt_material() -> StandardMaterial3D:

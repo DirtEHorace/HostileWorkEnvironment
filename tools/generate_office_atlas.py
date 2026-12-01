@@ -157,6 +157,22 @@ for name, mode in [("powder", "brushed"), ("twill", "cloth"), ("porcelain", "gla
     store(name, im)
 
 # Keys are read up close in first person; keep legends on their crowns only.
+im = tile("desk_edge", "wood", (128, 105, 91))
+d = ImageDraw.Draw(im)
+for x in range(10, 81):
+    # Two forearm-length patches of exposed laminate; elsewhere the edge is intact.
+    wear = max(0, 1-abs(x-24)/12, 1-abs(x-65)/10)
+    if wear:
+        d.line((x, 2, x, 2+int(wear*(7+x%4))), fill="#ddc39a")
+store("desk_edge", im)
+im = tile("chair_plate", "brushed", (172,169,157))
+d = ImageDraw.Draw(im)
+d.rounded_rectangle((18,18,77,78), 6, outline="#858379", width=3)
+for x in (25,70):
+    for y in (25,71):
+        d.ellipse((x-4,y-4,x+4,y+4), fill="#474844", outline="#bab5a2")
+d.text((33,42), "M-42", fill="#76766d")
+store("chair_plate", im)
 keys = Image.new("RGB", (16*32, 5*32), "#ccc7b6")
 draw = ImageDraw.Draw(keys)
 for row, chars in enumerate(["1234567890-=[]", "QWERTYUIOP{};:", "ASDFGHJKL;'<>?",

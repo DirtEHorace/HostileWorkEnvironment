@@ -8,7 +8,7 @@ const TILES := ["plastic", "wood", "cloth", "brushed", "glaze", "screen", "rubbe
 	"service", "crt", "inventory", "records", "fridge", "coffee", "soap", "fire",
 	"cooler", "phone", "wash", "tag", "terminal", "lcd", "mesh", "speaker",
 	"louvers", "weave", "leaf", "planner", "drawer", "socket", "rings", "dial", "power", "shade",
-	"powder", "twill", "porcelain"]
+	"powder", "twill", "porcelain", "desk_edge", "chair_plate"]
 static var _pieces := {}
 static var _surfaces := {}
 
@@ -41,24 +41,23 @@ static func _stock(kind: String, name: String, material: String, color: Color) -
 ## Face artwork belongs to the named submesh, never to the assembled object.
 ## Directions: up=top, down=underside, front=-Z, back=+Z.
 const INLAYS := {
-	"chair/SeatPan": ["down", "socket"], "chair/Backrest": ["back", "weave"],
+	"chair/SeatPan": ["down", "chair_plate"], "chair/Backrest": ["back", "weave"],
 	"chair/UpholsteredSeat": ["up", "weave"], "chair/ArmPad": ["down", "socket"],
-	"keyboard/Case": ["down", "service"], "keyboard/KeyWell": ["up", "socket"],
+	"keyboard/KeyWell": ["up", "socket"],
 	"monitor/Glass": ["front", "terminal"],
 	"monitor/RearTube": ["front", "socket"], "monitor/PowerButton": ["front", "power"],
 	"cushion/CareLabel": ["up", "tag"], "cushion/LowerLoft": ["down", "weave"],
 	"extinguisher/InstructionLabel": ["front", "fire"],
 	"copier/PanelDisplay": ["up", "lcd"], "copier/PaperDrawer": ["front", "drawer"],
 	"copier/ScannerLid": ["down", "socket"], "toilet/TankLid": ["down", "wash"],
-	"desk/Panel": ["back", "inventory"],
-	"table/Top": ["down", "inventory"], "cabinet/DoorPanel": ["front", "records"],
+	"desk/EdgeBand": ["front", "desk_edge"],
+	"cabinet/DoorPanel": ["front", "records"],
 	"couch/Frame": ["up", "weave"], "couch/Cushion": ["down", "tag"],
 	"bin/Slat": ["front", "mesh"], "whiteboard/Board": ["front", "planner"],
-	"water_cooler/Vent": ["front", "louvers"], "water_cooler/Body": ["back", "cooler"],
-	"coffee_machine/Reservoir": ["front", "coffee"], "microwave/Window": ["front", "mesh"],
-	"microwave/Timer": ["front", "lcd"], "fridge/DoorPanel": ["front", "fridge"],
+	"water_cooler/Vent": ["front", "louvers"], "microwave/Window": ["front", "mesh"],
+	"microwave/Timer": ["front", "lcd"],
 	"sink/TapDeck": ["down", "wash"], "dispenser/Label": ["front", "soap"],
-	"phone/Base": ["down", "phone"], "phone/Earpiece": ["down", "speaker"],
+	"phone/Earpiece": ["down", "speaker"],
 	"phone/Mouthpiece": ["down", "speaker"], "server_rack/DriveBay": ["front", "louvers"],
 }
 

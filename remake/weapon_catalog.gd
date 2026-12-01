@@ -121,7 +121,7 @@ static func _physics_component(kind: String, id: String) -> Array[Dictionary]:
 		"DarkInterior", "Water", "DriveBay", "ActivityLED", "EdgeBand", "Piping", "Soil",
 		"ShadeInterior", "Switch", "Bullet", "ActionItem", "TapRecess", "Vent", "WaterLevel",
 		"Window", "Timer", "Button", "Interior", "Drain", "Label", "CrossHorizontal", "CrossVertical",
-		"MessageLED", "CordCoil"]
+		"MessageLED", "CordCoil", "DrawerRunner"]
 	for descriptor in geometry:
 		if descriptor.name in ignored:
 			continue
@@ -473,6 +473,8 @@ static func _build_recipe(kind: String) -> Dictionary:
 				var carcass := [_b("Panel", Vector3(0, 0.47, 0.29), Vector3(1.30, 0.40, 0.035), paint)]
 				for dx in [0.252, 0.708]:
 					carcass.append(_b("PedestalSide", Vector3(dx, 0.39, -0.035), Vector3(0.030, 0.66, 0.63), paint.darkened(0.16)))
+					for h in [0.38, 0.57]:
+						carcass.append(_b("DrawerRunner", Vector3(dx+signf(0.48-dx)*0.019,h,-0.035),Vector3(0.009,0.018,0.53), STEEL))
 				carcass.append(_b("PedestalFloor", Vector3(0.48, 0.08, -0.035), Vector3(0.45, 0.04, 0.63), paint.darkened(0.28)))
 				parts.append(_part("modesty_panel", "Desk Carcass", "wood", 4.0, carcass))
 			var supports := _legs(width - 0.18, depth - 0.18, 0.71, 0.055, STEEL)

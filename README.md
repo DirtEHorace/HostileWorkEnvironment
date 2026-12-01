@@ -30,7 +30,12 @@ and Pillow. `tools/office_gallery.gd` renders the catalog from the playable mode
 
 ## Run
 
-Select **Join Online Server** to connect to the public server. To join a different dedicated server, use `--join` as shown below.
+Select **Join game** on the [title screen](docs/office-art/title-screen.jpg) to connect to the public server. To join a different dedicated server, use `--join` as shown below.
+
+In a match, the equipment diagram shows the actual pieces still attached. The
+peach-colored piece goes next: [holding the desk](docs/office-art/desk-held.jpg)
+and [after throwing its drawer](docs/office-art/desk-throw.jpg). Hold the standings
+binding (Tab by default) for scores and a reminder of your controls.
 
 Open the project in Godot 4.7.1 and run the project, or launch from the repository root:
 
