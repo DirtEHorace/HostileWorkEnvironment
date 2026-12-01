@@ -9,7 +9,8 @@ const Shot = preload("res://remake/rumble_projectile.gd")
 const Bot = preload("res://remake/rumble_bot.gd")
 const Interface = preload("res://remake/rumble_ui.gd")
 const Effects = preload("res://remake/rumble_effects.gd")
-const PROTOCOL := 5
+const RoofAccess = preload("res://remake/roof_access.gd")
+const PROTOCOL := 6
 const MIN_ENTITIES := 5
 const SETUP_SECONDS := 5.0
 const PORT := 7777
@@ -17,6 +18,8 @@ const ROUND_SECONDS := 240.0
 const BOT_NAMES := ["Pat from Payroll", "The Intern", "Reply All", "Lunch Thief", "Middle Management", "HR Representative", "Last-Minute Larry"]
 
 var arena: RumbleArena
+var roof: RoofAccess
+var active_round_play := 0.0
 var actors: Dictionary = {}
 var pickups: Dictionary = {}
 var projectiles: Dictionary = {}
@@ -84,6 +87,10 @@ func _ready() -> void:
 	arena = Arena.new()
 	arena.name = "Arena"
 	add_child(arena)
+	roof = RoofAccess.new()
+	roof.game = self
+	roof.arena = arena
+	add_child(roof)
 	effects = Effects.new()
 	add_child(effects)
 	audio = preload("res://scripts/audio/game_audio.gd").new()
@@ -212,6 +219,7 @@ func join_game(address: String = SessionMenu.DEFAULT_SERVER_ADDRESS) -> void:
 
 
 func leave_session(message: String = "") -> void:
+	roof.reset()
 	for id: int in held_bodies.keys():
 		_release_hold(id)
 	var peer := multiplayer.multiplayer_peer as ENetMultiplayerPeer
@@ -328,6 +336,8 @@ func _balance_roster() -> void:
 
 
 func _remove_actor(id: int) -> void:
+	if multiplayer.is_server() and roof.pilot == id:
+		roof.dismount(false)
 	_release_hold(id)
 	for shot: RumbleProjectile in projectiles.values():
 		if shot.owner_id == id:
@@ -406,6 +416,8 @@ func _safe_spawn(id: int) -> Vector3:
 
 
 func _reset_round_world() -> void:
+	roof.reset()
+	active_round_play = 0.0
 	for id: int in held_bodies.keys():
 		_release_hold(id)
 	next_event = 42.0
@@ -463,18 +475,22 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		local_yaw -= event.relative.x * menu.mouse_sensitivity
 		local_pitch = clampf(local_pitch - event.relative.y * menu.mouse_sensitivity, -1.45, 1.45)
+	var actor: RumbleActor = actors.get(multiplayer.get_unique_id())
 	if event.is_action_pressed("interact") and not event.is_echo():
 		local_charge = -1.0
 		audio.stop_charge()
-		if hovered:
+		if actor and not roof.interaction(actor).is_empty():
+			_send_action("roof_interact")
+		elif is_instance_valid(hovered):
 			_send_action("pickup", {"id": hovered.pickup_id})
-		elif hovered_piece:
+		elif is_instance_valid(hovered_piece):
 			_send_action("pickup_piece", {"id": hovered_piece.projectile_id})
 		else:
 			_send_action("drop")
 	if event.is_action_pressed("attack") and local_charge < 0.0:
-		var actor: RumbleActor = actors.get(multiplayer.get_unique_id())
-		if actor and not actor.weapon_kind.is_empty() and phase != "setup":
+		if actor and roof.pilot == actor.actor_id:
+			_send_action("roof_fire")
+		elif actor and not actor.weapon_kind.is_empty() and phase != "setup":
 			local_charge = _now()
 			audio.start_charge()
 			_send_action("charge")
@@ -564,13 +580,18 @@ func _physics_process(delta: float) -> void:
 			actor.simulate(delta, command)
 			actor.set_meta("charging", charge_starts.has(id))
 			actor.set_meta("charge_progress", clampf((_now() - float(charge_starts.get(id, _now()))) / 0.9, 0.0, 1.0))
-			if actor.position.y < -8.0:
+			if roof.outside(actor.position):
 				_release_hold(id)
 				actor.reset_at(_safe_spawn(id))
+		roof.step(delta)
 		_drive_holds(delta)
 		for shot: RumbleProjectile in projectiles.values():
 			if is_instance_valid(shot):
-				shot.simulate(delta)
+				if shot.kind in Catalog.OBJECTIVE_ITEMS and roof.outside(shot.position):
+					roof.return_lost_shot(shot)
+					_remove_shot(shot)
+				else:
+					shot.simulate(delta)
 		snapshot_clock += delta
 		if snapshot_clock >= 0.05:
 			snapshot_clock = 0.0
@@ -604,6 +625,16 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 			return
 		actor.aim_yaw = fposmod(yaw, TAU)
 		actor.aim_pitch = clampf(pitch, -1.45, 1.45)
+	if action == "roof_interact":
+		charge_starts.erase(id)
+		roof.interact(actor)
+		return
+	if roof.pilot == id:
+		if action == "roof_fire":
+			roof.fire(actor)
+		return
+	if actor.weapon_kind == "helicopter_key" and action not in ["charge", "fire"]:
+		return
 	var now := _now()
 	match action:
 		"pickup":
@@ -619,7 +650,7 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 				return
 			if not _line_clear(actor.camera.global_position, piece.global_position):
 				return
-			if not _make_body_room():
+			if piece.kind not in Catalog.OBJECTIVE_ITEMS and not _make_body_room():
 				_action_notice(id, "Too much loose furniture nearby. Try a standing supply.")
 				return
 			var spec := Catalog.component(piece.kind, piece.component_id)
@@ -649,7 +680,7 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 				return
 			var component_id := prop.remaining_parts[0]
 			var spec := Catalog.component(actor.weapon_kind, component_id)
-			var charge := clampf(elapsed / 0.9, 0.0, 1.0)
+			var charge := 0.0 if prop.kind == "helicopter_key" else clampf(elapsed / 0.9, 0.0, 1.0)
 			var direction := actor.get_aim_direction()
 			var source := prop.component_world_transform(component_id)
 			var release := Transform3D(source.basis, source * spec.bounds.get_center())
@@ -657,7 +688,7 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 				_action_notice(id, "That part is blocked. Move the object into view.")
 				return
 			var aim_origin := actor.camera.global_position
-			var aim_query := PhysicsRayQueryParameters3D.create(aim_origin, aim_origin + direction * 75.0, 1 | 2 | 4)
+			var aim_query := PhysicsRayQueryParameters3D.create(aim_origin, aim_origin + direction * 75.0, 1 | 2 | 4 | RoofAccess.HELICOPTER_LAYER)
 			aim_query.exclude = actor.collision_rids() + _pickup_rids(prop)
 			var aim_hit := get_world_3d().direct_space_state.intersect_ray(aim_query)
 			var target: Vector3 = aim_hit.get("position", aim_origin + direction * 75.0)
@@ -764,16 +795,22 @@ func _new_pickup(kind: String, parts: PackedStringArray, pose: Transform3D) -> R
 	add_child(prop)
 	pickups[prop.pickup_id] = prop
 	drop_expirations[prop.pickup_id] = _now() + 60.0
+	if kind in Catalog.OBJECTIVE_ITEMS:
+		roof.items[kind] = prop
 	return prop
 
 
 func _make_body_room() -> bool:
 	_expire_drops()
-	if drop_expirations.size() < 32:
+	# Keep a slot for each unique objective, plus room to scatter an airborne wreck.
+	var reserved := Catalog.OBJECTIVE_ITEMS.size() - roof.items.size()
+	if roof.health > 0.0:
+		reserved += Catalog.component_ids("helicopter_wreck").size()
+	if drop_expirations.size() < 32 - reserved:
 		return true
 	for id: int in drop_expirations.keys():
 		var prop: RumblePickup = pickups.get(id)
-		if prop and prop.holder_id == 0 and prop.sleeping:
+		if prop and prop.kind not in Catalog.OBJECTIVE_ITEMS and prop.holder_id == 0 and prop.sleeping:
 			var nearby := false
 			for actor: RumbleActor in actors.values():
 				nearby = nearby or actor.position.distance_to(prop.position) < 5.0
@@ -880,6 +917,8 @@ func _remove_drop(id: int) -> void:
 	var prop: RumblePickup = pickups.get(id)
 	if not prop or not prop.dynamic_drop:
 		return
+	if roof.items.get(prop.kind) == prop:
+		roof.items.erase(prop.kind)
 	if prop.holder_id != 0:
 		_release_hold(prop.holder_id)
 	if hovered == prop:
@@ -903,7 +942,7 @@ func _expire_drops() -> void:
 		return
 	for id: int in drop_expirations.keys():
 		var prop: RumblePickup = pickups.get(id)
-		if prop and prop.holder_id != 0:
+		if prop and (prop.holder_id != 0 or prop.kind in Catalog.OBJECTIVE_ITEMS):
 			continue
 		if not prop or not prop.available or (_now() >= float(drop_expirations[id]) and prop.sleeping):
 			_remove_drop(id)
@@ -947,7 +986,7 @@ func _spawn_shot(serial: int, owner: int, kind: String, component_id: String, ch
 	shot.velocity = motion
 	var spec := Catalog.component(kind, component_id)
 	shot.heavy = bool(spec.heavy)
-	shot.damage = float(spec.damage) * lerpf(1.0, 1.5, charge)
+	shot.damage = float(spec.damage) if kind in Catalog.OBJECTIVE_ITEMS else float(spec.damage) * lerpf(1.0, 1.5, charge)
 	shot.knockback = float(spec.knockback) * lerpf(1.0, 1.4, charge)
 	shot.simulation_enabled = multiplayer.is_server()
 	shot.contacted.connect(_shot_contact)
@@ -966,13 +1005,22 @@ func _spawn_shot(serial: int, owner: int, kind: String, component_id: String, ch
 
 func _remove_shot(shot: RumbleProjectile) -> void:
 	projectiles.erase(shot.projectile_id)
+	shot.armed = false
 	shot.queue_free()
 
 
 func _shot_contact(shot: RumbleProjectile, collider: Object, at: Vector3, _normal: Vector3) -> void:
 	if phase not in ["running", "overtime"] or not is_instance_valid(shot) or not shot.armed:
 		return
+	if roof.hit_helicopter(shot, collider):
+		shot.armed = false
+		return
 	var target := _actor_for(collider)
+	if shot.kind in Catalog.OBJECTIVE_ITEMS:
+		if target and _can_damage(target, shot.owner_id):
+			shot.armed = false
+			_damage(target, shot.owner_id, shot.damage, shot.impact_velocity.normalized() * shot.knockback, shot.kind, at)
+		return
 	if target and target.health > 0.0 and not shot.has_hit(target.actor_id):
 		var incoming := -shot.impact_velocity.normalized()
 		if target.counter_until >= _now() and target.get_aim_direction().dot(incoming) > 0.2:
@@ -994,7 +1042,7 @@ func _shot_contact(shot: RumbleProjectile, collider: Object, at: Vector3, _norma
 				_damage(nearby, shot.owner_id, 28.0 * (1.0 - offset.length() / 3.5), offset.normalized() * 12.0, shot.kind)
 		_broadcast("combat_event", ["burst", shot.owner_id, 0, at, shot.kind])
 	var supply := _pickup_for(collider)
-	if supply and supply.available and projectiles.size() < 64:
+	if supply and supply.available and supply.kind not in Catalog.OBJECTIVE_ITEMS and projectiles.size() < 64:
 		var momentum := shot.mass * shot.impact_velocity.length()
 		var part := supply.break_candidate(momentum)
 		if not part.is_empty() and momentum > 45.0:
@@ -1002,10 +1050,13 @@ func _shot_contact(shot: RumbleProjectile, collider: Object, at: Vector3, _norma
 	_broadcast("combat_event", ["impact", shot.owner_id, 0, at, shot.kind, shot.component_id])
 
 
+func _can_damage(target: RumbleActor, attacker: int) -> bool:
+	return phase in ["running", "overtime"] and target.health > 0.0 and target.protected_until <= _now() \
+		and target.actor_id != attacker and not target.piloting and not arena.in_break_room(target.position)
+
+
 func _damage(target: RumbleActor, attacker: int, amount: float, impulse: Vector3, weapon: String, at: Vector3 = Vector3.INF) -> void:
-	if arena.in_break_room(target.position):
-		return
-	if phase not in ["running", "overtime"] or target.health <= 0.0 or target.protected_until > _now() or target.actor_id == attacker:
+	if not _can_damage(target, attacker):
 		return
 	target.health = maxf(0.0, target.health - amount)
 	target.apply_impulse(impulse.limit_length(20.0) * 8.0 + Vector3.UP * 12.0, at)
@@ -1042,6 +1093,11 @@ func combat_event(kind: String, who: int, victim: int, at: Vector3, weapon: Stri
 	if not component_id.is_empty():
 		material = str(Catalog.component(weapon, component_id).get("material", material))
 	match kind:
+		"missile_launch":
+			audio.play_launch(at, "metal", 1.0)
+		"missile_blast":
+			effects.burst(at, Color("ffbd76"), 3.2)
+			audio.play_impact("metal", at, 1.0)
 		"burst":
 			effects.burst(at, Color("d8e9e2") if weapon == "extinguisher" else Color("fff6da"), 1.8)
 			audio.play_impact("soft", at, 0.95)
@@ -1105,6 +1161,8 @@ func _process(delta: float) -> void:
 			if _now() > float(pending_peers[id]):
 				pending_peers.erase(id)
 				(multiplayer.multiplayer_peer as ENetMultiplayerPeer).disconnect_peer(id)
+		if phase in ["running", "overtime"] and not actors.is_empty():
+			active_round_play += delta
 		remaining -= delta
 		if remaining <= 0.0:
 			match phase:
@@ -1154,6 +1212,7 @@ func _process(delta: float) -> void:
 
 
 func _finish_round() -> void:
+	roof.stop_combat()
 	phase = "results"
 	remaining = 12.0
 	charge_starts.clear()
@@ -1193,7 +1252,8 @@ func _update_local_ui(delta: float) -> void:
 		audio.stop_charge()
 	var selected: RumblePickup
 	hovered_piece = null
-	if _input_active() and actor.health > 0.0:
+	var roof_action := roof.interaction(actor) if _input_active() and actor.health > 0.0 else ""
+	if _input_active() and actor.health > 0.0 and roof_action.is_empty() and actor.weapon_kind != "helicopter_key":
 		var from := actor.camera.global_position
 		var query := PhysicsRayQueryParameters3D.create(from, from + actor.get_aim_direction() * 3.4, 1 | 4 | 8)
 		query.exclude = actor.collision_rids()
@@ -1219,6 +1279,19 @@ func _update_local_ui(delta: float) -> void:
 	var prompt := "%s  GRAB %s" % [ui._binding("interact", "E"), Catalog.spec(hovered.kind).title] if hovered else ""
 	if hovered_piece:
 		prompt = "%s  RECOVER %s" % [ui._binding("interact", "E"), Catalog.component(hovered_piece.kind, hovered_piece.component_id).title]
+	var interact_key := ui._binding("interact", "E")
+	match roof_action:
+		"door":
+			prompt = "%s  ENTER ROOF ACCESS" % interact_key
+		"return":
+			prompt = "%s  RETURN TO OFFICE" % interact_key
+		"board":
+			prompt = "%s  BOARD HELICOPTER" % interact_key if roof.unlocked or actor.weapon_kind == "helicopter_key" else "LOCKED / FIND THE HELICOPTER KEY"
+		"exit":
+			var missile: String = "TAKING OFF" if roof.lift < 0.97 else "FIRE MISSILE"
+			if roof.lift >= 0.97 and roof.missile_ready > _now():
+				missile = "RELOADING %.1fs" % (roof.missile_ready - _now())
+			prompt = "%s  %s   |   %s  EXIT   |   %d AIRFRAME" % [ui._binding("attack", "LMB"), missile, interact_key, ceili(roof.health)]
 	var held: RumblePickup = pickups.get(int(held_bodies.get(actor.actor_id, -1)))
 	if held and not held.remaining_parts.is_empty():
 		held.set_component_highlight(held.remaining_parts[0], local_charge >= 0.0)
@@ -1232,7 +1305,9 @@ func _update_local_ui(delta: float) -> void:
 	var next_part := str(Catalog.component(actor.weapon_kind, actor.remaining_parts[0]).title) if not actor.remaining_parts.is_empty() else ""
 	ui.update_hud({"kind": actor.weapon_kind, "parts": actor.remaining_parts,
 		"health": actor.health, "score": actor.score, "time": clock, "phase": phase, "room": arena.room_name(actor.position), "weapon": actor.weapon_kind.replace("_", " ") if not actor.weapon_kind.is_empty() else "Bare hands", "ammo": actor.ammo, "next_part": next_part, "charge": charge, "counter_ready": _now() >= float(counter_ready.get(actor.actor_id, 0.0)), "protected": actor.protected_until > _now() or arena.in_break_room(actor.position), "brace": _input_active() and Input.is_action_pressed("slide"), "prompt": prompt, "event": event, "alive": actor.health > 0.0})
-	if not prompt.is_empty():
+	if not roof_action.is_empty():
+		ui.place_prompt(get_viewport().get_visible_rect().size * Vector2(0.5, 0.6))
+	elif hovered_piece or hovered:
 		var target := hovered_piece.global_position if hovered_piece else hovered.interaction_point()
 		if not actor.camera.is_position_behind(target):
 			ui.place_prompt(actor.camera.unproject_position(target))
@@ -1254,6 +1329,7 @@ func _snapshot(incremental: bool = false) -> Dictionary:
 	var now := _now()
 	for actor: RumbleActor in actors.values():
 		people.append({"id": actor.actor_id, "name": actor.nickname, "bot": actor.is_bot, "rig": actor.capture_physics(), "held": int(held_bodies.get(actor.actor_id, -1)), "y": actor.aim_yaw, "a": actor.aim_pitch, "hp": actor.health, "s": actor.score, "d": actor.deaths, "w": actor.weapon_kind, "parts": actor.remaining_parts.duplicate(), "protect": maxf(0.0, actor.protected_until - now), "counter": maxf(0.0, actor.counter_until - now), "ready": maxf(0.0, float(counter_ready.get(actor.actor_id, 0.0)) - now), "dead": maxf(0.0, actor.dead_until - now), "charging": charge_starts.has(actor.actor_id), "charge": clampf((now - float(charge_starts.get(actor.actor_id, now))) / 0.9, 0.0, 1.0)})
+		people.back()["roof_warp"] = int(actor.get_meta("roof_warp", 0))
 	for shot: RumbleProjectile in projectiles.values():
 		var item := shot.capture_physics()
 		item.merge({"id": shot.projectile_id, "owner": shot.owner_id, "kind": shot.kind, "component": shot.component_id, "charge": shot.charged})
@@ -1275,7 +1351,7 @@ func _snapshot(incremental: bool = false) -> Dictionary:
 					continue
 				sent_supplies[prop.pickup_id] = item
 			supplies.append(item)
-	return {"frame": snapshot_serial, "round": round_number, "phase": phase, "time": remaining, "actors": people, "shots": shots, "supplies": supplies, "drops": drops, "event": event_name, "counters": counter_scores}
+	return {"frame": snapshot_serial, "round": round_number, "phase": phase, "time": remaining, "actors": people, "shots": shots, "supplies": supplies, "drops": drops, "event": event_name, "counters": counter_scores, "roof": roof.capture(now)}
 
 
 @rpc("authority", "reliable")
@@ -1351,6 +1427,7 @@ func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
 	remaining = state.time
 	event_name = state.event
 	counter_scores = state.counters
+	roof.apply(state.roof, _now())
 	held_bodies.clear()
 	var present: Array = []
 	for data: Dictionary in state.actors:
@@ -1361,7 +1438,10 @@ func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
 		if fresh:
 			actor = _spawn_actor(id, data.name, data.bot)
 		var revived := actor.health <= 0.0 and float(data.hp) > 0.0
+		var warped := int(actor.get_meta("roof_warp", 0)) != int(data.roof_warp)
+		actor.set_meta("roof_warp", int(data.roof_warp))
 		actor.simulation_enabled = false
+		actor.set_piloting(roof.pilot == id)
 		if force_snap or fresh or new_round or revived:
 			if actor.is_local:
 				local_yaw = data.y
@@ -1369,7 +1449,7 @@ func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
 		if not actor.is_local:
 			actor.aim_yaw = data.y
 			actor.aim_pitch = data.a
-		actor.apply_physics(data.rig, force_snap or fresh or new_round or revived)
+		actor.apply_physics(data.rig, force_snap or fresh or new_round or revived or warped)
 		actor.health = data.hp
 		actor.motor_enabled = float(data.hp) > 0.0
 		actor.score = data.s

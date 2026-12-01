@@ -21,6 +21,7 @@ SUITES = {
     "integration": ("physics_integration.gd", rb"PHYSICS INTEGRATION: PASS \(\d+ checks, 0 failures\)"),
     "nav": ("physical_navigation.gd", rb"PHYSICAL NAVIGATION: 0 failures"),
     "replication": ("physics_replication.gd", rb"PHYSICS REPLICATION: PASS \(0 failures\)"),
+    "roof": ("roof_access.gd", rb"ROOF ACCESS: 0 failures"),
 }
 ERROR = re.compile(rb"\b(?:ERROR|SCRIPT ERROR|Parse Error)\b", re.IGNORECASE)
 

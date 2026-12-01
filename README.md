@@ -69,9 +69,17 @@ On the host, use `readlink /opt/hwe/current` to see the deployed revision, `jour
 - One KO earns one point. A positive tied lead at time expiry triggers up to thirty seconds of overtime: take the outright lead to win. A remaining tie is a draw.
 - Players are always physical: eleven rigid bodies and ten limited joints form a force-driven active ragdoll. A KO disables its motors for three seconds, then resets the same bodies, not a separate corpse.
 - Every throw detaches the next authored piece at its actual physical source pose with inherited point velocity. Tap or charge for up to 0.9 seconds; either spends exactly one piece. Full-size rigid-body projectiles tumble, bounce, and remain as recoverable, disarmed debris when resting, with a 25-second lifetime.
-- Grab office furnishings across 23 catalog kinds and 277 authored assemblies. All start under live gravity and can sleep. A force-limited spring and angular PD motor hold the actual world body, not a scaled substitute; dropping releases it in place, and swapping releases the old assembly before holding the validated target.
+- Grab office furnishings and landscaping from 285 authored assemblies. All start under live gravity and can sleep. A force-limited spring and angular PD motor hold the actual world body, not a scaled substitute; dropping releases it in place, and swapping releases the old assembly before holding the validated target.
 - Counter incoming pieces or shove nearby rivals. Physically heavy pieces can be braced against rather than reflected, regardless of charge.
 - Scoreboards show score, deaths, and successful counters. Supplies replenish during the match.
+
+### Roof Access
+
+After two minutes of combat with players in the round, look for a white glowing **Roof Access** door and matching **Helicopter Key** inside. The door can appear on walls, cubicles, floors, ceilings, or stairs. Interact to enter the stairwell. While carrying the key, you can throw it for one 1.5-damage hit and recover it, but can't drop it or grab something else.
+
+Bring the key to the locked roof helicopter and interact to board. Aim and attack from its fixed hover to fire missiles that can one-shot opponents and breach exterior walls. Thrown props damage the helicopter; the **Cuck Chair** that appears outside when the door first opens destroys it in one throw. An airborne crash scatters a rotor blade, landing skid, and cowling panel that players can grab and throw. The helicopter stays destroyed until the next round.
+
+Jump off the roof to fight in the grounds, then return through the **Main Entrance** and reception lobby stairs.
 
 ## Controls
 
@@ -84,8 +92,8 @@ Default controller labels use the Xbox/Godot convention; physical labels vary by
 | Sprint | `Shift` | Left-stick click |
 | Jump | `Space` | A |
 | Brace (stronger balance, slower movement) | `Ctrl` | B |
-| Grab / drop / swap | `E` | X |
-| Throw next piece / hold to charge that piece | Left mouse | Right trigger |
+| Grab / drop / swap / enter door / board or exit helicopter | `E` | X |
+| Throw / hold to charge / fire a helicopter missile | Left mouse | Right trigger |
 | Timed counter | Right mouse | Left trigger |
 | Shove | `F` (also attack when empty-handed) | Right shoulder |
 | Hold standings | `Tab` | Back / View |
@@ -108,7 +116,7 @@ python3 tools/run_remake_dedicated.py --clients 8
 
 Rendered input integration can also be checked with `python3 tools/run_remake_input.py` on an active Linux display. The wrapper isolates settings so the test cannot overwrite your controls.
 
-The primary runner runs seven physical-contract suites: catalog, actor, furniture, projectiles, integration, navigation, and replication. It isolates settings, bounds process lifetimes, and requires a zero exit, the expected pass marker, and no Godot errors. The updated dedicated runner checks protocol rejection, physical-state replication/lifecycle, and rosters with up to eight real client processes.
+The primary runner runs eight suites: catalog, actor, furniture, projectiles, integration, navigation, replication, and roof access. It isolates settings, bounds process lifetimes, and requires a zero exit, the expected pass marker, and no Godot errors. The dedicated runner checks protocol rejection, physical-state replication/lifecycle, and rosters with up to eight real client processes.
 
 `tools/run_remake_tests.py` and older component/gameplay/drop/endurance checks are retained historical tests of retired kinematic contracts, not the primary acceptance suite or a promised passing command. Isolated joint-stress checks and sampled timing/RSS describe only those scenarios, not eight-human balance, WAN reliability, or commercial performance.
 
@@ -132,11 +140,11 @@ Manual playtesting is still needed for movement and aiming feel, physical contro
 
 ## Current Limits
 
-Loose furnishings use compound rigid-body collision; toilet lids, fridge doors, cabinet doors, and copier lids have limited hinges, desk drawers have limited sliders, and chair bases swivel on vertical hinges. Permanent architecture, installed counters, partitions, and decorative mirrors remain fixed. This is authored component removal, not arbitrary mesh fracture. Physical collisions can move bodies; ordinary furniture contacts do not automatically cause health damage. Armed projectile combat and shoves are authoritative.
+Loose furnishings use compound rigid-body collision; toilet lids, fridge doors, cabinet doors, and copier lids have limited hinges, desk drawers have limited sliders, and chair bases swivel on vertical hinges. Missiles can remove authored exterior wall sections; floors, stairs, and interior structures remain fixed. Physical collisions can move bodies; ordinary furniture contacts do not automatically cause health damage.
 
-The limits are 64 flying/debris pieces and 32 runtime pickup assemblies, including held starter chairs; the initial scene has 277 original assemblies plus one physical starter per actor. Runtime pickups expire only when unheld, sleeping, and past their 60-second deadline. Originals restock only when unavailable, at a clear home pose; blocked returns retry after two seconds. Global restocks skip existing active assemblies rather than repairing them.
+The limits are 64 flying/debris pieces and 32 runtime pickup assemblies, including held starters and space reserved for roof objectives and crash wreckage. The initial scene has 285 original assemblies plus one physical starter per actor. Ordinary runtime pickups expire only when unheld, sleeping, and past their 60-second deadline. Originals restock only when unavailable, at a clear home pose; blocked returns retry after two seconds. Global restocks skip existing active assemblies rather than repairing them.
 
-Protocol 5 keeps rigid-body simulation on the server. Clients interpolate frozen replicas, including orientations, with replicated velocities, sleep, and articulated-body state. Local aim is immediate, but movement waits for server state: removing local movement prediction is an explicit latency regression/tradeoff, not prediction under another name. Full compressed snapshots target 20 Hz, bounded to 262144 decoded bytes and 64 fragments of 960 bytes, following a reliable initial baseline. Each frame is all-or-nothing, not independently usable fragment updates; bandwidth, loss, jitter, and WAN behavior still need testing.
+Protocol 6 keeps rigid-body simulation, roof objectives, and breaches on the server. Clients interpolate frozen replicas, including orientations, with replicated velocities, sleep, and articulated-body state. Local aim is immediate and the camera previews movement; the server decides movement, collisions, and hits. Full compressed snapshots target 20 Hz, bounded to 262144 decoded bytes and 64 fragments of 960 bytes, following a reliable initial baseline. Each frame is all-or-nothing; bandwidth, loss, jitter, and WAN behavior still need testing.
 
 Active-ragdoll balance/locomotion, furniture mass and joint tuning, and fast rotating/thin-body CCD and contact-query edge cases remain risks. There is no rollback, lag compensation, replay, progression, matchmaking, or relay. Bot skill is randomized, not user-selected.
 
