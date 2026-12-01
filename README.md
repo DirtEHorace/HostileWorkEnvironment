@@ -145,7 +145,7 @@ Loose furnishings use compound rigid-body collision; toilet lids, fridge doors, 
 
 The limits are 64 flying/debris pieces and 32 runtime pickup assemblies, including held starters and space reserved for roof objectives and crash wreckage. The initial scene has 293 original assemblies with starter chairs reserved for live-round joins and respawns. Ordinary runtime pickups expire only when unheld, sleeping, and past their 60-second deadline. Originals restock only when unavailable, at a clear home pose; blocked returns retry after two seconds. Global restocks skip existing active assemblies rather than repairing them.
 
-Protocol 11 includes the eight break-room supplies. Clients interpolate frozen replicas, including orientations, with replicated velocities, sleep, and articulated-body state. Local aim is immediate and the camera previews movement; the server decides movement, collisions, and hits.
+Protocol 12 carries the struck surface and contact strength so listeners hear the same collision. Clients interpolate frozen replicas, including orientations, with replicated velocities, sleep, and articulated-body state. Local aim is immediate and the camera previews movement; the server decides movement, collisions, and hits.
 
 Active-ragdoll balance/locomotion, furniture mass and joint tuning, and fast rotating/thin-body CCD and contact-query edge cases remain risks. There is no rollback, lag compensation, replay, progression, matchmaking, or relay. Bot skill is randomized, not user-selected.
 

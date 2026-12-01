@@ -10,7 +10,7 @@ var release := ""
 
 
 func physics_checks(authoritative: bool) -> void:
-	check(game.PROTOCOL == 11, "Protocol 11: break-room supplies")
+	check(game.PROTOCOL == 12, "Protocol 12: material-aware impact events")
 	var state: Dictionary = game._snapshot()
 	check(state.frame is int and state.supplies.size() == 293, "frame and 293 non-dynamic supplies")
 	for data: Dictionary in state.actors:

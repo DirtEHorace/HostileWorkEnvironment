@@ -49,6 +49,7 @@ var _batches: Dictionary[Color, Array] = {}
 var _capsule: CapsuleShape3D = CapsuleShape3D.new()
 var _excluded: Array[RID] = []
 var _contact_shadows: Array[Transform3D] = []
+var _tile_overlays: Array[AABB] = []
 var _furnishing_bounds: Array[AABB] = []
 var _navigation_bounds: Array[AABB] = []
 var _tracked_pickups: Dictionary[int, WeakRef] = {}
@@ -87,6 +88,8 @@ func _ready() -> void:
 
 func _box(at: Vector3, size: Vector3, color: Color, solid: bool = false, tilt: float = 0.0) -> void:
 	var basis: Basis = Basis(Vector3.RIGHT, tilt)
+	if color == TILE_FLOOR and not solid and size.y < 0.05:
+		_tile_overlays.append(AABB(at - size * 0.5, size).grow(0.06))
 	if color.a > 0.0:
 		if not _batches.has(color):
 			_batches[color] = []
@@ -96,6 +99,12 @@ func _box(at: Vector3, size: Vector3, color: Color, solid: bool = false, tilt: f
 		if tilt == 0.0 and size.y >= 0.5 and size.y < 2.4 and (absf(bottom) < 0.01 or absf(bottom - SECOND_FLOOR_Y) < 0.01):
 			_contact_shadows.append(Transform3D(Basis.IDENTITY.scaled(Vector3(size.x + 0.6, 1, size.z + 0.6)), Vector3(at.x, bottom + 0.041, at.z)))
 		var body: StaticBody3D = StaticBody3D.new()
+		if color in [FLOOR, CEILING, BAY_CARPET]:
+			body.set_meta("impact_surface", "slab")
+		elif color in [TILE_FLOOR, TILE_WALL]:
+			body.set_meta("impact_surface", "ceramic")
+		elif color == WOOD:
+			body.set_meta("impact_surface", "wood")
 		body.collision_layer = 1
 		body.collision_mask = 0
 		body.transform = Transform3D(basis, at)
@@ -105,6 +114,18 @@ func _box(at: Vector3, size: Vector3, color: Color, solid: bool = false, tilt: f
 		collision.shape = shape
 		body.add_child(collision)
 		add_child(body)
+
+
+func impact_surface(collider: Object, at: Vector3, normal: Vector3) -> String:
+	var surface := str(collider.get_meta("impact_surface", "hard"))
+	if surface != "slab":
+		return surface
+	if normal.y < 0.8:
+		return "hard"
+	for overlay in _tile_overlays:
+		if overlay.has_point(to_local(at)):
+			return "ceramic"
+	return "carpet"
 
 
 func _flush_art() -> void:

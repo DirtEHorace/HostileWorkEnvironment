@@ -268,10 +268,16 @@ func debris_and_damage(actor: Node, victim: Node) -> void:
 		Transform3D(Basis.IDENTITY, Vector3(20, 51, 8)), Vector3.ZERO)
 	var serial: int = shot.projectile_id
 	var health: float = victim.health
+	# Headless matches normally mute their already initialized voice pool.
+	var was_enabled: bool = game.audio.playback_enabled
+	game.audio.playback_enabled = true
+	var cues_before: int = game.audio.events_played
 	# Deliver limb contacts through Main's real signal handler, including duplicates.
 	for limb in victim._rig.bodies:
 		game._shot_contact(shot, limb, limb.global_position, Vector3.UP)
 	check(is_equal_approx(victim.health, health - shot.damage), "one projectile damages same player only once across eleven limbs")
+	check(game.audio.events_played == cues_before + 1, "one body thud across all limb contacts, without UI tone or hard impact")
+	game.audio.playback_enabled = was_enabled
 	check(shot.has_hit(victim.actor_id), "Main records victim identity")
 	check(game.projectiles.get(serial) == shot and not shot.is_queued_for_deletion() and not shot.freeze,
 		"Main preserves physical projectile after hit")

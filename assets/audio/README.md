@@ -12,3 +12,5 @@ Sources:
 - Original fluorescent recording: https://freesound.org/people/cciecko/sounds/518099/
 
 The original license text for each source is retained under `licenses/`. Kenney filenames are preserved except for `charge_loop.ogg`, renamed from `forceField_001.ogg`. `office_hum.ogg` is the complete 51.7-second cciecko fluorescent recording converted to OGG, including its startup transient.
+
+The snake_case furniture foley samples come from [this mirror of Kenney RPG Audio](https://github.com/Boyquotes/kenney-rpg-audio-for-godot/tree/22eb79bb843bbcadcaa6ed119353a33265ffad11). The creaks and metal fittings use trimmed, faded excerpts; the leather and book sounds are unmodified. License: `licenses/kenney_rpg.txt`.

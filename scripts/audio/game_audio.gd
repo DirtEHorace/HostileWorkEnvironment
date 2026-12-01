@@ -8,6 +8,7 @@ const LOCAL_VOICE_COUNT := 12
 
 var events_played := 0
 var _streams: Dictionary = {}
+var _last_take: Dictionary = {}
 var _world_players: Array[AudioStreamPlayer3D] = []
 var _world_cursor := 0
 var _recent_impact_times: Array[int] = []
@@ -52,6 +53,10 @@ func _load_streams() -> void:
 		"pickup": [preload("res://assets/audio/foley/cloth1.ogg"), preload("res://assets/audio/foley/cloth2.ogg")],
 		"launch": [preload("res://assets/audio/foley/knifeSlice.ogg"), preload("res://assets/audio/foley/drawKnife2.ogg")],
 		"metal_launch": [preload("res://assets/audio/foley/metalLatch.ogg")],
+		"joint_creak": [preload("res://assets/audio/foley/creak_1.ogg"), preload("res://assets/audio/foley/creak_2.ogg"), preload("res://assets/audio/foley/creak_3.ogg")],
+		"grip": [preload("res://assets/audio/foley/handle_small_leather.ogg"), preload("res://assets/audio/foley/handle_small_leather_2.ogg")],
+		"fitting": [preload("res://assets/audio/foley/metal_click.ogg"), preload("res://assets/audio/foley/metal_pot_1.ogg"), preload("res://assets/audio/foley/metal_pot_2.ogg")],
+		"padded_thud": [preload("res://assets/audio/foley/book_place_1.ogg"), preload("res://assets/audio/foley/book_place_2.ogg")],
 		"gore": [preload("res://assets/audio/foley/chop.ogg")],
 		"charge": [preload("res://assets/audio/foley/charge_loop.ogg")],
 		"ambience": [preload("res://assets/audio/ambience/office_hum.ogg")],
@@ -162,15 +167,59 @@ func play_land(at: Vector3, surface: String, strength: float, local := false) ->
 
 
 func play_pickup(at: Vector3, material: String, local := false) -> void:
-	var cue := "metal_launch" if material == "metal" else "pickup"
+	var cue := "fitting" if material == "metal" else ("pickup" if material == "fabric" else "grip")
 	if local:
-		_play_local(_local_players, cue, -7.0, randf_range(0.9, 1.05))
+		_play_local(_local_players, cue, -14.0, randf_range(0.97, 1.03))
 	else:
-		_play_world(cue, at, -7.0, randf_range(0.9, 1.05))
+		_play_world(cue, at, -14.0, randf_range(0.97, 1.03))
 
 
 func play_drop(at: Vector3, material: String) -> void:
 	play_impact(material, at, 0.2)
+
+
+func play_part(at: Vector3, spec: Dictionary, release: bool, local: bool) -> void:
+	var material := str(spec.material)
+	var id := str(spec.id)
+	var cue := "grip"
+	var db := -19.0
+	if id.begins_with("drawer_"):
+		cue = "fitting" if release else "joint_creak"
+	elif id in ["left_arm", "right_arm"] or material == "plastic":
+		cue = "impact_generic_light" if release else "joint_creak"
+	elif material == "fabric":
+		cue = "pickup"
+		db = -26.0 if release else -18.0
+	elif release:
+		match material:
+			"metal": cue = "fitting"
+			"ceramic": cue = "impact_plate_light"
+			"glass": cue = "impact_glass_light"
+			"wood": cue = "impact_wood_light"
+	if release and material != "fabric":
+		db += clampf(sqrt(float(spec.mass)), 1.0, 4.0)
+	var pitch := randf_range(0.97, 1.03)
+	if local:
+		_play_local(_local_players, cue, db, pitch)
+	else:
+		_play_world(cue, at, db, pitch)
+
+
+func play_part_contact(at: Vector3, material: String, surface: String, strength: float) -> void:
+	# A yielding surface damps the object's ring, even for a steel or glass part.
+	if material == "fabric" or surface in ["carpet", "soft", "fabric"]:
+		if _reserve_impact_voice():
+			_play_world("padded_thud", at, lerpf(-19.0, -6.0, strength), randf_range(0.91, 1.01))
+	else:
+		play_impact(material if surface == "hard" else surface, at, strength)
+
+
+func play_body_contact(at: Vector3, lethal: bool, victim_local: bool) -> void:
+	var cue := "impact_soft_heavy" if lethal else "impact_soft_medium"
+	if victim_local:
+		_play_local(_local_players, cue, -4.0, randf_range(0.95, 1.01))
+	else:
+		_play_world(cue, at, -4.0, randf_range(0.95, 1.01))
 
 
 func play_launch(at: Vector3, material: String, charge: float, gore := false, pitch_scale := 1.0) -> void:
@@ -180,13 +229,19 @@ func play_launch(at: Vector3, material: String, charge: float, gore := false, pi
 	_play_world(cue, at, lerpf(-8.0, -1.0, charge), pitch_scale * randf_range(0.94, 1.07))
 
 
-func play_impact(material: String, at: Vector3, strength: float) -> void:
+func _reserve_impact_voice() -> bool:
 	var now := Time.get_ticks_msec()
 	while not _recent_impact_times.is_empty() and now - _recent_impact_times[0] > 200:
 		_recent_impact_times.pop_front()
 	if _recent_impact_times.size() >= 6:
-		return
+		return false
 	_recent_impact_times.append(now)
+	return true
+
+
+func play_impact(material: String, at: Vector3, strength: float) -> void:
+	if not _reserve_impact_voice():
+		return
 	var family := _impact_family(material)
 	var tier := "heavy" if strength >= 0.72 else "medium" if strength >= 0.35 else "light"
 	var cue := "impact_%s_%s" % [family, tier]
@@ -296,4 +351,8 @@ func _play_world(cue: String, at: Vector3, volume_db: float, pitch: float) -> vo
 
 func _choose(cue: String) -> AudioStream:
 	var options: Array = _streams.get(cue, [])
-	return options.pick_random() as AudioStream if not options.is_empty() else null
+	if options.size() < 2:
+		return options[0] as AudioStream if not options.is_empty() else null
+	var index := randi_range(0, options.size() - 1) if not _last_take.has(cue) else (int(_last_take[cue]) + randi_range(1, options.size() - 1)) % options.size()
+	_last_take[cue] = index
+	return options[index] as AudioStream

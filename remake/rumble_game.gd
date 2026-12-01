@@ -11,7 +11,7 @@ const Interface = preload("res://remake/rumble_ui.gd")
 const Effects = preload("res://remake/rumble_effects.gd")
 const RoofAccess = preload("res://remake/roof_access.gd")
 const Minion = preload("res://remake/rumble_minion.gd")
-const PROTOCOL := 11
+const PROTOCOL := 12
 const GRAPPLE_REACH := 1.5
 const GRAPPLE_BREAK_DISTANCE := 2.1
 ## Throwing a monitor component deploys a walking CRT instead of a projectile.
@@ -264,7 +264,6 @@ func leave_session(message: String = "") -> void:
 	if is_instance_valid(hovered):
 		hovered.set_highlight(false)
 	hovered = null
-	audio.stop_charge()
 	audio.set_ambience(false)
 	audio.stop_all()
 	lobby_camera.make_current()
@@ -484,7 +483,6 @@ func _menu_changed(open: bool) -> void:
 	if open:
 		sprint_latched = false
 		local_charge = -1.0
-		audio.stop_charge()
 		_send_action("cancel")
 	elif phase == "results":
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -503,7 +501,6 @@ func _unhandled_input(event: InputEvent) -> void:
 	var actor: RumbleActor = actors.get(multiplayer.get_unique_id())
 	if event.is_action_pressed("interact") and not event.is_echo():
 		local_charge = -1.0
-		audio.stop_charge()
 		if actor and not roof.interaction(actor).is_empty():
 			_send_action("roof_interact")
 		elif actor and _grapple_candidate(actor):
@@ -524,7 +521,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 			local_charge = maxf(local_throw_ready, _now())
 			actor.set_meta("charging", true)
-			audio.start_charge()
+			audio.play_part(actor.camera.global_position, Catalog.component(actor.weapon_kind, actor.remaining_parts[0]), false, true)
 			_send_action("charge")
 		else:
 			_send_action("bare_attack" if actor and actor.weapon_kind.is_empty() else "shove")
@@ -535,17 +532,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			local_throw_ready = maxf(local_throw_ready, _now()) + float(spec.recovery)
 			if not multiplayer.is_server():
 				actor.animate_action("fire")
-				_play_part_launch(actor.camera.global_position, spec)
+				audio.play_part(actor.camera.global_position, spec, true, true)
 		local_charge = -1.0
-		audio.stop_charge()
 		_send_action("fire")
 	if event.is_action_pressed("counter"):
 		local_charge = -1.0
-		audio.stop_charge()
 		_send_action("counter")
 	if event.is_action_pressed("shove"):
 		local_charge = -1.0
-		audio.stop_charge()
 		_send_action("shove")
 
 
@@ -756,7 +750,7 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 			if not actor.weapon_kind.is_empty() and now + THROW_BUFFER >= ready and not charge_starts.has(id):
 				buffered_taps.erase(id)
 				charge_starts[id] = maxf(now, ready)
-				_broadcast("combat_event", ["charge", id, 0, actor.position, actor.weapon_kind])
+				_broadcast("combat_event", ["charge", id, 0, actor.position, actor.weapon_kind, actor.remaining_parts[0]])
 		"fire":
 			if not charge_starts.has(id) or actor.weapon_kind.is_empty():
 				return
@@ -1217,6 +1211,8 @@ func _shot_contact(shot: RumbleProjectile, collider: Object, at: Vector3, _norma
 		if target and _can_damage(target, shot.owner_id):
 			shot.armed = false
 			_damage(target, shot.owner_id, shot.damage, shot.impact_velocity.normalized() * shot.knockback, shot.kind, at)
+		elif not target:
+			_part_impact(shot, collider, _pickup_for(collider), at, _normal)
 		return
 	if target and target.health > 0.0 and not shot.has_hit(target.actor_id):
 		var incoming := -shot.impact_velocity.normalized()
@@ -1239,12 +1235,25 @@ func _shot_contact(shot: RumbleProjectile, collider: Object, at: Vector3, _norma
 				_damage(nearby, shot.owner_id, 28.0 * (1.0 - offset.length() / 3.5), offset.normalized() * 12.0, shot.kind)
 		_broadcast("combat_event", ["burst", shot.owner_id, 0, at, shot.kind])
 	var supply := _pickup_for(collider)
+	if not target:
+		_part_impact(shot, collider, supply, at, _normal)
 	if supply and supply.available and supply.kind not in Catalog.OBJECTIVE_ITEMS and projectiles.size() < 64:
 		var momentum := shot.mass * shot.impact_velocity.length()
 		var part := supply.break_candidate(momentum)
 		if not part.is_empty() and momentum > 45.0:
 			_break_piece(supply, part)
-	_broadcast("combat_event", ["impact", shot.owner_id, 0, at, shot.kind, shot.component_id])
+
+
+func _part_impact(shot: RumbleProjectile, collider: Object, supply: RumblePickup, at: Vector3, normal: Vector3) -> void:
+	var surface := "hard"
+	if supply:
+		var part_id := str(collider.get_meta("component_id", ""))
+		surface = str(Catalog.spec(supply.kind).material) if part_id.is_empty() else str(Catalog.component(supply.kind, part_id).material)
+	else:
+		surface = arena.impact_surface(collider, at, normal)
+	var speed := absf(shot.impact_velocity.dot(normal))
+	var strength := clampf(sqrt(shot.mass) * speed / 50.0, 0.08, 1.0)
+	_broadcast("combat_event", ["impact", shot.owner_id, 0, at, shot.kind, shot.component_id, surface, strength])
 
 
 func _can_damage(target: RumbleActor, attacker: int) -> bool:
@@ -1258,7 +1267,7 @@ func _damage(target: RumbleActor, attacker: int, amount: float, impulse: Vector3
 	target.health = maxf(0.0, target.health - amount)
 	target.apply_impulse(impulse.limit_length(20.0) * 8.0 + Vector3.UP * 12.0, at)
 	var lethal := target.health <= 0.0
-	_broadcast("combat_event", ["ko" if lethal else "hit", attacker, target.actor_id, target.position + Vector3.UP, weapon])
+	_broadcast("combat_event", ["ko" if lethal else "hit", attacker, target.actor_id, at if at.is_finite() else target.position + Vector3.UP, weapon])
 	if lethal:
 		_end_grapple(target.actor_id)
 		target.motor_enabled = false
@@ -1275,15 +1284,6 @@ func _damage(target: RumbleActor, attacker: int, amount: float, impulse: Vector3
 				_finish_round()
 
 
-func _launch_weight(spec: Dictionary) -> float:
-	return clampf(0.42 + sqrt(float(spec.mass)) * 0.14, 0.45, 1.0)
-
-
-func _play_part_launch(at: Vector3, spec: Dictionary) -> void:
-	var weight := _launch_weight(spec)
-	audio.play_launch(at, spec.material, weight, false, lerpf(1.35, 0.78, weight))
-
-
 func _charge_fraction(start: float) -> float:
 	return clampf((_now() - start) / Catalog.FULL_CHARGE_SECONDS, 0.0, 1.0)
 
@@ -1294,7 +1294,7 @@ func _line_clear(from: Vector3, to: Vector3) -> bool:
 
 
 @rpc("authority", "call_remote", "reliable")
-func combat_event(kind: String, who: int, victim: int, at: Vector3, weapon: String, component_id: String = "") -> void:
+func combat_event(kind: String, who: int, victim: int, at: Vector3, weapon: String, component_id: String = "", surface: String = "hard", strength: float = 0.55) -> void:
 	var actor: RumbleActor = actors.get(who)
 	var predicted := actor and actor.is_local and not multiplayer.is_server() and kind in ["charge", "fire"]
 	if actor and not predicted and kind in ["charge", "fire", "counter", "shove"]:
@@ -1313,24 +1313,26 @@ func combat_event(kind: String, who: int, victim: int, at: Vector3, weapon: Stri
 		"burst":
 			effects.burst(at, Color("d8e9e2") if weapon == "extinguisher" else Color("fff6da"), 1.8)
 			audio.play_impact("soft", at, 0.95)
+		"charge":
+			if not actor or not actor.is_local:
+				audio.play_part(at, Catalog.component(weapon, component_id), false, false)
 		"fire":
 			if not predicted:
-				_play_part_launch(at, Catalog.component(weapon, component_id))
+				audio.play_part(at, Catalog.component(weapon, component_id), true, actor != null and actor.is_local)
 		"pickup": audio.play_pickup(at, material, who == multiplayer.get_unique_id())
 		"impact":
 			effects.burst(at, Color("e9b45e"), 0.6)
-			var weight := _launch_weight(Catalog.component(weapon, component_id)) if not component_id.is_empty() else 0.55
-			audio.play_impact(material, at, weight)
+			audio.play_part_contact(at, material, surface, strength)
 		"parry":
 			effects.counter(at)
-			audio.play_ui("full_charge", -4.0, 1.2)
+			audio.play_part_contact(at, material, "hard", 0.45)
 			if who == multiplayer.get_unique_id():
 				ui.notify("RETURN TO SENDER", "info")
 		"hit", "ko":
 			var target: RumbleActor = actors.get(victim)
 			if target:
 				target.impact_feedback(0.6)
-			audio.play_damage(at, 0.6, kind == "ko", victim == multiplayer.get_unique_id(), who == multiplayer.get_unique_id())
+			audio.play_body_contact(at, kind == "ko", victim == multiplayer.get_unique_id())
 			if who == multiplayer.get_unique_id():
 				ui.hit_feedback(kind == "ko")
 			if victim == multiplayer.get_unique_id():
@@ -1466,11 +1468,9 @@ func _update_local_ui(delta: float) -> void:
 			winner = "SHARED CREDIT / A DRAW"
 		ui.show_results(entries, winner, remaining)
 		local_charge = -1.0
-		audio.stop_charge()
 		return
 	if local_charge >= 0.0 and (actor.health <= 0.0 or actor.weapon_kind.is_empty() or phase == "setup"):
 		local_charge = -1.0
-		audio.stop_charge()
 	var selected: RumblePickup
 	hovered_piece = null
 	var roof_action := roof.interaction(actor) if _input_active() and actor.health > 0.0 else ""
@@ -1498,8 +1498,6 @@ func _update_local_ui(delta: float) -> void:
 	if not multiplayer.is_server():
 		actor.set_meta("charging", local_charge >= 0.0)
 		actor.set_meta("charge_progress", charge)
-	if local_charge >= 0.0:
-		audio.update_charge(charge)
 	var prompt := "%s  GRAB %s" % [ui._binding("interact", "E"), Catalog.spec(hovered.kind).title] if hovered else ""
 	if hovered_piece:
 		prompt = "%s  RECOVER %s" % [ui._binding("interact", "E"), Catalog.component(hovered_piece.kind, hovered_piece.component_id).title]
