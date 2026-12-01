@@ -1,5 +1,5 @@
 extends SceneTree
-## Server-authoritative killstreak awards: plane, cameras, HR firing, and M16.
+## Server-authoritative killstreak stack: earned rewards, F activation, and LIFO use.
 
 const GameScene = preload("res://remake/Rumble.tscn")
 
@@ -16,23 +16,26 @@ func _run() -> void:
 	root.add_child(game)
 	current_scene = game
 	await process_frame
-	game.start_game(1, true)
+	game.start_game(4, true)
 	await process_frame
 	game.phase = "running"
 	var player = game.actors[1]
 	var victim = game.actors[-1]
-	check(game.PROTOCOL == 5, "killstreaks share protocol 5 snapshots")
+	check(game.PROTOCOL == 6, "killstreaks share protocol 6 snapshots")
 	check(game.KILLSTREAK_PLANE == 3 and game.KILLSTREAK_RADAR == 6 and game.KILLSTREAK_HR == 9 and game.KILLSTREAK_RIFLE == 12, "killstreak thresholds")
 	check(game.PLANE_SECONDS == 20.0 and game.RIFLE_ROUNDS == 60 and is_equal_approx(game.RIFLE_DAMAGE, 50.0), "killstreak contract constants")
 	grant_kills(player, victim, 12)
 	var streak: Dictionary = game.killstreaks[1]
-	check(int(streak.kills) == 12, "twelve kills counted")
-	check(bool(streak.plane_ready) and float(streak.radar_until) > game._now(), "plane and cameras unlocked")
-	check(int(streak.hr_targets) == 3 and int(streak.rifle_ammo) == 60, "HR firing and M16 unlocked")
-	check_plane(player, victim)
-	check_radar(victim)
-	await check_hr(player, victim)
-	await check_rifle(player, victim)
+	check(streak.available == [3, 6, 9, 12], "all four rewards are banked in the ability stack")
+	check(int(streak.rifle_ammo) == 0 and int(streak.hr_targets) == 0 and float(streak.radar_until) <= 0.0 and not bool(streak.plane_active), "rewards stay dormant until activated")
+	game._update_local_ui(0.016)
+	check(game.ui._killstreak_bar != null and game.ui._killstreak_bar.is_visible_in_tree(), "ability bar appears during a match")
+	check(game.ui._killstreak_bar.get_parent() == game.ui._hud, "ability bar is part of the match HUD")
+	check(is_equal_approx(game.ui._killstreak_bar.anchor_right, 1.0) and is_equal_approx(game.ui._killstreak_bar.anchor_bottom, 1.0), "ability bar is anchored bottom-right")
+	check(game.ui._killstreak_bar.available == [3, 6, 9, 12], "earned rewards light the matching ability icons")
+	check(game.ui._killstreak_bar.next_tier == 12, "highest banked reward is marked next")
+	check(game.ui._counter.text.contains("KILLSTREAK 12 READY"), "status strip names the next banked reward")
+	await check_stack(player, victim)
 	game.leave_session()
 	game.queue_free()
 	await process_frame
@@ -58,78 +61,76 @@ func grant_kills(player, victim, count: int) -> void:
 	check(player.score == count, "each KO awards one point")
 
 
-func check_plane(player, victim) -> void:
-	game._update_local_ui(0.016)
-	check(game.ui._counter.text.contains("PAPERWORK AIRSTRIKE READY"), "HUD names the ready paperwork airstrike")
-	game.perform_action(1, "plane_launch", {})
-	check(game.planes.has(1), "plane spawns on launch")
-	var plane = game.planes[1]
-	check(is_equal_approx(plane.remaining, game.PLANE_SECONDS), "plane timer starts at twenty seconds")
-	check(bool(game.killstreaks[1].plane_active) and not bool(game.killstreaks[1].plane_ready), "launch spends the plane reward")
-	game._update_local_ui(0.016)
-	check(game.ui._prompt.text.contains("DETONATE"), "in-flight HUD prompt offers detonation")
-	game.perform_action(1, "plane_detonate", {})
-	check(not game.planes.has(1) and not bool(game.killstreaks[1].plane_active), "left-click detonation removes the plane")
-	game.killstreaks[1]["plane_ready"] = true
-	game.perform_action(1, "plane_launch", {})
-	plane = game.planes[1]
-	check(plane.simulate(game.PLANE_SECONDS + 0.1, Vector2.ZERO, player.aim_yaw, player.aim_pitch), "plane expires after twenty seconds")
-	game._detonate_plane(1)
-	check(not game.planes.has(1), "timer detonation removes the plane")
-
-
-func check_radar(victim) -> void:
-	victim.health = 100.0
-	victim.protected_until = 0.0
-	game.local_radar_pings.clear()
-	game.killstreaks[1]["radar_next"] = 0.0
-	game._update_radar_pings()
-	check(game.local_radar_pings.size() == 1, "camera ping locates the living rival")
-	check(game.local_radar_until > game._now(), "ping remains visible between updates")
-	game.killstreaks[1]["radar_next"] = game._now() - 0.1
-	game._update_radar_pings()
-	check(game.local_radar_pings.size() == 1, "camera pings repeat on the four-second interval")
-
-
-func aim_at(player, victim) -> void:
+func aim_at(player, target) -> void:
 	player.reset_at(Vector3(0, 0, 0))
-	victim.reset_at(Vector3(0, 0, -3.0))
+	target.reset_at(Vector3(0, 0, -3.0))
 	player.aim_yaw = 0.0
 	player.aim_pitch = 0.0
 	player.rotation.y = 0.0
 	player.camera.rotation.x = 0.0
-	victim.protected_until = 0.0
 
 
-func check_hr(player, victim) -> void:
+func check_stack(player, victim) -> void:
+	victim.reset_at(Vector3(60, 0, 60))
 	aim_at(player, victim)
 	await physics_frame
-	victim.health = 100.0
-	game.killstreaks[1]["hr_targets"] = 3
-	game.killstreaks[1]["hr_selected"] = []
+	game.perform_action(1, "killstreak", {})
+	var state: Dictionary = game.killstreaks[1]
+	check(int(state.rifle_ammo) == 60, "F activates the twelve-kill M16 first")
+	check(state.available == [3, 6, 9], "banked lower rewards remain available")
+
 	game.attack_ready.erase(1)
-	game.perform_action(1, "hr_target", {})
-	check(int(game.killstreaks[1].hr_targets) == 2, "HR marking consumes one of three targets")
-	check(game.burn_effects.has(victim.actor_id), "marked employee is burning")
-	for step in 20:
-		game._update_burn_effects(0.5)
-	check(victim.health <= 50.01 and victim.health >= 49.99, "HR burn removes half of base health over ten seconds")
-	check(not game.burn_effects.has(victim.actor_id), "burn expires after ten seconds")
-
-
-func check_rifle(player, victim) -> void:
-	aim_at(player, victim)
+	game.perform_action(1, "killstreak", {})
+	check(victim.health == 50.0, "first F-driven M16 round deals half health")
+	game.attack_ready.erase(1)
+	game.perform_action(1, "killstreak", {})
+	check(victim.health == 0.0, "second F-driven M16 round is lethal")
+	for step in game.RIFLE_ROUNDS - 2:
+		game.attack_ready.erase(1)
+		game.perform_action(1, "killstreak", {})
+	state = game.killstreaks[1]
+	check(int(state.rifle_ammo) == 0, "all sixty M16 rounds are spent before the next reward")
+	check(state.available == [3, 6, 9], "lower rewards are still banked after the M16")
+	victim.reset_at(Vector3(60, 0, 60))
 	await physics_frame
-	victim.health = 100.0
-	victim.dead_until = 0.0
-	game.killstreaks[1]["rifle_ammo"] = 60
-	game.attack_ready.erase(1)
-	game.perform_action(1, "rifle_fire", {})
-	check(victim.health == 50.0, "first M16 round deals half health")
-	game.attack_ready.erase(1)
-	game.perform_action(1, "rifle_fire", {})
-	check(victim.health == 0.0, "second M16 round is lethal")
-	check(int(game.killstreaks[1].rifle_ammo) == 58, "two semi-auto rounds were spent")
+
+	game.perform_action(1, "killstreak", {})
+	state = game.killstreaks[1]
+	check(int(state.hr_targets) == 3, "F activates the nine-kill HR firing")
+	check(state.available == [3, 6], "HR firing is banked ahead of lower rewards")
+	for target_id in [-2, -3, -4]:
+		var target = game.actors[target_id]
+		aim_at(player, target)
+		await physics_frame
+		game.attack_ready.erase(1)
+		game.perform_action(1, "killstreak", {})
+		check(game.burn_effects.has(target.actor_id), "F marks banked HR target %d" % target_id)
+		target.reset_at(Vector3(60, 0, 60))
+	state = game.killstreaks[1]
+	check(int(state.hr_targets) == 0, "three HR marks complete the nine-kill reward")
+	check(state.available == [3, 6], "HR firing is consumed before lower rewards")
+
+	game.local_radar_pings.clear()
+	game.perform_action(1, "killstreak", {})
+	state = game.killstreaks[1]
+	check(float(state.radar_until) > game._now(), "F activates the six-kill cameras")
+	check(state.available == [3], "only the three-kill reward remains banked")
+	game.killstreaks[1]["radar_next"] = 0.0
+	game._update_radar_pings()
+	check(game.local_radar_pings.size() >= 1, "camera access still produces radar pings")
+
+	game.ui._clear_notices()
+	game.perform_action(1, "killstreak", {})
+	state = game.killstreaks[1]
+	check(game.planes.has(1), "F launches the three-kill paper plane last")
+	check(state.available.is_empty(), "the banked stack is empty")
+	check(not notices_text().contains("PAPER") and not notices_text().contains("AIRSTRIKE"), "three-kill activation stays silent")
+	game._update_local_ui(0.016)
+	check(game.ui._prompt.text.contains("DETONATE"), "in-flight prompt includes detonation")
+	game.perform_action(1, "killstreak", {})
+	check(not game.planes.has(1), "F detonates the active plane")
+	game._update_local_ui(0.016)
+	check(game.ui._killstreak_bar.available.is_empty() and game.ui._killstreak_bar.next_tier == 0, "ability bar clears when the stack is spent")
 
 
 func notices_text() -> String:

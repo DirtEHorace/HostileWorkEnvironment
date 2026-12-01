@@ -10,7 +10,7 @@ var release := ""
 
 
 func physics_checks(authoritative: bool) -> void:
-	check(game.PROTOCOL == 5, "PROTOCOL5 physics contract")
+	check(game.PROTOCOL == 6, "PROTOCOL6 physics contract")
 	var state: Dictionary = game._snapshot()
 	check(state.frame is int and state.supplies.size() == 277 and state.planes.is_empty(), "frame, supplies, and empty plane state")
 	for data: Dictionary in state.actors:
@@ -24,7 +24,7 @@ func physics_checks(authoritative: bool) -> void:
 		for limb: Array in data.rig:
 			check(limb.size() == 4 and limb[0] is Transform3D and limb[1] is Vector3 and limb[2] is Vector3 and limb[3] is bool, "rig transform/linear/angular/sleep schema")
 		check(data.hp == actor.health and data.parts == actor.remaining_parts, "health and exact components captured")
-		check(data.ks is Dictionary and data.ks.has("kills") and data.ks.has("plane_active") and int(data.ks.kills) >= 0, "killstreak state is included in actor snapshots")
+		check(data.ks is Dictionary and data.ks.has("kills") and data.ks.has("available") and data.ks.available is Array and data.ks.has("plane_active") and int(data.ks.kills) >= 0, "killstreak stack is included in actor snapshots")
 		for timer: String in ["protect", "counter", "ready", "dead"]:
 			check(data[timer] >= 0.0 and is_finite(float(data[timer])), "finite relative actor timer " + timer)
 		if not authoritative:

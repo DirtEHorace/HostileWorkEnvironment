@@ -54,6 +54,7 @@ var _prompt: Label
 var _event: Label
 var _crosshair: Reticle
 var _minimap: MiniMap
+var _killstreak_bar: KillstreakBar
 var _feed: VBoxContainer
 var _notices: Array[Dictionary] = []
 var _results: PanelContainer
@@ -212,6 +213,45 @@ class MiniMap extends Control:
 		draw_colored_polygon(PackedVector2Array([tip, player_point - facing * 5.0 + side, player_point - facing * 5.0 - side]), MAP_PAPER)
 		draw_arc(_center, _radius, 0, TAU, 64, Color(MAP_PAPER, 0.85), 2.0, true)
 		draw_string(ThemeDB.fallback_font, _center + Vector2(-12, -_radius + 14), "N", HORIZONTAL_ALIGNMENT_CENTER, -1, 10, MAP_PAPER)
+
+
+class KillstreakBar extends Control:
+
+	const TIERS := [3, 6, 9, 12]
+	const LABELS := ["AIR", "CAM", "HR", "M16"]
+
+	var available: Array[int] = []
+	var active: Array[int] = []
+	var next_tier := 0
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func set_state(available_tiers: Array[int], active_tiers: Array[int], next: int) -> void:
+		available = available_tiers.duplicate()
+		active = active_tiers.duplicate()
+		next_tier = next
+		queue_redraw()
+
+	func _draw() -> void:
+		var icon := 40.0
+		var gap := 8.0
+		for index in TIERS.size():
+			var tier := int(TIERS[index])
+			var rect := Rect2(index * (icon + gap), 4.0, icon, icon)
+			var lit := available.has(tier) or active.has(tier)
+			var is_next := next_tier == tier
+			var fill := Color(ORANGE, 0.92) if lit else Color(INK, 0.72)
+			var border := PAPER if is_next else (ORANGE if lit else RULE)
+			draw_rect(rect, fill, true)
+			draw_rect(rect, border, false, 2.0 if is_next else 1.0)
+			var ink := PAPER if lit else MUTED
+			draw_string(ThemeDB.fallback_font, rect.position + Vector2(5, 16), LABELS[index], HORIZONTAL_ALIGNMENT_LEFT, -1, 10, ink)
+			draw_string(ThemeDB.fallback_font, rect.position + Vector2(5, 31), str(tier), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, ink)
+			if active.has(tier):
+				draw_circle(rect.end - Vector2(5, 5), 3.5, ORANGE if lit else MUTED)
+			if is_next:
+				draw_string(ThemeDB.fallback_font, Vector2(rect.position.x + icon * 0.5 - 3.0, 52.0), "F", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, ORANGE)
 
 
 func _ready() -> void:
@@ -470,8 +510,8 @@ func _refresh_bindings() -> void:
 	var grab := _binding("interact", "E")
 	var standings := _binding("scoreboard", "TAB")
 	var movement := "/".join([_binding("move_forward", "W"), _binding("move_left", "A"), _binding("move_back", "S"), _binding("move_right", "D")])
-	_lobby_controls.text = "Toilets: lids, seats. Furniture: legs, drawers.\nTAP %s / one part   HOLD .9s / same part, harder\n%s timed counter   /   %s shove   /   %s BRACE: stronger, slower\n%s grabs / drops physical bodies, including resting debris.\n%s move   /   %s jump   /   %s standings" % [_attack_binding, counter, shove, slide, grab, movement, _binding("jump", "SPACE"), standings]
-	_hud_controls.text = "%s TIMED COUNTER   /   %s SHOVE   /   %s BRACE: STRONGER, SLOWER\n%s GRAB / DROP BODY OR RESTING DEBRIS   /   %s STANDINGS   /   %s MENU" % [counter, shove, slide, grab, standings, _binding("ui_cancel", "ESC")]
+	_lobby_controls.text = "Toilets: lids, seats. Furniture: legs, drawers.\nTAP %s / one part   HOLD .9s / same part, harder\n%s timed counter   /   %s killstreak or shove   /   %s BRACE: stronger, slower\n%s grabs / drops physical bodies, including resting debris.\n%s move   /   %s jump   /   %s standings" % [_attack_binding, counter, shove, slide, grab, movement, _binding("jump", "SPACE"), standings]
+	_hud_controls.text = "%s TIMED COUNTER   /   %s KILLSTREAK / SHOVE   /   %s BRACE: STRONGER, SLOWER\n%s GRAB / DROP BODY OR RESTING DEBRIS   /   %s STANDINGS   /   %s MENU" % [counter, shove, slide, grab, standings, _binding("ui_cancel", "ESC")]
 	_board_controls.text = "%s / BACK TO WORK" % standings
 	_counter.text = "%s / COUNTER READY" % counter
 	_weapon_hint.text = "TAP %s / ONE PART\nHOLD .9s / SAME PART, HARDER" % _attack_binding
@@ -557,6 +597,10 @@ func _build_hud() -> void:
 	_minimap = MiniMap.new()
 	_minimap.name = "MiniMap"
 	_hud.add_child(_minimap)
+	_killstreak_bar = KillstreakBar.new()
+	_killstreak_bar.name = "KillstreakBar"
+	_hud.add_child(_killstreak_bar)
+	_place(_killstreak_bar, Vector2(1, 1), Vector2(1, 1), Vector4(-302, -252, -24, -196))
 	_hud_controls = _wrap(_label(_hud, "", 12, PAPER))
 	_hud_controls.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_hud_controls.add_theme_color_override("font_outline_color", INK)
@@ -735,14 +779,15 @@ func update_hud(state: Dictionary) -> void:
 	_crosshair.visible = alive
 	var status: Array[String] = []
 	var streak: Dictionary = state.get("streak", {})
+	var available: Array = streak.get("available", [])
+	if not available.is_empty():
+		status.append("KILLSTREAK %s READY / %s" % [str(available[available.size() - 1]), _binding("shove", "F")])
 	if bool(streak.get("plane_active", false)):
 		status.append("AIRSTRIKE %02d SECONDS" % ceili(float(streak.get("plane_remaining", 0.0))))
 	if int(streak.get("rifle_ammo", 0)) > 0:
 		status.append("M16 ROUNDS %d" % int(streak.rifle_ammo))
 	if int(streak.get("hr_targets", 0)) > 0:
 		status.append("HR TARGETS %d" % int(streak.hr_targets))
-	if bool(streak.get("plane_ready", false)):
-		status.append("PAPERWORK AIRSTRIKE READY")
 	var radar := float(state.get("radar_remaining", 0.0))
 	if radar > 0.0:
 		status.append("CAMERAS %02d" % ceili(radar))
@@ -758,6 +803,10 @@ func update_hud(state: Dictionary) -> void:
 	_prompt.visible = not _prompt.text.is_empty()
 	_event.text = str(state.get("event", ""))
 	_event.visible = not _event.text.is_empty()
+
+
+func update_killstreaks(available_tiers: Array[int], active_tiers: Array[int], next: int) -> void:
+	_killstreak_bar.set_state(available_tiers, active_tiers, next)
 
 
 func update_minimap(arena: RumbleArena, position: Vector3, yaw: float, enemy_pings: Array[Vector3] = []) -> void:

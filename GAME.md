@@ -41,16 +41,16 @@ Live standings and recap show names, scores, deaths, and successful counters. Th
 
 ## Killstreaks And Minimap
 
-Kills are counted per actor, are awarded only through authoritative damage, and reset when that actor is KO'd. Rewards are granted at exactly 3, 6, 9, and 12 kills; later KOs do not re-grant them. Streak state and active plane poses are replicated in snapshots. Bots can earn streaks but do not spend them.
+Kills are counted per actor, are awarded only through authoritative damage, and reset when that actor is KO'd. Rewards are banked at exactly 3, 6, 9, and 12 kills; later KOs do not re-grant them. A banked reward lights its icon in the bottom-right ability bar and waits for activation. The server replicates the ordered bank, active reward state, and active plane poses in snapshots. Bots can earn streaks but do not spend them.
 
 | Kills | Reward | Details |
 | --- | --- | --- |
-| 3 | Paperwork Airstrike | Launches a controllable paper airplane carrying one grenade. Left mouse / right trigger detonates it early; otherwise it detonates after 20 seconds. The blast has a 5 m radius, requires line of sight, and excludes its owner. No announcement. |
-| 6 | Security Camera Access | Enemies appear as static minimap pings every 4 seconds for 36 seconds. Announces **The walls have ears**. |
-| 9 | Human Resource Firing | Mark three living enemies. Each marked employee loses 50 of 100 base health as ten 5-damage ticks over 10 seconds, credited to the attacker, with zero impulse. Announces **You're fired!** |
-| 12 | Active Shooter | Grants a semi-automatic M16 with 60 rounds. Each hit deals 50 damage, so two shots KO a 100-health employee; misses still spend ammo. Announces **There's an active shooter in the buildling.** |
+| 3 | Paperwork Airstrike | `F` launches a controllable paper airplane carrying one grenade. `F` or left mouse detonates it early; otherwise it detonates after 20 seconds. The blast has a 5 m radius, requires line of sight, and excludes its owner. No announcement. |
+| 6 | Security Camera Access | `F` starts 36 seconds of static enemy pings every 4 seconds. Announces **The walls have ears** when earned. |
+| 9 | Human Resource Firing | `F` grants three marks, then each `F` while aiming marks one living enemy. Each marked employee loses 50 of 100 base health as ten 5-damage ticks over 10 seconds, credited to the attacker, with zero impulse. Announces **You're fired!** when earned. |
+| 12 | Active Shooter | `F` grants a semi-automatic M16 with 60 rounds, and each later `F` fires one. Each hit deals 50 damage, so two shots KO a 100-health employee; misses still spend ammo. Announces **There's an active shooter in the buildling.** when earned. |
 
-Attack input is contextual when several rewards are held, in this priority: detonate active plane, fire M16, mark an HR target, launch the airstrike, then the normal throw or shove. The HUD prompt shows the current action and the status strip shows all ready or active rewards. The circular top-right minimap is world-aligned with north at the top, fits the full arena inside its circle, draws floor-specific authored obstacles and large furnishings, places the player arrow at their actual position, and uses the same floor threshold as room names for pings.
+The `F` / right-shoulder binding is contextual. It first drives an active plane, M16, or HR marking; otherwise it activates the highest banked reward. Rewards are consumed last-earned first, so banking the 3-kill airstrike and then the 6-kill cameras requires spending the cameras before the airstrike becomes activatable. With nothing banked or active, `F` shoves. The HUD prompt shows the current action; the ability bar lights earned icons, marks the next reward, and shows active rewards separately. The circular top-right minimap is world-aligned with north at the top, fits the full arena inside its circle, draws floor-specific authored obstacles and large furnishings, places the player arrow at their actual position, and uses the same floor threshold as room names for pings.
 
 ## Weapons
 
@@ -98,7 +98,7 @@ Solo and listen hosting start with one human plus 1-7 requested bots. Dedicated 
 
 ## Authority And Network
 
-ENet direct-IP sessions use UDP 7777 by default. Listen hosting reserves one local slot and accepts seven remotes; dedicated hosting accepts eight. Registration checks remake protocol **5** and times out unregistered connections after twelve seconds. A reliable initial baseline includes actor rigs, held-body IDs, component inventories, projectiles, killstreak state, active plane poses, and original/runtime furniture state. Host departure returns clients to the lobby rather than migrating authority.
+ENet direct-IP sessions use UDP 7777 by default. Listen hosting reserves one local slot and accepts seven remotes; dedicated hosting accepts eight. Registration checks remake protocol **6** and times out unregistered connections after twelve seconds. A reliable initial baseline includes actor rigs, held-body IDs, component inventories, projectiles, killstreak state, active plane poses, and original/runtime furniture state. Host departure returns clients to the lobby rather than migrating authority.
 
 The server owns all rigid-body simulation, bot decisions, charge timing, holds, contacts, damage, scoring, respawns, phases, and restocks. Clients submit bounded movement/aim commands at approximately 30 Hz and reliable action requests. Full world snapshots target 20 Hz, DEFLATE-compressed with a 262144-byte decoded budget and at most 64 fragments of 960 bytes each on unreliable channel 3. Oversized frames are rejected; frame ordering and stale incomplete-frame cleanup bound assembly.
 
@@ -122,7 +122,7 @@ remake/
   rumble_projectile.gd          CCD rigid pieces, contact delivery, disarming, debris
   rumble_paper_plane.gd         Pilotable paper airplane, camera, grenade timer
   rumble_effects.gd             Cosmetic combat effects
-  rumble_ui.gd                  Lobby, HUD, circular minimap, standings, recap
+  rumble_ui.gd                  Lobby, HUD, circular minimap, ability bar, standings, recap
 scripts/ui/session_menu.gd      Shared local menu, settings, rebinding
 scripts/audio/game_audio.gd     Shared audio playback
 tests/remake_*.gd               Gameplay, network, drops, endurance, capture checks

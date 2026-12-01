@@ -36,7 +36,8 @@ Host and guests must use the same remake build. Allow the selected UDP port thro
 - Grab office furnishings across 23 catalog kinds and 277 authored assemblies. All start under live gravity and can sleep. A force-limited spring and angular PD motor hold the actual world body, not a scaled substitute; dropping releases it in place, and swapping releases the old assembly before holding the validated target.
 - Counter incoming pieces or shove nearby rivals. Physically heavy pieces can be braced against rather than reflected, regardless of charge.
 - The circular top-right minimap shows the current floor's authored walls, partitions, and large furnishings, plus your facing and any security-camera pings.
-- Consecutive KOs unlock server-authoritative rewards at 3, 6, 9, and 12 kills: Paperwork Airstrike, Security Camera Access, Human Resource Firing, and the M16 Active Shooter. A KO resets the victim's streak.
+- Consecutive KOs bank server-authoritative rewards at 3, 6, 9, and 12 kills: Paperwork Airstrike, Security Camera Access, Human Resource Firing, and the M16 Active Shooter. A KO resets the victim's streak.
+- Banked rewards fill icons in the bottom-right ability bar. `F` activates the highest banked reward first, so a later 6-kill reward must be used before an earlier 3-kill reward; left mouse still detonates a plane in flight.
 - Scoreboards show score, deaths, and successful counters. Supplies replenish during the match.
 
 ## Controls
@@ -52,13 +53,13 @@ Default controller labels use the Xbox/Godot convention; physical labels vary by
 | Brace (stronger balance, slower movement) | `Ctrl` | B |
 | Grab / drop / swap | `E` | X |
 | Throw next piece / hold to charge that piece | Left mouse | Right trigger |
-| Killstreak action (contextual) | Left mouse | Right trigger |
+| Activate killstreak (otherwise shove) | `F` | Right shoulder |
 | Timed counter | Right mouse | Left trigger |
-| Shove | `F` (also attack when empty-handed) | Right shoulder |
+| Shove fallback | Left mouse when empty-handed | Right shoulder when no streak is banked |
 | Hold standings | `Tab` | Back / View |
 | Menu | `Esc` | Start / Menu |
 
-Settings provides separate keyboard/mouse and controller rebinding for gameplay actions, conflict rejection, and restore defaults. Right-stick look is read directly and is not remappable through that action UI; there is no dedicated controller-look sensitivity setting. Start opens the menu; B braces. Brace retains the old `slide` action identifier and its saved bindings. Killstreak rewards reuse the attack binding: while active, priority is detonating the plane, firing the M16, marking an HR target, launching the airstrike, then the normal throw or shove. Gameplay hints reflect current bindings; the HUD identifies the next piece, remaining count, and active reward.
+Settings provides separate keyboard/mouse and controller rebinding for gameplay actions, conflict rejection, and restore defaults. Right-stick look is read directly and is not remappable through that action UI; there is no dedicated controller-look sensitivity setting. Start opens the menu; B braces. Brace retains the old `slide` action identifier and its saved bindings. The `shove` binding is contextual: `F` / right shoulder activates the highest banked killstreak, then drives its active plane, M16, or HR marking; with nothing banked or active it shoves. The HUD prompts show the current action, the bottom-right bar lights earned icons, and the status strip identifies the next reward.
 
 Settings apply locally and persist in `user://session_settings.cfg`: mouse sensitivity, FOV, master/SFX/ambience volumes, reduced motion, reduced flashes, toggle sprint, player name, server address, and bindings. Opening the menu or losing focus releases the cursor and cancels charging; the match keeps running, including in solo.
 
@@ -103,7 +104,7 @@ Loose furnishings use compound rigid-body collision; toilet lids, fridge doors, 
 
 The limits are 64 flying/debris pieces and 32 runtime pickup assemblies, including held starter chairs; the initial scene has 277 original assemblies plus one physical starter per actor. Runtime pickups expire only when unheld, sleeping, and past their 60-second deadline. Originals restock only when unavailable, at a clear home pose; blocked returns retry after two seconds. Global restocks skip existing active assemblies rather than repairing them.
 
-Protocol 5 keeps rigid-body simulation on the server. Clients interpolate frozen replicas, including orientations, with replicated velocities, sleep, and articulated-body state. Snapshots carry per-actor killstreak state and active plane poses; camera pings use reliable targeted RPCs. Local aim is immediate, but movement waits for server state: removing local movement prediction is an explicit latency regression/tradeoff, not prediction under another name. Full compressed snapshots target 20 Hz, bounded to 262144 decoded bytes and 64 fragments of 960 bytes, following a reliable initial baseline. Each frame is all-or-nothing, not independently usable fragment updates; bandwidth, loss, jitter, and WAN behavior still need testing.
+Protocol 6 keeps rigid-body simulation on the server. Clients interpolate frozen replicas, including orientations, with replicated velocities, sleep, and articulated-body state. Snapshots carry per-actor killstreak stacks and active plane poses; camera pings use reliable targeted RPCs. Local aim is immediate, but movement waits for server state: removing local movement prediction is an explicit latency regression/tradeoff, not prediction under another name. Full compressed snapshots target 20 Hz, bounded to 262144 decoded bytes and 64 fragments of 960 bytes, following a reliable initial baseline. Each frame is all-or-nothing, not independently usable fragment updates; bandwidth, loss, jitter, and WAN behavior still need testing.
 
 Active-ragdoll balance/locomotion, furniture mass and joint tuning, and fast rotating/thin-body CCD and contact-query edge cases remain risks. There is no rollback, lag compensation, replay, progression, matchmaking, or relay. Bot skill is randomized, not user-selected.
 

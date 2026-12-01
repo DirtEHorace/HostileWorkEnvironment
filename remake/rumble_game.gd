@@ -10,7 +10,7 @@ const Bot = preload("res://remake/rumble_bot.gd")
 const PaperPlane = preload("res://remake/rumble_paper_plane.gd")
 const Interface = preload("res://remake/rumble_ui.gd")
 const Effects = preload("res://remake/rumble_effects.gd")
-const PROTOCOL := 5
+const PROTOCOL := 6
 const PORT := 7777
 const ROUND_SECONDS := 240.0
 const KILLSTREAK_PLANE := 3
@@ -486,16 +486,6 @@ func _unhandled_input(event: InputEvent) -> void:
 		if active_plane:
 			_send_action("plane_detonate")
 			return
-		var streak := _get_killstreak(multiplayer.get_unique_id())
-		if int(streak.get("rifle_ammo", 0)) > 0:
-			_send_action("rifle_fire")
-			return
-		if int(streak.get("hr_targets", 0)) > 0:
-			_send_action("hr_target")
-			return
-		if bool(streak.get("plane_ready", false)):
-			_send_action("plane_launch")
-			return
 		var actor: RumbleActor = actors.get(multiplayer.get_unique_id())
 		if actor and not actor.weapon_kind.is_empty() and phase != "warmup":
 			local_charge = _now()
@@ -514,7 +504,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("shove"):
 		local_charge = -1.0
 		audio.stop_charge()
-		_send_action("shove")
+		_send_action("killstreak")
 
 
 func _send_action(action: String, payload: Dictionary = {}) -> void:
@@ -648,6 +638,12 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 		actor.aim_pitch = clampf(pitch, -1.45, 1.45)
 	var now := _now()
 	match action:
+		"killstreak":
+			if _use_active_killstreak(id, payload):
+				return
+			if _activate_killstreak(id, actor):
+				return
+			perform_action(id, "shove", payload)
 		"plane_launch":
 			var streak := _get_killstreak(id)
 			if not bool(streak.get("plane_ready", false)) or planes.has(id):
@@ -1141,31 +1137,89 @@ func _damage(target: RumbleActor, attacker: int, amount: float, impulse: Vector3
 
 
 func _new_killstreak() -> Dictionary:
-	return {"kills": 0, "plane_ready": false, "plane_active": false, "radar_until": 0.0, "radar_next": 0.0, "hr_targets": 0, "hr_selected": [], "rifle_ammo": 0}
+	return {"kills": 0, "available": [], "plane_ready": false, "plane_active": false, "radar_until": 0.0, "radar_next": 0.0, "hr_targets": 0, "hr_selected": [], "rifle_ammo": 0}
 
 
 func _get_killstreak(id: int) -> Dictionary:
 	var state: Variant = killstreaks.get(id)
-	return state.duplicate() if state is Dictionary else _new_killstreak()
+	return state.duplicate(true) if state is Dictionary else _new_killstreak()
+
+
+func _killstreak_name(tier: int) -> String:
+	match tier:
+		KILLSTREAK_PLANE: return "PAPERWORK AIRSTRIKE"
+		KILLSTREAK_RADAR: return "SECURITY CAMERAS"
+		KILLSTREAK_HR: return "HUMAN RESOURCE FIRING"
+		KILLSTREAK_RIFLE: return "ACTIVE SHOOTER"
+	return ""
 
 
 func _grant_killstreak(id: int) -> void:
 	var state := _get_killstreak(id)
-	match int(state.get("kills", 0)):
-		KILLSTREAK_PLANE:
-			state["plane_ready"] = true
+	var tier := int(state.get("kills", 0))
+	if tier not in [KILLSTREAK_PLANE, KILLSTREAK_RADAR, KILLSTREAK_HR, KILLSTREAK_RIFLE]:
+		return
+	var available: Array = state.get("available", [])
+	available.append(tier)
+	available.sort()
+	state["available"] = available
+	match tier:
 		KILLSTREAK_RADAR:
-			state["radar_until"] = _now() + RADAR_SECONDS
-			state["radar_next"] = _now()
 			_broadcast("announce", ["The walls have ears", "kill"])
+		KILLSTREAK_HR:
+			_broadcast("announce", ["You're fired!", "kill"])
+		KILLSTREAK_RIFLE:
+			_broadcast("announce", ["There's an active shooter in the buildling.", "kill"])
+	killstreaks[id] = state
+
+
+func _top_killstreak(state: Dictionary) -> int:
+	var available: Array = state.get("available", [])
+	return int(available[available.size() - 1]) if not available.is_empty() else 0
+
+
+func _activate_killstreak(id: int, actor: RumbleActor) -> bool:
+	var state := _get_killstreak(id)
+	var tier := _top_killstreak(state)
+	if tier == 0:
+		return false
+	var available: Array = state.get("available", [])
+	available.erase(tier)
+	state["available"] = available
+	var now := _now()
+	match tier:
+		KILLSTREAK_PLANE:
+			if planes.has(id):
+				return false
+			state["plane_ready"] = false
+			state["plane_active"] = true
+			charge_starts.erase(id)
+			actor.protected_until = 0.0
+			_spawn_plane(id, actor.camera.global_position + actor.get_aim_direction() * 0.8, actor.aim_yaw, actor.aim_pitch, true)
+		KILLSTREAK_RADAR:
+			state["radar_until"] = now + RADAR_SECONDS
+			state["radar_next"] = now
 		KILLSTREAK_HR:
 			state["hr_targets"] = 3
 			state["hr_selected"] = []
-			_broadcast("announce", ["You're fired!", "kill"])
 		KILLSTREAK_RIFLE:
 			state["rifle_ammo"] = RIFLE_ROUNDS
-			_broadcast("announce", ["There's an active shooter in the buildling.", "kill"])
 	killstreaks[id] = state
+	return true
+
+
+func _use_active_killstreak(id: int, payload: Dictionary) -> bool:
+	var state := _get_killstreak(id)
+	if planes.has(id):
+		perform_action(id, "plane_detonate", payload)
+		return true
+	if int(state.get("rifle_ammo", 0)) > 0:
+		perform_action(id, "rifle_fire", payload)
+		return true
+	if int(state.get("hr_targets", 0)) > 0:
+		perform_action(id, "hr_target", payload)
+		return true
+	return false
 
 
 func _update_radar_pings() -> void:
@@ -1481,15 +1535,32 @@ func _update_local_ui(delta: float) -> void:
 		prompt = "%s  RECOVER %s" % [ui._binding("interact", "E"), Catalog.component(hovered_piece.kind, hovered_piece.component_id).title]
 	var active_plane: PaperPlane = planes.get(actor.actor_id)
 	var streak := _get_killstreak(actor.actor_id)
+	var available_tiers: Array[int] = []
+	for tier: Variant in streak.get("available", []):
+		var value := int(tier)
+		if value in [KILLSTREAK_PLANE, KILLSTREAK_RADAR, KILLSTREAK_HR, KILLSTREAK_RIFLE]:
+			available_tiers.append(value)
+	var active_tiers: Array[int] = []
+	if active_plane or bool(streak.get("plane_active", false)):
+		active_tiers.append(KILLSTREAK_PLANE)
+	var radar_remaining := maxf(0.0, float(streak.get("radar_until", 0.0)) - _now())
+	if radar_remaining > 0.0:
+		active_tiers.append(KILLSTREAK_RADAR)
+	if int(streak.get("hr_targets", 0)) > 0:
+		active_tiers.append(KILLSTREAK_HR)
+	if int(streak.get("rifle_ammo", 0)) > 0:
+		active_tiers.append(KILLSTREAK_RIFLE)
+	var next_tier := available_tiers[available_tiers.size() - 1] if not available_tiers.is_empty() else 0
+	var killstreak_binding := ui._binding("shove", "F")
 	if active_plane:
 		streak["plane_remaining"] = active_plane.remaining
-		prompt = "%s  DETONATE / WASD STEER / %02d SECONDS" % [attack_binding, ceili(active_plane.remaining)]
+		prompt = "%s / %s DETONATE / WASD STEER / %02d SECONDS" % [attack_binding, killstreak_binding, ceili(active_plane.remaining)]
 	elif int(streak.get("rifle_ammo", 0)) > 0:
-		prompt = "%s  FIRE M16 / %d ROUNDS / 2 SHOTS TO KO" % [attack_binding, int(streak.rifle_ammo)]
+		prompt = "%s  FIRE M16 / %d ROUNDS / 2 SHOTS TO KO" % [killstreak_binding, int(streak.rifle_ammo)]
 	elif int(streak.get("hr_targets", 0)) > 0:
-		prompt = "AIM AT AN EMPLOYEE / %s  FIRE THEM / %d LEFT" % [attack_binding, int(streak.hr_targets)]
-	elif bool(streak.get("plane_ready", false)):
-		prompt = "%s  LAUNCH PAPERWORK AIRSTRIKE" % attack_binding
+		prompt = "AIM AT AN EMPLOYEE / %s  FIRE THEM / %d LEFT" % [killstreak_binding, int(streak.hr_targets)]
+	elif next_tier > 0:
+		prompt = "%s  ACTIVATE %s" % [killstreak_binding, _killstreak_name(next_tier)]
 	var held: RumblePickup = pickups.get(int(held_bodies.get(actor.actor_id, -1)))
 	if held and not held.remaining_parts.is_empty():
 		held.set_component_highlight(held.remaining_parts[0], local_charge >= 0.0)
@@ -1499,7 +1570,8 @@ func _update_local_ui(delta: float) -> void:
 	elif phase == "overtime":
 		event = "OVERTIME / TAKE THE OUTRIGHT LEAD"
 	var next_part := str(Catalog.component(actor.weapon_kind, actor.remaining_parts[0]).title) if not actor.remaining_parts.is_empty() else ""
-	ui.update_hud({"health": actor.health, "score": actor.score, "time": remaining, "phase": phase, "room": arena.room_name(actor.position), "weapon": Catalog.spec(actor.weapon_kind).title if not actor.weapon_kind.is_empty() else "EMPTY HANDED", "ammo": actor.ammo, "next_part": next_part, "charge": charge, "counter_ready": _now() >= float(counter_ready.get(actor.actor_id, 0.0)), "protected": actor.protected_until > _now(), "brace": _input_active() and Input.is_action_pressed("slide"), "prompt": prompt, "event": event, "alive": actor.health > 0.0, "streak": streak, "radar_remaining": maxf(0.0, float(streak.get("radar_until", 0.0)) - _now())})
+	ui.update_killstreaks(available_tiers, active_tiers, next_tier)
+	ui.update_hud({"health": actor.health, "score": actor.score, "time": remaining, "phase": phase, "room": arena.room_name(actor.position), "weapon": Catalog.spec(actor.weapon_kind).title if not actor.weapon_kind.is_empty() else "EMPTY HANDED", "ammo": actor.ammo, "next_part": next_part, "charge": charge, "counter_ready": _now() >= float(counter_ready.get(actor.actor_id, 0.0)), "protected": actor.protected_until > _now(), "brace": _input_active() and Input.is_action_pressed("slide"), "prompt": prompt, "event": event, "alive": actor.health > 0.0, "streak": streak, "radar_remaining": radar_remaining})
 	var map_pings: Array[Vector3] = []
 	if _now() < local_radar_until:
 		map_pings = local_radar_pings
