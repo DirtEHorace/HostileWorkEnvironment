@@ -1,7 +1,8 @@
 #!/bin/bash
 # Install the pinned editor and just the Linux release template.
 set -euo pipefail
-tmp=$(mktemp -d)
+# Debian may mount /tmp as a small tmpfs; the templates archive exceeds 1 GiB.
+tmp=$(mktemp -d /var/tmp/hwe-godot.XXXXXXXX)
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
 base=https://github.com/godotengine/godot/releases/download/4.7.1-stable
