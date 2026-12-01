@@ -8,6 +8,7 @@ signal open_changed(open: bool)
 signal settings_changed
 
 const SETTINGS_PATH := "user://session_settings.cfg"
+const DEFAULT_SERVER_ADDRESS := "108.61.215.215"
 const PAPER := Color("f4ecd9")
 const INK := Color("173c43")
 const ORANGE := Color("bb431d")
@@ -49,7 +50,7 @@ var hide_lobby_shortcut: bool = false:
 		if is_instance_valid(_lobby_button):
 			_lobby_button.visible = not value and not match_active and not is_open
 var player_name: String = "Player"
-var server_address: String = "127.0.0.1"
+var server_address: String = DEFAULT_SERVER_ADDRESS
 ## A snapshot for consumers; change preferences through the UI/remember_connection.
 var settings: Dictionary:
 	get:
@@ -199,7 +200,7 @@ func remember_connection(nickname: String, address: String) -> void:
 		player_name = "Player"
 	server_address = address.strip_edges().left(255)
 	if server_address.is_empty():
-		server_address = "127.0.0.1"
+		server_address = DEFAULT_SERVER_ADDRESS
 	_name_edit.text = player_name
 	_address_edit.text = server_address
 	_changed()
@@ -209,12 +210,10 @@ func save_settings() -> void:
 	_save_timer.stop()
 	if player_name.is_empty():
 		player_name = "Player"
-	if server_address.is_empty():
-		server_address = "127.0.0.1"
 	var config := ConfigFile.new()
 	for key: String in NUMERIC_SETTINGS:
 		config.set_value("settings", key, get(key))
-	for key: String in ["reduced_motion", "reduced_flashes", "toggle_sprint", "player_name", "server_address"]:
+	for key: String in ["reduced_motion", "reduced_flashes", "toggle_sprint", "player_name"]:
 		config.set_value("settings", key, get(key))
 	for action: String in _default_bindings:
 		var events: Array = []
@@ -242,10 +241,9 @@ func _load_settings() -> void:
 		var value: Variant = config.get_value("settings", key, false)
 		if value is bool:
 			set(key, value)
-	for key: String in ["player_name", "server_address"]:
-		var value: Variant = config.get_value("settings", key, get(key))
-		if value is String and not value.strip_edges().is_empty():
-			set(key, value.strip_edges().left(18 if key == "player_name" else 255))
+	var nickname: Variant = config.get_value("settings", "player_name", player_name)
+	if nickname is String and not nickname.strip_edges().is_empty():
+		player_name = nickname.strip_edges().left(18)
 	for action: String in _default_bindings:
 		var fields: Variant = config.get_value("bindings", action, [])
 		if not fields is Array or fields.is_empty() or fields.size() > 32:
@@ -438,7 +436,7 @@ func _build_ui() -> void:
 		)
 	_label(_settings, "Connection defaults (used on your next join)", 16)
 	_name_edit = _text_field("Player name", player_name, 18)
-	_address_edit = _text_field("Server address", server_address, 255)
+	_address_edit = _text_field("Server address (this session)", server_address, 255)
 	_name_edit.text_changed.connect(func(_value: String) -> void:
 		player_name = _name_edit.text.strip_edges()
 		_changed()

@@ -324,7 +324,7 @@ func _build_lobby() -> void:
 	var connection := _box(column, true)
 	address_input = LineEdit.new()
 	address_input.placeholder_text = "Server address"
-	address_input.text = "127.0.0.1"
+	address_input.text = SessionMenu.DEFAULT_SERVER_ADDRESS
 	address_input.max_length = 255
 	address_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	connection.add_child(address_input)
@@ -341,10 +341,6 @@ func _build_lobby() -> void:
 	_lobby_message.max_lines_visible = 2
 	_wrap(_label(column, "EVERY PIECE COUNTS", 11, ORANGE))
 	_lobby_controls = _wrap(_label(column, "", 12, MUTED))
-	var settings := ConfigFile.new()
-	if settings.load("user://session_settings.cfg") == OK:
-		name_input.text = str(settings.get_value("settings", "player_name", "Player")).left(18)
-		address_input.text = str(settings.get_value("settings", "server_address", "127.0.0.1")).left(255)
 
 
 func _join() -> void:
@@ -352,9 +348,8 @@ func _join() -> void:
 		return
 	var address := address_input.text.strip_edges()
 	if address.is_empty():
-		_lobby_message.text = "Enter a server address before joining."
-		address_input.grab_focus()
-		return
+		address = SessionMenu.DEFAULT_SERVER_ADDRESS
+		address_input.text = address
 	join_requested.emit(address)
 
 

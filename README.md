@@ -6,6 +6,8 @@ This is an implemented, playable remake under development, not a final commercia
 
 ## Run
 
+Select **Join** to connect to the public server at `108.61.215.215:7777`. You can enter another address for this session; every launch starts with the public server.
+
 Open the project in Godot 4.7.1 and run the project, or launch from the repository root:
 
 ```bash
@@ -67,7 +69,7 @@ Default controller labels use the Xbox/Godot convention; physical labels vary by
 
 Settings provides separate keyboard/mouse and controller rebinding for gameplay actions, conflict rejection, and restore defaults. Right-stick look is read directly and is not remappable through that action UI; there is no dedicated controller-look sensitivity setting. Start opens the menu; B braces. Brace retains the old `slide` action identifier and its saved bindings. Gameplay hints reflect current bindings; the HUD identifies the next piece and remaining count.
 
-Settings apply locally and persist in `user://session_settings.cfg`: mouse sensitivity, FOV, master/SFX/ambience volumes, reduced motion, reduced flashes, toggle sprint, player name, server address, and bindings. Opening the menu or losing focus releases the cursor and cancels charging; the match keeps running, including in solo.
+Settings apply locally and persist in `user://session_settings.cfg`: mouse sensitivity, FOV, master/SFX/ambience volumes, reduced motion, reduced flashes, toggle sprint, player name, and bindings. Opening the menu or losing focus releases the cursor and cancels charging; the match keeps running, including in solo.
 
 ## Validation
 
