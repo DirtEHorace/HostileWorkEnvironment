@@ -3,27 +3,29 @@ set -euo pipefail
 cd /opt/hwe
 exec 9>.update.lock
 flock -n 9 || exit 0
-api=https://api.github.com/repos/f-prime/HostileWorkEnvironment
-fetch=(curl --proto '=https' -fsSL --connect-timeout 10 --max-time 120)
-sha=$("${fetch[@]}" "$api/git/ref/heads/master" | jq -er '.object.sha')
-[[ $sha =~ ^[0-9a-f]{40}$ ]]
+export GIT_TERMINAL_PROMPT=0
+if [[ ! -d source/.git ]]; then
+  git clone --single-branch --branch master https://github.com/f-prime/HostileWorkEnvironment.git source
+else
+  git -C source pull --ff-only origin master
+fi
+sha=$(git -C source rev-parse HEAD)
 target=releases/$sha
 previous=$(readlink current || true)
 [[ $previous != "$target" ]] || exit 0
-tmp=$(mktemp -d releases/.stage.XXXXXXXX)
-trap 'rm -rf "$tmp"' EXIT
-status=$(curl -sS --connect-timeout 10 --max-time 30 -o "$tmp/release" -w '%{http_code}' "$api/releases/tags/server-$sha")
-[[ $status != 404 ]] || exit 0  # master is still building, or its checks failed
-[[ $status == 200 ]]
-asset=$(jq -er '.assets[] | select(.name == "hwe-server")' "$tmp/release")
-digest=$(jq -er '.digest | select(test("^sha256:[a-f0-9]{64}$"))' <<<"$asset")
-"${fetch[@]}" "$(jq -er '.browser_download_url' <<<"$asset")" -o "$tmp/hwe-server"
-echo "${digest#sha256:}  $tmp/hwe-server" | sha256sum -c -
-chmod 755 "$tmp" "$tmp/hwe-server"
-rm "$tmp/release"
-# A newer master may have landed during the download.
-[[ $("${fetch[@]}" "$api/git/ref/heads/master" | jq -er '.object.sha') == "$sha" ]] || exit 0
-if [[ ! -d $target ]]; then mv -T "$tmp" "$target"; fi
+if [[ ! -x $target/hwe-server ]]; then
+  tmp=$(mktemp -d "$PWD/releases/.build.XXXXXXXX")
+  trap 'rm -rf "$tmp"' EXIT
+  mkdir "$tmp/project" "$tmp/release"
+  git -C source archive HEAD | tar -x -C "$tmp/project"
+  # Limit import concurrency on the small game server.
+  printf '\n[threading]\nworker_pool/max_threads=2\n\n[editor]\nimport/use_multiple_threads=false\n' >> "$tmp/project/project.godot"
+  godot --headless --path "$tmp/project" --import
+  git -C source show HEAD:project.godot > "$tmp/project/project.godot"
+  godot --headless --path "$tmp/project" --export-release 'Linux Server' "$tmp/release/hwe-server"
+  chmod 755 "$tmp/release" "$tmp/release/hwe-server"
+  mv -T "$tmp/release" "$target"
+fi
 activate() {
   ln -sfn "$1" current.next
   mv -Tf current.next current
@@ -35,6 +37,7 @@ if activate "$target"; then
       echo "Deployed $sha"
       # Keep the previous working build for rollback.
       for old in releases/*; do
+        [[ ${old##*/} =~ ^[0-9a-f]{40}$ && -O $old ]] || continue
         [[ $old == "$previous" || $old == "$target" || ! -d $old ]] || rm -rf "$old"
       done
       exit 0

@@ -1,5 +1,5 @@
 [Unit]
-Description=Install the published master server release
+Description=Pull master and deploy the game server locally
 After=network-online.target
 Wants=network-online.target
 

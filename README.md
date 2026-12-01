@@ -50,13 +50,12 @@ Server and clients must use the same remake build. Allow the selected UDP port t
 
 ### Production deployment
 
-GitHub Actions builds and publishes the server on each push to `master` without running the test suites. The Debian game server checks every 30 seconds for the release matching `master` and verifies the executable's SHA-256 before activation. A pending or failed build leaves the current match running. Activation restarts the game, disconnecting players; if startup fails, the updater restores the previous build.
+The Debian game server pulls `master` every 30 seconds. When the commit changes, it imports the assets and exports the Linux server locally while the current game keeps running. It then restarts the game on the new build. A failed build leaves the current process alone; if the new server fails to start, the updater restores the previous build. Deployment uses no GitHub Actions, release downloads, or test suites.
 
-To provision a Debian x86-64 host, copy `deploy/` to the host and run `sudo bash deploy/setup-debian.sh` to install the release downloader and systemd units. Allow inbound UDP 7777 at the provider firewall. Changes to the installed updater or units require re-running setup.
+To provision a Debian x86-64 host, copy `deploy/` to the host and run `sudo bash deploy/setup-debian.sh` to install Git, Godot, the updater and systemd units. Allow inbound UDP 7777 at the provider firewall. Changes to the installed updater or units require re-running setup.
 
 On the host, use `readlink /opt/hwe/current` to see the deployed revision, `journalctl -u hwe.service` for game logs, or `sudo systemctl start hwe-update.service` to check for an update immediately. Deployment logs are in `journalctl -u hwe-update.service`.
 
-If checks fail, inspect the **Build and deploy game server** workflow and rerun it after resolving the failure.
 
 ## Play
 
