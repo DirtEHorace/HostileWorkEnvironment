@@ -4,6 +4,24 @@ The current project is a first-person office arena brawler built for **Godot 4.7
 
 This is an implemented, playable remake under development, not a final commercial release. See [GAME.md](GAME.md) for the current rules, weapon statistics, networking model, and architecture. The older game remains in the repository for manual use; it is not the default.
 
+### Office furnishing art
+
+[View the 23-model catalog](docs/office-art/catalog.png). Each model uses original
+pixel textures and individually capped parts. The same component geometry is
+used on the floor, in hand, and in flight. Collision and removal order come from
+`remake/weapon_catalog.gd`; `remake/office_art.gd` builds the shared render meshes.
+
+To edit in Blender, export one textured GLB per furnishing. The direct children
+of each model root are named for the detachable parts, in removal order. Run
+with a graphics renderer so Godot can read back the imported textures:
+
+```bash
+godot --path . --script tools/export_office_models.gd -- /absolute/path/to/office-models
+```
+
+`tools/generate_office_atlas.py` rebuilds the checked-in textures using Python
+and Pillow. `tools/office_gallery.gd` renders the catalog from the playable models.
+
 ## Run
 
 Select **Join Online Server** to connect to the public server. To join a different host, use `--join` as shown below.

@@ -1,0 +1,151 @@
+"""Rebuild the original 1990s office prop atlas: python3 tools/generate_office_atlas.py
+
+Each tile is a complete face, with a two-pixel gutter to protect mipmaps.
+No external art or fonts: lettering uses Pillow's bundled bitmap font.
+"""
+from pathlib import Path
+import math
+import random
+
+from PIL import Image, ImageDraw
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SIZE = 96
+atlas = Image.new("RGB", (800, 800))
+names = []
+
+
+def tile(name, mode="plastic", base=(225, 221, 207)):
+    rng = random.Random(name)
+    im = Image.new("RGB", (SIZE, SIZE))
+    for y in range(SIZE):
+        for x in range(SIZE):
+            grain = rng.randrange(-4, 5)
+            if mode == "wood":
+                ring = y * .54 + 2.6 * math.sin(x * .039 + y * .073)
+                grain += int(11 * math.sin(ring) + 7 * math.sin(2.7 * ring))
+            elif mode == "cloth":
+                grain += (9 if (x + y // 2) % 4 < 2 else -10) + (7 if y % 3 == 0 else -3)
+            elif mode == "brushed":
+                grain += int(5 * math.sin(y * 13))
+            elif mode == "screen":
+                grain += 6 if y % 3 == 0 else -4
+            distance = min(x, y, SIZE-1-x, SIZE-1-y)
+            grain += min(distance - 6, 0) * 2
+            im.putpixel((x, y), tuple(max(0, min(255, c + grain)) for c in base))
+    return im
+
+
+def store(name, im):
+    i = len(names)
+    names.append(name)
+    x, y = i % 8 * 100 + 2, i // 8 * 100 + 2
+    atlas.paste(im, (x, y))
+    for a, b in [(0, -2), (95, 96)]:
+        atlas.paste(im.crop((a, 0, a+1, 96)).resize((2, 96)), (x+b, y))
+        atlas.paste(im.crop((0, a, 96, a+1)).resize((96, 2)), (x, y+b))
+
+
+for name in ["plastic", "wood", "cloth", "brushed", "glaze", "screen", "rubber"]:
+    store(name, tile(name, name, (237, 235, 225)))
+
+# Full-face inlays. Accent colours are baked so a sticker can cross material colours.
+ink, cream, gold, teal = "#373935", "#dcd5b4", "#bc8848", "#386968"
+for name, title, subtitle in [
+    ("service", "FIELD SERVICE", "REV. C / 1996"),
+    ("crt", "VECTRA 14", "COLOR TERMINAL"),
+    ("inventory", "PROPERTY", "ACCT. 0042"),
+    ("records", "RECORDS", "ARCHIVE / B"),
+    ("fridge", "COLDSTORE", "STAFF KITCHEN"),
+    ("coffee", "DRIP-O-MAT", "MODEL 04"),
+    ("soap", "HAND SOAP", "REFILL 250"),
+    ("fire", "INSPECTED", "SERVICE 09/97"),
+    ("cooler", "AQUA DEPT", "FILTER 02"),
+    ("phone", "EXT. 204", "FRONT DESK"),
+    ("wash", "VITREOUS", "SERIES II"),
+    ("tag", "LOT 083", "UPHOLSTERY"),
+]:
+    im = tile(name, base=(173, 170, 153))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle((8, 24, 87, 70), radius=2, fill=cream, outline=ink)
+    d.rectangle((10, 26, 85, 32), fill=teal)
+    d.text((13, 33), title, fill=ink)
+    d.text((13, 46), subtitle, fill=ink)
+    rng = random.Random(name)
+    for x in range(14, 82, 2):
+        d.line((x, 62, x, 66), fill=ink, width=rng.randint(0, 2))
+    store(name, im)
+
+for name in ["terminal", "lcd", "mesh", "speaker", "louvers", "weave", "leaf",
+             "planner", "drawer", "socket", "rings", "dial", "power", "shade"]:
+    im = tile(name, "screen" if name in ("terminal", "lcd") else "plastic",
+              (41, 58, 51) if name in ("terminal", "lcd") else (217, 211, 190))
+    d = ImageDraw.Draw(im)
+    if name == "terminal":
+        d.rectangle((6, 9, 89, 85), outline="#618279")
+        d.text((10, 15), "MIS / LOGIN", fill="#9fc7a4")
+        d.line((10, 31, 82, 31), fill="#608478")
+        d.text((10, 39), "C:\\OFFICE>", fill="#8eb697")
+        d.rectangle((11, 55, 15, 57), fill=cream)
+    elif name == "lcd":
+        d.text((26, 39), "12:00", fill="#b3c789", stroke_width=1)
+    elif name in ("mesh", "speaker", "louvers"):
+        step = 6 if name == "mesh" else 9
+        for y in range(7, 89, step):
+            for x in range(7, 89, step):
+                if name == "speaker" and (x-48)**2 + (y-48)**2 > 38**2:
+                    continue
+                d.rectangle((x, y, x+(7 if name == "louvers" else 3), y+2), fill="#424543")
+    elif name == "weave":
+        for i in range(7, 90, 4):
+            d.line((5, i, 5, i+2), fill=ink)
+            d.line((90, i, 90, i+2), fill=ink)
+        d.rectangle((9, 4, 86, 91), outline="#a5a097")
+    elif name == "leaf":
+        for i in range(10, 90, 9):
+            d.line((48, i+8, 12, i-6), fill="#949c70")
+            d.line((48, i+8, 84, i-6), fill="#949c70")
+        d.line((48, 0, 48, 96), fill="#a6af80", width=2)
+    elif name == "planner":
+        d.text((7, 7), "Q4 TARGETS", fill=teal)
+        for i in range(5):
+            d.line((10, 24+i*12, 85, 24+i*12), fill="#b4b6a7")
+        d.line([(12, 70), (28, 60), (42, 62), (59, 48), (77, 35)], fill=teal, width=2)
+    elif name == "drawer":
+        d.rectangle((7, 8, 88, 87), outline="#928973", width=2)
+        d.rectangle((26, 17, 69, 32), fill=ink)
+        d.rectangle((28, 19, 67, 30), fill=cream)
+        d.text((33, 17), "FILES", fill=ink)
+    elif name == "socket":
+        for x in (16, 80):
+            for y in (18, 78):
+                d.ellipse((x-3, y-3, x+3, y+3), fill="#888378")
+                d.line((x-2, y+1, x+2, y-1), fill=ink)
+        d.rectangle((28, 35, 67, 59), outline="#999689")
+    elif name in ("rings", "shade"):
+        for i in range(4, 96, 16 if name == "rings" else 6):
+            d.line((0, i, 96, i) if name == "rings" else (i, 0, i, 96), fill="#aca99b")
+    elif name == "dial":
+        d.arc((12, 12, 83, 83), 155, 325, fill=teal, width=5)
+        d.arc((12, 12, 83, 83), 326, 385, fill="#aa5342", width=5)
+        d.text((30, 53), "PSI", fill=ink)
+    else:
+        d.arc((25, 25, 71, 72), -62, 242, fill=ink, width=6)
+        d.line((48, 18, 48, 47), fill=ink, width=5)
+    store(name, im)
+
+# Keys are read up close in first person; keep legends on their crowns only.
+keys = Image.new("RGB", (16*32, 5*32), "#ccc7b6")
+draw = ImageDraw.Draw(keys)
+for row, chars in enumerate(["1234567890-=[]", "QWERTYUIOP{};:", "ASDFGHJKL;'<>?",
+                             "ZXCVBNM,./!@#$", "123456789*0#"]):
+    for col, char in enumerate(chars):
+        x, y = col * 32, row * 32
+        draw.rectangle((x+2, y+2, x+29, y+29), fill="#e0dccb", outline="#bcb6a3")
+        draw.text((x+7, y+4), char, fill=ink)
+
+out = ROOT / "assets" / "office"
+out.mkdir(parents=True, exist_ok=True)
+atlas.save(out / "surfaces.png")
+keys.save(out / "keys.png")

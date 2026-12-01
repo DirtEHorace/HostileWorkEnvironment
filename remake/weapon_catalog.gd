@@ -11,6 +11,7 @@ const STEEL := Color("7e9294")
 const PAPER := Color("f4efdb")
 const AMBER := Color("e8ad50")
 const GLASS := Color("214e56")
+const OfficeArt = preload("res://remake/office_art.gd")
 static var _recipes: Dictionary = {}
 static var _meshes: Dictionary = {}
 static var _materials: Dictionary = {}
@@ -283,11 +284,13 @@ static func make_component_model(kind: String, id: String, centered: bool = true
 		return root
 	var data: Dictionary = entry.spec
 	var center: Vector3 = data.bounds.get_center() if centered else Vector3.ZERO
-	for descriptor in entry.geometry:
+	for index in entry.geometry.size():
+		var descriptor: Dictionary = entry.geometry[index]
+		var art := OfficeArt.finish(kind, id, data.material, descriptor, index)
 		var mesh := MeshInstance3D.new()
 		mesh.name = descriptor.name
-		mesh.mesh = descriptor.mesh
-		mesh.material_override = descriptor.material
+		mesh.mesh = art.mesh
+		mesh.material_override = art.material
 		var placement: Transform3D = descriptor.transform
 		placement.origin -= center
 		mesh.transform = placement
@@ -362,8 +365,8 @@ static func _build_recipe(kind: String) -> Dictionary:
 			var screen := [_b("ScreenRecess", Vector3(0, 0.41, -0.269), Vector3(0.52, 0.37, 0.008), DARK),
 				_b("Glass", Vector3(0, 0.41, -0.275), Vector3(0.47, 0.32, 0.006), GLASS)]
 			for i in range(3):
-				screen.append(_b("CorporateTower", Vector3(-0.08 + i * 0.08, 0.41, -0.280), Vector3(0.05, 0.08 + i * 0.045, 0.004), PAPER))
-			screen.append(_b("CorporateUnderline", Vector3(0, 0.305, -0.280), Vector3(0.28, 0.012, 0.004), AMBER))
+				screen.append(_b("CorporateTower", Vector3(-0.17 + i * 0.023, 0.315, -0.280), Vector3(0.014, 0.014 + i * 0.009, 0.004), PAPER))
+			screen.append(_b("CorporateUnderline", Vector3(-0.146, 0.291, -0.280), Vector3(0.072, 0.005, 0.004), AMBER))
 			parts.append(_part("screen", "CRT Glass", "glass", 5.0, screen))
 			parts.append(_part("bezel", "Control Bezel", "plastic", 1.5, [
 				_b("TopRail", Vector3(0, 0.6125, -0.205), Vector3(0.62, 0.055, 0.12), paint),
@@ -381,8 +384,8 @@ static func _build_recipe(kind: String) -> Dictionary:
 			material = "fabric"
 			var piping: Array = []
 			for side in [-1.0, 1.0]:
-				piping.append(_b("PipingX", Vector3(0, 0.105, side * 0.25), Vector3(0.60, 0.024, 0.02), PAPER))
-				piping.append(_b("PipingZ", Vector3(side * 0.29, 0.105, 0), Vector3(0.02, 0.024, 0.50), PAPER))
+				piping.append(_b("PipingX", Vector3(0, 0.105, side * 0.23), Vector3(0.55, 0.014, 0.012), paint.darkened(0.24)))
+				piping.append(_b("PipingZ", Vector3(side * 0.27, 0.105, 0), Vector3(0.012, 0.014, 0.46), paint.darkened(0.24)))
 			piping.append(_b("CareLabel", Vector3(0.275, 0.11, 0.12), Vector3(0.04, 0.012, 0.075), PAPER))
 			parts.append(_part("piping", "Piped Seam", "fabric", 0.12, piping))
 			var upper := [_b("UpperLoft", Vector3(0, 0.155, 0), Vector3(0.54, 0.13, 0.46), paint)]
