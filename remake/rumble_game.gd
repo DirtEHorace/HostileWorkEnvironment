@@ -11,7 +11,7 @@ const Interface = preload("res://remake/rumble_ui.gd")
 const Effects = preload("res://remake/rumble_effects.gd")
 const RoofAccess = preload("res://remake/roof_access.gd")
 const Minion = preload("res://remake/rumble_minion.gd")
-const PROTOCOL := 8
+const PROTOCOL := 9
 ## Throwing a monitor component deploys a walking CRT instead of a projectile.
 const MINION_KIND := "monitor"
 ## Most CRT bots in the office at once; a monitor throw past the cap fires a normal piece.
@@ -576,6 +576,7 @@ func _physics_process(delta: float) -> void:
 	if multiplayer.is_server():
 		if not dedicated:
 			commands[1] = input
+		var pilot_command: Dictionary = {}
 		for id: int in actors:
 			var actor: RumbleActor = actors[id]
 			if actor.health <= 0.0 and _now() >= actor.dead_until:
@@ -591,12 +592,14 @@ func _physics_process(delta: float) -> void:
 			elif id > 1 and _now() - float(command_times.get(id, 0.0)) > 0.3:
 				command = {"yaw": actor.aim_yaw, "pitch": actor.aim_pitch}
 			actor.simulate(delta, command)
+			if id == roof.pilot:
+				pilot_command = command
 			actor.set_meta("charging", charge_starts.has(id))
 			actor.set_meta("charge_progress", clampf((_now() - float(charge_starts.get(id, _now()))) / 0.9, 0.0, 1.0))
 			if roof.outside(actor.position):
 				_release_hold(id)
 				actor.reset_at(_safe_spawn(id))
-		roof.step(delta)
+		roof.step(delta, pilot_command)
 		_drive_holds()
 		for shot: RumbleProjectile in projectiles.values():
 			if is_instance_valid(shot):
@@ -1243,6 +1246,9 @@ func _broadcast(method: String, arguments: Array) -> void:
 
 @rpc("authority", "call_remote", "reliable")
 func announce(text: String, kind: String = "info") -> void:
+	if kind == "roof_reveal":
+		roof.reveal_banner_until = _now() + RoofAccess.REVEAL_BANNER_SECONDS
+		return
 	if ui:
 		ui.notify(text, kind)
 
@@ -1379,6 +1385,8 @@ func _update_local_ui(delta: float) -> void:
 	if hovered_piece:
 		prompt = "%s  RECOVER %s" % [ui._binding("interact", "E"), Catalog.component(hovered_piece.kind, hovered_piece.component_id).title]
 	var interact_key := ui._binding("interact", "E")
+	var pilot_status := ""
+	var missile_reload := 0.0
 	match roof_action:
 		"door":
 			prompt = "%s  ENTER ROOF ACCESS" % interact_key
@@ -1387,10 +1395,13 @@ func _update_local_ui(delta: float) -> void:
 		"board":
 			prompt = "%s  BOARD HELICOPTER" % interact_key if roof.unlocked or actor.weapon_kind == "helicopter_key" else "LOCKED / FIND THE HELICOPTER KEY"
 		"exit":
-			var missile: String = "TAKING OFF" if roof.lift < 0.97 else "FIRE MISSILE"
-			if roof.lift >= 0.97 and roof.missile_ready > _now():
-				missile = "RELOADING %.1fs" % (roof.missile_ready - _now())
-			prompt = "%s  %s   |   %s  EXIT   |   %d AIRFRAME" % [ui._binding("attack", "LMB"), missile, interact_key, ceili(roof.health)]
+			var cooldown := maxf(0.0, roof.missile_ready - _now())
+			missile_reload = cooldown / RoofAccess.MISSILE_COOLDOWN
+			pilot_status = "MISSILE RELOADING  %.1fs" % cooldown if cooldown > 0.0 else "MISSILE READY  /  %s FIRE" % ui._binding("attack", "LMB")
+			if roof.lift < 0.97:
+				pilot_status = "TAKING OFF"
+			prompt = "%s ASCEND  /  %s DESCEND\n%s EXIT  /  %d AIRFRAME" % [
+				ui._binding("jump", "Space"), ui._binding("slide", "Ctrl"), interact_key, ceili(roof.health)]
 	var held: RumblePickup = pickups.get(int(held_bodies.get(actor.actor_id, -1)))
 	if held and not held.remaining_parts.is_empty():
 		held.set_component_highlight(held.remaining_parts[0], local_charge >= 0.0)
@@ -1401,8 +1412,10 @@ func _update_local_ui(delta: float) -> void:
 		clock += match_duration - SETUP_SECONDS
 	elif phase == "overtime":
 		event = "OVERTIME / TAKE THE OUTRIGHT LEAD"
+	if roof.reveal_banner_until > _now():
+		event = RoofAccess.REVEAL_BANNER
 	var next_part := str(Catalog.component(actor.weapon_kind, actor.remaining_parts[0]).title) if not actor.remaining_parts.is_empty() else ""
-	ui.update_hud({"kind": actor.weapon_kind, "parts": actor.remaining_parts,
+	ui.update_hud({"kind": actor.weapon_kind, "parts": actor.remaining_parts, "pilot_status": pilot_status, "missile_reload": missile_reload,
 		"health": actor.health, "score": actor.score, "time": clock, "phase": phase, "room": arena.room_name(actor.position), "weapon": actor.weapon_kind.replace("_", " ") if not actor.weapon_kind.is_empty() else "Bare hands", "ammo": actor.ammo, "next_part": next_part, "charge": charge, "counter_ready": _now() >= float(counter_ready.get(actor.actor_id, 0.0)), "protected": actor.protected_until > _now() or arena.in_break_room(actor.position), "brace": _input_active() and Input.is_action_pressed("slide"), "prompt": prompt, "event": event, "alive": actor.health > 0.0})
 	if not roof_action.is_empty():
 		ui.place_prompt(get_viewport().get_visible_rect().size * Vector2(0.5, 0.6))
@@ -1558,6 +1571,8 @@ func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
 	remaining = state.time
 	event_name = state.event
 	counter_scores = state.counters
+	if new_round:
+		roof.reveal_banner_until = 0.0
 	roof.apply(state.roof, _now())
 	held_bodies.clear()
 	var present: Array = []

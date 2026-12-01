@@ -10,7 +10,7 @@ var release := ""
 
 
 func physics_checks(authoritative: bool) -> void:
-	check(game.PROTOCOL == 8, "independent furniture replication protocol")
+	check(game.PROTOCOL == 9, "Protocol 9: gunship flight and roof reveal")
 	var state: Dictionary = game._snapshot()
 	check(state.frame is int and state.supplies.size() == 285, "frame and 285 non-dynamic supplies")
 	for data: Dictionary in state.actors:
@@ -133,7 +133,7 @@ func server() -> void:
 			active_round = game.round_number
 			game.actors[humans()[0]].score = 7
 			game.remaining = 90.0
-			game.active_round_play = 120.0
+			game.active_round_play = 60.0
 			game.roof.step(0.0)
 			game.roof.breached.append(0)
 			game.arena.set_breaches(game.roof.breached)
@@ -186,6 +186,9 @@ func server() -> void:
 				var victim = game.actors[joined[0]]
 				game.phase = "running"
 				game.remaining = 60.0
+				# Deliver a fresh announcement after both clients have finished
+				# loading, independent of how long the late join took.
+				game._broadcast("announce", [game.RoofAccess.REVEAL_BANNER, "roof_reveal"])
 				game.roof.health = 0.0
 				victim.reset_at(Vector3(5, 0.1, 9))
 				victim.protected_until = 0.0
@@ -303,6 +306,7 @@ func client() -> void:
 	var saw_counter := false
 	var saw_motion := false
 	var saw_tilt := false
+	var saw_reveal := false
 	print("CLIENT READY")
 	deadline = Time.get_ticks_msec() + 15000
 	while not FileAccess.file_exists(release + ".begin") and Time.get_ticks_msec() < deadline:
@@ -325,6 +329,7 @@ func client() -> void:
 				var pose := held.grip_pose(runner.camera.global_position - Vector3.UP * 0.33, runner.aim_yaw, runner.aim_pitch)
 				check(held.global_position.distance_to(pose.origin) < 0.08, "chair tracks sprinting, turning client's camera")
 				grip_samples += 1
+		saw_reveal = saw_reveal or game.ui._event.text == game.RoofAccess.REVEAL_BANNER
 		if game.last_snapshot == observed_frame:
 			continue
 		observed_frame = game.last_snapshot
@@ -353,6 +358,7 @@ func client() -> void:
 		check(grip_samples >= 5, "observed moving local grip over network")
 	check(saw_ko and saw_revive and saw_counter, "client lifecycle KO=%s revive=%s counter=%s" % [saw_ko, saw_revive, saw_counter])
 	check(saw_motion and saw_tilt, "selected chair snapshot motion=%s tilt=%s" % [saw_motion, saw_tilt])
+	check(saw_reveal, "Both clients display the reveal banner during the round")
 	check(game.roof.door_index >= 0 and game.roof._door.visible, "Server-selected door replicated")
 	check(game.roof.health == 0.0 and not game.roof.get_node("Helicopter").visible, "Helicopter destruction replicated")
 	check(not game.arena.exterior_panels[0].visible and game.arena.exterior_panels[0].collision_layer == 0,

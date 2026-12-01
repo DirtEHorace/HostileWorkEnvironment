@@ -614,6 +614,15 @@ func update_hud(state: Dictionary) -> void:
 	_counter.visible = alive and bool(state.get("counter_ready", false))
 	_heavy_cue.visible = alive and charge >= 1.0
 	_weapon_hint.text = "READY: POWER THROW\nRELEASE ONE PART" if charge >= 1.0 else "TAP %s / ONE PART\nHOLD .9s / SAME PART, HARDER" % _attack_binding
+	var pilot_status := str(state.get("pilot_status", ""))
+	if not pilot_status.is_empty():
+		_weapon.text = "Gunship"
+		_next_part.text = pilot_status
+		_weapon_hint.text = "MOVE TO FLY / LOOK TO AIM"
+		_counter.hide()
+		var reload := clampf(float(state.get("missile_reload", 0.0)), 0.0, 1.0)
+		_charge.value = 1.0 - reload
+		_charge.visible = reload > 0.0
 	_prompt.text = str(state.get("prompt", ""))
 	_prompt.visible = not _prompt.text.is_empty()
 	_event.text = str(state.get("event", ""))
