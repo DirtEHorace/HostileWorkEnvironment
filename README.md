@@ -31,13 +31,13 @@ Host and guests must use the same remake build. Allow the selected UDP port thro
 
 ### Production deployment
 
-The Debian x86-64 server at **108.61.215.215:7777 (UDP)** fetches `master` over SSH every three minutes. On a new revision, `deploy/hwe-update` imports the game, runs the physics and multiplayer checks, and exports the Linux executable locally as `hwe-deploy`. The live game keeps running until the build passes. Activation restarts the game, disconnecting players; if startup fails, the updater restores the previous build.
+GitHub Actions imports, tests and exports `master` on a separate runner. The Debian game server checks every three minutes for the tested release matching `master` and verifies the executable's SHA-256 before activation. A pending or failed build leaves the current match running. Activation restarts the game, disconnecting players; if startup fails, the updater restores the previous build.
 
-To provision a Debian x86-64 host, configure a read-only repository deploy key and a verified GitHub `known_hosts` entry under `/home/hwe-deploy/.ssh`, readable by `hwe-deploy`. Copy `deploy/` to the host and run `sudo bash deploy/setup-debian.sh` to install the pinned Godot toolchain, updater and systemd units. Allow inbound UDP 7777 at the provider firewall. Changes to the installed updater or units require re-running setup.
+To provision a Debian x86-64 host, copy `deploy/` to the host and run `sudo bash deploy/setup-debian.sh` to install the release downloader and systemd units. Allow inbound UDP 7777 at the provider firewall. Changes to the installed updater or units require re-running setup.
 
 On the host, use `readlink /opt/hwe/current` to see the deployed revision, `journalctl -u hwe.service` for game logs, or `sudo systemctl start hwe-update.service` to check for an update immediately. Deployment logs are in `journalctl -u hwe-update.service`.
 
-A failed revision is attempted once. To retry it after resolving a host issue, run `sudo rm -f /opt/hwe/last-attempt` and `sudo systemctl start hwe-update.service`. A new commit is attempted automatically.
+If checks fail, inspect the **Build and deploy game server** workflow and rerun it after resolving the failure.
 
 ## Play
 

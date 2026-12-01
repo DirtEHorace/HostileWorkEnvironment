@@ -36,7 +36,9 @@ func physics_checks(authoritative: bool) -> void:
 		check(prop.freeze == (not authoritative or not prop.available or prop.remaining_parts.is_empty()), "actual furniture freeze follows authority/availability")
 		check(data.t is Transform3D and data.v is Vector3 and data.w is Vector3 and data.sleep is bool, "furniture t/v/w/sleep schema")
 		for key in prop._bodies:
-			check(prop._bodies[key].freeze == prop.freeze and prop._joints[key] is HingeJoint3D, "real hinge body authority, frozen client proxy")
+			var slider: bool = WeaponCatalog.joint_spec(prop.kind, key).type == "slider"
+			var joint = prop._joints[key]
+			check(prop._bodies[key].freeze == prop.freeze and (joint is SliderJoint3D if slider else joint is HingeJoint3D), "articulated body authority and correct joint type")
 			check(data.joints.has(key), "articulated physics included in snapshot")
 		if chair_id < 0 and not prop.dynamic_drop and prop.kind == "chair" and prop.holder_id == 0:
 			chair_id = prop.pickup_id

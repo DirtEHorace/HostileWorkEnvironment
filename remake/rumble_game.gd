@@ -61,6 +61,7 @@ var held_bodies: Dictionary = {}
 var hovered_piece: RumbleProjectile
 var sprint_latched := false
 var snapshot_serial := 0
+var sent_supplies: Dictionary = {}
 var last_snapshot := -1
 var snapshot_parts: Dictionary = {}
 
@@ -236,6 +237,7 @@ func leave_session(message: String = "Clocked out. Ready for another round?") ->
 		data.clear()
 	last_snapshot = -1
 	snapshot_serial = 0
+	sent_supplies.clear()
 	_clear_drops()
 	pickup_serial = arena.pickup_spawns.size()
 	for prop: RumblePickup in pickups.values():
@@ -925,7 +927,9 @@ func _spawn_shot(serial: int, owner: int, kind: String, component_id: String, ch
 	add_child(shot)
 	if multiplayer.is_server():
 		var actor: RumbleActor = actors.get(owner)
-		var exclusions: Array[RID] = actor.collision_rids() if actor else []
+		var exclusions: Array[RID] = []
+		if actor:
+			exclusions = actor.collision_rids()
 		shot.arm(owner, exclusions)
 		shot.angular_velocity = Vector3(2.0, 1.0, -1.5) / maxf(1.0, sqrt(shot.mass))
 	projectiles[serial] = shot
@@ -1204,7 +1208,7 @@ func _update_local_ui(delta: float) -> void:
 			audio.play_footstep("carpet", actor.position, true, speed > 6.0)
 
 
-func _snapshot() -> Dictionary:
+func _snapshot(incremental: bool = false) -> Dictionary:
 	_expire_drops()
 	var people: Array = []
 	var shots: Array = []
@@ -1218,11 +1222,21 @@ func _snapshot() -> Dictionary:
 		item.merge({"id": shot.projectile_id, "owner": shot.owner_id, "kind": shot.kind, "component": shot.component_id, "charge": shot.charged})
 		shots.append(item)
 	for prop: RumblePickup in pickups.values():
+		# The reliable join baseline includes everything. Thereafter spread loose
+		# furniture across four frames; held objects and availability changes
+		# still travel with the players. Refresh even unchanged objects after loss.
+		var previous: Dictionary = sent_supplies.get(prop.pickup_id, {})
+		if incremental and not prop.dynamic_drop and not previous.is_empty() and prop.holder_id == 0 and previous.holder == prop.holder_id and previous.available == prop.available and previous.parts == prop.remaining_parts and (prop.pickup_id + snapshot_serial) % 4 != 0:
+			continue
 		var item := prop.capture_physics()
 		item.merge({"id": prop.pickup_id, "kind": prop.kind, "parts": prop.remaining_parts.duplicate(), "available": prop.available, "support": prop.support_id, "holder": prop.holder_id})
 		if prop.dynamic_drop:
 			drops.append(item)
 		else:
+			if incremental:
+				if previous == item and (prop.pickup_id + snapshot_serial) % 20 != 0:
+					continue
+				sent_supplies[prop.pickup_id] = item
 			supplies.append(item)
 	return {"frame": snapshot_serial, "round": round_number, "phase": phase, "time": remaining, "actors": people, "shots": shots, "supplies": supplies, "drops": drops, "event": event_name, "counters": counter_scores}
 
@@ -1240,7 +1254,7 @@ func initial_state(state: Dictionary) -> void:
 func _send_snapshot() -> void:
 	# Keep UDP datagrams below the MTU. A lost partial frame never blocks the next.
 	snapshot_serial += 1
-	var encoded := var_to_bytes(_snapshot())
+	var encoded := var_to_bytes(_snapshot(true))
 	set_meta("snapshot_decoded_bytes", encoded.size())
 	if encoded.size() > 262144:
 		push_error("Physics snapshot exceeds decoded frame budget: %d / 262144 bytes" % encoded.size())
@@ -1252,9 +1266,11 @@ func _send_snapshot() -> void:
 	if count < 1 or count > 64:
 		push_error("Physics snapshot exceeds fragment budget: %d / 64 fragments, %d bytes" % [count, packet.size()])
 		return
+	var recipients := _connected_recipients()
 	for index in count:
-		for id in _connected_recipients():
-			world_snapshot.rpc_id(id, snapshot_serial, index, count, packet.slice(index * 960, (index + 1) * 960))
+		var fragment := packet.slice(index * 960, (index + 1) * 960)
+		for id in recipients:
+			world_snapshot.rpc_id(id, snapshot_serial, index, count, fragment)
 
 
 @rpc("authority", "call_remote", "unreliable", 3)
