@@ -45,6 +45,9 @@ var _simulation_explicit := false
 var _rig: ActiveRagdoll
 var _motor_input: Dictionary = {}
 var _camera_position := Vector3.ZERO
+var _eye_shape := SphereShape3D.new()
+var _eye_history := false
+var _normal_cull_mask := 0
 var _view_lead := Vector3.ZERO
 
 var _avatar: Node3D
@@ -83,11 +86,14 @@ func _ready() -> void:
 	_bind_physical_art()
 	_camera_position = global_position + Vector3.UP * 1.53
 	camera = Camera3D.new()
+	camera.top_level = true
 	camera.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	camera.position.y = 1.53
 	camera.near = 0.035
 	camera.fov = _base_fov
 	add_child(camera)
+	camera.global_position = _camera_position
+	_normal_cull_mask = camera.cull_mask
 	if is_local:
 		camera.make_current()
 	_view = Node3D.new()
@@ -121,7 +127,7 @@ func simulate(delta: float, input: Dictionary) -> void:
 	aim_pitch = clampf(float(input.get("pitch", aim_pitch)), -1.45, 1.45)
 	rotation.y = aim_yaw
 	if is_instance_valid(camera):
-		camera.rotation.x = aim_pitch
+		camera.rotation = Vector3(aim_pitch, aim_yaw, 0.0)
 	if simulation_enabled:
 		_motor_input = input.duplicate()
 	elif is_local:
@@ -219,7 +225,8 @@ func apply_physics(states: Array, snap: bool = false) -> void:
 		if snap:
 			_sync_root()
 			_view_lead = Vector3.ZERO
-			_camera_position = _rig.bodies[2].global_position + Vector3.UP * 0.05
+			_eye_history = false
+			_camera_position = _guard_eye(_rig.bodies[2].global_position + Vector3.UP * 0.05)
 			camera.global_position = _camera_position
 
 
@@ -245,8 +252,10 @@ func set_pose(pos: Vector3, yaw: float, pitch: float) -> void:
 	if is_instance_valid(_rig):
 		_rig.teleport(pos, yaw)
 	_camera_position = pos + Vector3.UP * 1.53
+	_eye_history = false
 	if is_instance_valid(camera):
-		camera.rotation = Vector3(aim_pitch, 0.0, 0.0)
+		camera.rotation = Vector3(aim_pitch, aim_yaw, 0.0)
+		camera.global_position = _camera_position
 	reset_physics_interpolation()
 
 
@@ -388,6 +397,43 @@ func impact_feedback(strength: float) -> void:
 	_impact = clampf(_impact + maxf(strength, 0.0), 0.0, 1.0)
 
 
+func _guard_eye(desired: Vector3) -> Vector3:
+	if not is_local:
+		return desired
+	# Enclose all four corners of the near plane, even at wide aspect ratios.
+	var viewport_size := get_viewport().get_visible_rect().size
+	var half_height := camera.near * tan(deg_to_rad(camera.fov * 0.5))
+	var half_width := half_height * viewport_size.aspect()
+	_eye_shape.radius = maxf(0.12, Vector3(half_width, half_height, camera.near).length() + 0.025)
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = _eye_shape
+	query.collision_mask = 1 | 4
+	query.exclude = _rig.movement_exclusions()
+	var space := get_world_3d().direct_space_state
+	# Sweep from the body as well as the last clear eye; a head or its online
+	# lead can already be on the far side of a thin panel.
+	var anchors := [_rig.bodies[0].global_position]
+	# Large server corrections may put the whole rig on a different floor.
+	# Re-anchor there rather than trapping the eye below the old ceiling.
+	if _eye_history and _camera_position.distance_squared_to(_rig.bodies[0].global_position) < 4.0:
+		anchors.append(_camera_position)
+	var clear := false
+	for anchor: Vector3 in anchors:
+		query.transform = Transform3D(Basis.IDENTITY, anchor)
+		query.motion = Vector3.ZERO
+		if not space.intersect_shape(query, 1).is_empty():
+			continue
+		clear = true
+		query.motion = desired - anchor
+		if not query.motion.is_zero_approx():
+			desired = anchor + query.motion * space.cast_motion(query)[0]
+	# If a closing door encloses both anchors, hide the world until a clear
+	# origin returns rather than rendering a frame from inside the geometry.
+	camera.cull_mask = _normal_cull_mask if clear else 0
+	_eye_history = clear
+	return desired
+
+
 func _process(delta: float) -> void:
 	if not simulation_enabled:
 		_rig.interpolate(1.0 - exp(-delta * 18.0))
@@ -420,7 +466,7 @@ func _process(delta: float) -> void:
 	if is_local and not simulation_enabled and motor_enabled and health > 0.0:
 		eye += _view_lead
 	# A replica's head has already been smoothed against network updates.
-	_camera_position = eye if not simulation_enabled else _camera_position.lerp(eye, 1.0 - exp(-delta * 16.0))
+	_camera_position = _guard_eye(eye if not simulation_enabled else _camera_position.lerp(eye, 1.0 - exp(-delta * 16.0)))
 	camera.global_position = _camera_position
 	# Move the local replica with the final rendered eye, not last tick's pelvis.
 	var held := _rig.held_pickup
@@ -428,7 +474,7 @@ func _process(delta: float) -> void:
 		held.local_grip = true
 		held.drive_hold(held.grip_pose(_camera_position - Vector3.UP * 0.33, aim_yaw, aim_pitch))
 	# Feedback never modifies authoritative aim, and settles to the exact aim pose.
-	camera.rotation = Vector3(aim_pitch, 0.0, sin(_impact * 15.0) * _impact * 0.025 * motion)
+	camera.rotation = Vector3(aim_pitch, aim_yaw, sin(_impact * 15.0) * _impact * 0.025 * motion)
 	camera.fov = lerpf(camera.fov, clampf(_base_fov + maxf(speed - WALK_SPEED, 0.0) * 1.1 * motion, 60.0, 120.0), 1.0 - exp(-delta * 8.0))
 	_view.position = Vector3(wave * 0.012, absf(cos(_phase)) * stride * 0.012, _impact * 0.045) * motion
 	_view.rotation = Vector3(0.0, 0.0, wave * 0.015 * motion)

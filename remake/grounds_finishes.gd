@@ -29,7 +29,7 @@ static func material(color: Color, world: bool = false) -> StandardMaterial3D:
 		if color in MAPS:
 			mat.albedo_color = Color.WHITE
 			mat.albedo_texture = MAPS[color]
-			mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+			mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 			mat.uv1_triplanar = true
 			mat.uv1_world_triplanar = world
 			mat.uv1_scale = Vector3.ONE * (0.4 if color in [LAWN, FELT] else 1.3)

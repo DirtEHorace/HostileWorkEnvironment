@@ -62,7 +62,9 @@ func run() -> void:
 	for i in 12:
 		client.simulate(1.0 / 60, {"move": Vector2.RIGHT})
 		client._process(1.0 / 60)
-	check(client.camera.global_position.distance_to(origin) < 0.01, "wall blocks camera lead")
+	# This synthetic rig puts its head 0.6 m right of the pelvis, inside
+	# the new wall. Blocking lead alone still renders from inside the wall.
+	check(client._view_lead.is_zero_approx() and client.camera.global_position.x + client._eye_shape.radius < wall.position.x - 0.099, "wall blocks both camera lead and the penetrating head")
 	wall.free()
 	client.simulate(0.1, {"move": Vector2.ONE, "jump": true, "yaw": 1.2, "pitch": 0.4})
 	check_rig(client.capture_physics(), rig)

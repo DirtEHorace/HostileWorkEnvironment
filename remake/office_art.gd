@@ -96,7 +96,7 @@ static func finish(kind: String, id: String, material: String, d: Dictionary, in
 	if not _surfaces.has(mat_key):
 		var mat := StandardMaterial3D.new()
 		mat.albedo_texture = KEYS if key_pos.x >= 0 else SURFACES
-		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 		mat.albedo_color = tint
 		mat.vertex_color_use_as_albedo = true
 		mat.roughness = 0.45 if stock in ["glaze", "brushed", "porcelain"] else 0.91

@@ -99,6 +99,10 @@ func run() -> void:
 	var probe_start := actor._rig.bodies[0].global_transform
 	check(actor.test_motion(Vector3.RIGHT * 3.0) and not actor.test_motion(Vector3.LEFT), "steering capsule detects wall and excludes own rig")
 	check(actor._rig.bodies[0].global_transform == probe_start, "steering query never moves body")
+	# Drive diagonally into the panel, slide along it and clear its end.
+	await frames(100, {"move": Vector2(1, 0.6), "yaw": 0.0, "sprint": true})
+	check(actor.global_position.z > -37.0 and actor.global_position.x > 2.5, "sprint slides past wall end without snagging")
+	await frames(50)
 	actor.set_weapon("keyboard")
 	var inventory := actor.remaining_parts.duplicate()
 	actor.set_meta("physical_hold", true)

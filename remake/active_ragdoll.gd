@@ -44,9 +44,18 @@ func build(actor: Node3D, authoritative: bool) -> void:
 		material.friction = 0.15
 		body.physics_material_override = material
 		var collider := CollisionShape3D.new()
-		var shape := BoxShape3D.new()
-		shape.size = sizes[i]
-		collider.shape = shape
+		if i >= 3:
+			# Rounded arms and shins slide past jambs and desk edges instead
+			# of levering the entire jointed rig around a box corner.
+			var limb := CapsuleShape3D.new()
+			limb.radius = minf(sizes[i].x, sizes[i].z) * 0.5
+			limb.height = sizes[i].y
+			collider.shape = limb
+		else:
+			var shape := BoxShape3D.new()
+			shape.size = sizes[i]
+			collider.shape = shape
+		body.physics_interpolation_mode = PHYSICS_INTERPOLATION_MODE_INHERIT if authoritative else PHYSICS_INTERPOLATION_MODE_OFF
 		body.add_child(collider)
 		add_child(body)
 		body.global_transform = Transform3D(actor.global_basis, actor.global_transform * positions[i])

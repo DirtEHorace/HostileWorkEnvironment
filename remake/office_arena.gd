@@ -87,7 +87,7 @@ func _box(at: Vector3, size: Vector3, color: Color, solid: bool = false, tilt: f
 	if color.a > 0.0:
 		if not _batches.has(color):
 			_batches[color] = []
-		_batches[color].append(Transform3D(basis.scaled(size), at))
+		_batches[color].append(Transform3D(basis * Basis.from_scale(size), at))
 	if solid:
 		var bottom: float = at.y - size.y * 0.5
 		if tilt == 0.0 and size.y >= 0.5 and size.y < 2.4 and (absf(bottom) < 0.01 or absf(bottom - SECOND_FLOOR_Y) < 0.01):
@@ -127,7 +127,7 @@ func _flush_art() -> void:
 			material.uv1_triplanar = true
 			material.uv1_world_triplanar = true
 			material.uv1_scale = Vector3.ONE * (0.9 if color == BAY_CARPET else 1.8)
-			material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+			material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 		if color in [FLOOR, TILE_FLOOR, TILE_WALL, CEILING]:
 			# Derivative-filtered grout has no coplanar geometry and disappears
 			# before it becomes a distant subpixel grid in either renderer.
@@ -140,7 +140,7 @@ uniform float grout_width = 0.012;
 uniform float grout_contrast = 0.075;
 uniform bool wall_tiles = false;
 uniform bool office_slab = false;
-uniform sampler2D carpet : source_color, repeat_enable, filter_nearest_mipmap;
+uniform sampler2D carpet : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
 varying vec3 world_position;
 varying vec3 world_normal;
 void vertex() {
@@ -711,7 +711,8 @@ func _pickup(kind: String, at: Vector3, yaw: float = 0.0, support_id: int = -1) 
 
 func _accounts_bay(x: float) -> void:
 	var trim := Color("625d52")
-	_box(Vector3(x, -0.008, -14), Vector3(12.12, 0.02, 7.7), BAY_CARPET)
+	# The slab shader already supplies carpet here. A second surface 2 mm
+	# above it shimmers at grazing angles.
 	_box(Vector3(x, 1.69, -17.86), Vector3(12.15, 3.38, 0.04), BAY_PAPER)
 	for side in [-1, 1]:
 		_box(Vector3(x + side*6.07, 1.69, -14), Vector3(0.04, 3.38, 7.77), BAY_PAPER)
