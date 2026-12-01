@@ -29,11 +29,13 @@ Host and guests must use the same remake build. Allow the selected UDP port thro
 
 ### Production deployment
 
-The Debian x86-64 server is at **108.61.215.215:7777 (UDP)**. A push to `master` runs `.github/workflows/server.yml`: GitHub Actions imports the project, runs the physics and multiplayer checks, exports the Linux executable, and publishes a prerelease tagged `server-<commit>`. Failed checks leave the running game alone.
+The Debian x86-64 server at **108.61.215.215:7777 (UDP)** fetches `master` over SSH every three minutes. On a new revision, `deploy/hwe-update` imports the game, runs the physics and multiplayer checks, and exports the Linux executable locally as `hwe-deploy`. The live game keeps running until the build passes. Activation restarts the game, disconnecting players; if startup fails, the updater restores the previous build.
 
-The host checks the public repository every three minutes, verifies the download against GitHub's SHA-256 digest, switches releases, and restarts the game (disconnecting active players). If startup fails, it restores the previous build. No GitHub deploy secrets are needed. To provision another Debian host, copy `deploy/` there and run `sudo bash deploy/setup-debian.sh`; allow inbound UDP 7777 at the provider firewall as well.
+To provision a Debian x86-64 host, configure a read-only repository deploy key and a verified GitHub `known_hosts` entry under `/home/hwe-deploy/.ssh`, readable by `hwe-deploy`. Copy `deploy/` to the host and run `sudo bash deploy/setup-debian.sh` to install the pinned Godot toolchain, updater and systemd units. Allow inbound UDP 7777 at the provider firewall. Changes to the installed updater or units require re-running setup.
 
 On the host, use `readlink /opt/hwe/current` to see the deployed revision, `journalctl -u hwe.service` for game logs, or `sudo systemctl start hwe-update.service` to check for an update immediately. Deployment logs are in `journalctl -u hwe-update.service`.
+
+A failed revision is attempted once. To retry it after resolving a host issue, run `sudo rm -f /opt/hwe/last-attempt` and `sudo systemctl start hwe-update.service`. A new commit is attempted automatically.
 
 ## Play
 

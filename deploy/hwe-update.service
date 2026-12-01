@@ -1,5 +1,5 @@
 [Unit]
-Description=Check for a tested master build of Hostile Work Environment
+Description=Fetch, test, build and deploy the master revision
 After=network-online.target
 Wants=network-online.target
 
@@ -7,4 +7,6 @@ Wants=network-online.target
 Type=oneshot
 User=hwe-deploy
 ExecStart=/usr/local/bin/hwe-update
-TimeoutStartSec=5min
+Nice=5
+CPUWeight=25
+TimeoutStartSec=45min

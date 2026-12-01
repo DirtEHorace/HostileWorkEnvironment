@@ -1,5 +1,5 @@
 [Unit]
-Description=Check GitHub for a new game server
+Description=Poll the game repository for changes to master
 
 [Timer]
 OnBootSec=90s

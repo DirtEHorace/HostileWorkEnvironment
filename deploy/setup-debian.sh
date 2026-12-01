@@ -3,10 +3,16 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 apt-get update -q
-apt-get install -y curl jq ca-certificates iproute2 sudo
+apt-get install -y curl ca-certificates git openssh-client python3 unzip iproute2 sudo
 for user in hwe hwe-deploy; do
   id "$user" >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin "$user"
 done
+install -d -o hwe-deploy -g hwe-deploy -m 700 /home/hwe-deploy
+if [[ $(godot --version 2>/dev/null || true) != 4.7.1.stable.official.a13da4feb || ! -s /home/hwe-deploy/.local/share/godot/export_templates/4.7.1.stable/linux_release.x86_64 ]]; then
+  bash install-godot.sh
+fi
+sudo -Hu hwe-deploy env GIT_SSH_COMMAND='ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no' \
+  git ls-remote --exit-code git@github.com:f-prime/HostileWorkEnvironment.git refs/heads/master >/dev/null
 install -d -o hwe-deploy -g hwe-deploy -m 755 /opt/hwe /opt/hwe/releases
 install -m 755 hwe-update /usr/local/bin/
 install -m 644 hwe.service hwe-update.service hwe-update.timer /etc/systemd/system/

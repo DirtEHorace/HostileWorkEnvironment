@@ -1,24 +1,37 @@
 #!/bin/bash
 set -euo pipefail
 cd /opt/hwe
-api=https://api.github.com/repos/f-prime/HostileWorkEnvironment
-fetch=(curl --proto '=https' -fsSL --connect-timeout 10 --max-time 120)
-sha=$("${fetch[@]}" "$api/git/ref/heads/master" | jq -er '.object.sha')
-[[ $sha =~ ^[0-9a-f]{40}$ ]]
+exec 9>.update.lock
+flock -n 9 || exit 0
+export GIT_SSH_COMMAND='ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o ConnectTimeout=15'
+repo=git@github.com:f-prime/HostileWorkEnvironment.git
+cache=/opt/hwe/source.git
+[[ -d $cache ]] || git init --bare "$cache"
+git --git-dir="$cache" fetch --quiet --no-tags --depth=1 "$repo" refs/heads/master
+sha=$(git --git-dir="$cache" rev-parse 'FETCH_HEAD^{commit}')
 target=releases/$sha
 previous=$(readlink current || true)
 [[ $previous != "$target" ]] || exit 0
+[[ $(cat last-attempt 2>/dev/null || true) != "$sha" ]] || exit 0
 tmp=$(mktemp -d releases/.stage.XXXXXXXX)
 trap 'rm -rf "$tmp"' EXIT
-status=$(curl -sS --connect-timeout 10 --max-time 30 -o "$tmp/release" -w '%{http_code}' "$api/releases/tags/server-$sha")
-[[ $status != 404 ]] || exit 0  # master is still building, or its checks failed
-[[ $status == 200 ]]
-asset=$(jq -er '.assets[] | select(.name == "hwe-server")' "$tmp/release")
-digest=$(jq -er '.digest | select(test("^sha256:[a-f0-9]{64}$"))' <<<"$asset")
-"${fetch[@]}" "$(jq -er '.browser_download_url' <<<"$asset")" -o "$tmp/hwe-server"
-echo "${digest#sha256:}  $tmp/hwe-server" | sha256sum -c -
+mkdir "$tmp/src"
+git --git-dir="$cache" archive "$sha" | tar -xC "$tmp/src"
+echo "Building master $sha"
+echo "$sha" > last-attempt
+(
+  cd "$tmp/src"
+  # Limit clean-import workers on the production host.
+  printf '[editor]\nimport/use_multiple_threads=false\n[threading]\nworker_pool/max_threads=2\n' > override.cfg
+  godot --headless --import
+  rm override.cfg
+  python3 tools/run_physics_tests.py
+  python3 tools/run_remake_dedicated.py
+  godot --headless --export-release 'Linux Server' ../hwe-server
+)
+test -s "$tmp/hwe-server"
 chmod 755 "$tmp" "$tmp/hwe-server"
-rm "$tmp/release"
+rm -rf "$tmp/src"
 if [[ ! -d $target ]]; then mv -T "$tmp" "$target"; fi
 activate() {
   ln -sfn "$1" current.next
