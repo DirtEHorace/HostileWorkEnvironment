@@ -895,11 +895,7 @@ func _drive_holds() -> void:
 		if not actor or not prop or actor.health <= 0.0 or not prop.available or prop.remaining_parts.is_empty():
 			_release_hold(id)
 			continue
-		if prop.nearest_point_to(actor.position + Vector3.UP).distance_to(actor.position + Vector3.UP) > 4.0:
-			_release_hold(id)
-			_action_notice(id, "Grip lost. The object was caught on the office.")
-			continue
-		prop.drive_hold(_hold_pose(actor, prop), actor.collision_rids())
+		prop.drive_hold(_hold_pose(actor, prop))
 		prop.set_component_highlight(prop.remaining_parts[0], charge_starts.has(id))
 		if actor.remaining_parts != prop.remaining_parts:
 			actor.set_weapon(prop.kind, prop.remaining_parts)

@@ -69,7 +69,7 @@ On the host, use `readlink /opt/hwe/current` to see the deployed revision, `jour
 - One KO earns one point. A positive tied lead at time expiry triggers up to thirty seconds of overtime: take the outright lead to win. A remaining tie is a draw.
 - Players are always physical: eleven rigid bodies and ten limited joints form a force-driven active ragdoll. A KO disables its motors for three seconds, then resets the same bodies, not a separate corpse.
 - Every throw detaches the next authored piece at its actual physical source pose with inherited point velocity. Tap or charge for up to 0.9 seconds; either spends exactly one piece. Full-size rigid-body projectiles tumble, bounce, and remain as recoverable, disarmed debris when resting, with a 25-second lifetime.
-- Grab office furnishings and landscaping from 285 authored assemblies. Held items follow your grip without momentum and stop at obstacles. Dropping releases the same object in place under gravity; swapping releases it before taking the new item.
+- Grab office furnishings and landscaping from 285 authored assemblies. Held items follow your grip through walls and other objects without snagging. Dropping releases the same object in place under gravity; swapping releases it before taking the new item.
 - Counter incoming pieces or shove nearby rivals. Physically heavy pieces can be braced against rather than reflected, regardless of charge.
 - Scoreboards show score, deaths, and successful counters. Supplies replenish during the match.
 

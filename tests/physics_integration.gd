@@ -167,12 +167,13 @@ func hold_and_fire(actor: Node) -> void:
 	game.perform_action(1, "pickup", {"id": prop.pickup_id})
 	if not check(game.held_bodies.get(1, -1) == prop.pickup_id, "same body can be reacquired"):
 		return
-	# Explicit fixture reset, then only the live Main spring acts against this wall.
-	prop.reset_home(Transform3D(Basis.IDENTITY, Vector3(0, 50.3, -0.65)), ids)
+	# A displaced grip must recover across an obstacle without an automatic drop.
+	prop.reset_home(Transform3D(Basis.IDENTITY, Vector3(0, 50.3, -7)), ids)
 	prop.begin_hold(1, actor.collision_rids())
 	var wall := box(Vector3(0, 52, -1.3), Vector3(8, 4, 0.15))
 	await wait_real(1.2)
-	check(prop.global_position.z > -1.3, "blocked Main spring cannot teleport furniture through wall")
+	game._drive_holds()
+	check(game.held_bodies.get(1, -1) == prop.pickup_id and prop.global_transform.is_equal_approx(game._hold_pose(actor, prop)), "wall cannot dislodge a held item")
 	wall.free()
 	await wait_real(0.5)
 	for index in ids.size():

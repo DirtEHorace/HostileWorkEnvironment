@@ -26,6 +26,7 @@ var holder_id: int = 0:
 			holder_id = value
 			local_grip = false
 			if is_node_ready():
+				_update_collision_filters()
 				_apply_highlight()
 var simulation_enabled: bool = true:
 	set(value):
@@ -207,21 +208,27 @@ func _apply_availability() -> void:
 	var usable := available and not remaining_parts.is_empty()
 	visible = usable
 	freeze = not usable or not simulation_enabled or holder_id != 0
-	collision_layer = 4 if usable else 0
-	collision_mask = 15 if usable else 0
+	_update_collision_filters()
 	for shape in _shapes:
 		shape.disabled = not usable
 	for body: RigidBody3D in _bodies.values():
 		body.visible = usable
 		body.freeze = freeze
-		body.collision_layer = collision_layer
-		body.collision_mask = collision_mask
 	if not usable:
 		end_hold()
 		_highlighted = false
 		linear_velocity = Vector3.ZERO
 		angular_velocity = Vector3.ZERO
 	_apply_highlight()
+
+
+func _update_collision_filters() -> void:
+	var solid := available and not remaining_parts.is_empty() and holder_id == 0
+	collision_layer = 4 if solid else 0
+	collision_mask = 15 if solid else 0
+	for body: RigidBody3D in _bodies.values():
+		body.collision_layer = collision_layer
+		body.collision_mask = collision_mask
 
 
 func _set_holder_exceptions(body: RigidBody3D, enabled: bool) -> void:
@@ -277,37 +284,13 @@ func grip_pose(anchor: Vector3, yaw: float, pitch: float) -> Transform3D:
 	return Transform3D(basis, center - basis * bounds.get_center())
 
 
-func drive_hold(target: Transform3D, holder_rids: Array[RID]) -> void:
+func drive_hold(target: Transform3D) -> void:
 	if holder_id == 0 or not freeze or not available:
 		return
 	var start := global_transform
 	if start.is_equal_approx(target):
 		return
-	var assembly := [self] + _bodies.values()
-	var query := PhysicsTestMotionParameters3D.new()
-	var exclusions := collision_rids()
-	exclusions.append_array(holder_rids)
-	query.exclude_bodies = exclusions
-	var hit := PhysicsTestMotionResult3D.new()
-	# Sweep the root and each articulated member; move the assembly only as
-	# far as its first contact. The held pose has no velocity to integrate.
-	var fraction := 1.0
-	var motion := target.origin - start.origin
-	for body: RigidBody3D in assembly:
-		query.from = body.global_transform
-		query.motion = motion * fraction
-		if PhysicsServer3D.body_test_motion(body.get_rid(), query, hit):
-			fraction *= hit.get_collision_safe_fraction()
-	target.origin = start.origin + motion * fraction
 	var change := target * start.affine_inverse()
-	query.motion = Vector3.ZERO
-	query.recovery_as_collision = true
-	for body: RigidBody3D in assembly:
-		query.from = change * body.global_transform
-		if PhysicsServer3D.body_test_motion(body.get_rid(), query):
-			target.basis = start.basis
-			change = target * start.affine_inverse()
-			break
 	for body: RigidBody3D in _bodies.values():
 		body.global_transform = change * body.global_transform
 	global_transform = target

@@ -67,7 +67,7 @@ Counter opens a 0.24-second facing-dependent window with a 1.1-second cooldown. 
 
 ## Pickups And Drops
 
-`E` grabs an available, unheld pickup within 3.4 metres of a reachable point, with server distance and architecture/furniture line-of-sight checks. The full-size assembly freezes in the grip, sweeps against obstacles, and resumes free physics on release. The holder previews that same grip locally. Holder-limb collision exceptions apply to the assembly and articulated children and are removed on release. The grip can be lost when the object gets caught too far away.
+`E` grabs an available, unheld pickup within 3.4 metres of a reachable point, with server distance and architecture/furniture line-of-sight checks. The full-size assembly and its articulated parts follow the grip without collisions while held. Walls and other props cannot snag it or trigger a drop. The holder previews the grip locally; releasing the item restores normal collisions and free physics.
 
 Dropping releases the body in place with its pose, motion, and remaining components intact; there is no floor-placement transaction. A validated swap releases the old body and holds the target. `E` can also recover an unarmed projectile within 3.4 metres with architecture line of sight, converting it to a one-component physical pickup at the same geometry pose with linear/angular velocity retained. Launch collision exceptions cover the thrower's limbs and remaining assembly, and expire after both 0.3 seconds and sufficient separation.
 
@@ -118,7 +118,7 @@ remake/
   rumble_bot.gd                 Bot decisions and navigation/combat behavior
   weapon_catalog.gd            Component recipes, models, and per-piece stats/bounds
   roof_access.gd               Roof objectives, helicopter, missiles, and wreckage
-  rumble_pickup.gd              Compound rigid furniture, joints, collision-tested grips, state
+  rumble_pickup.gd              Compound rigid furniture, joints, fixed grips, state
   rumble_projectile.gd          CCD rigid pieces, contact delivery, disarming, debris
   rumble_effects.gd             Cosmetic combat effects
   rumble_ui.gd                  Lobby, HUD, standings, recap
