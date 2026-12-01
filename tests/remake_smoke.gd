@@ -50,8 +50,8 @@ func _run() -> void:
 
 
 func gameplay() -> void:
-	game.start_game(3, true)
-	check(current_scene == game and game.actors.size() == 4, "current scene and three bots")
+	game.start_game()
+	check(current_scene == game and game.actors.size() == 5, "current scene and four bots")
 	# Stop scheduling only; tests call the real authoritative methods themselves.
 	game.set_physics_process(false)
 	game.set_process(false)
@@ -160,7 +160,7 @@ func gameplay() -> void:
 	var previous_round: int = game.round_number
 	game.remaining = 0.0
 	game._process(0.0)
-	check(game.phase == "warmup" and game.round_number == previous_round + 1, "results automatically reset round")
+	check(game.phase == "setup" and game.round_number == previous_round + 1, "results automatically reset round")
 	for employee in game.actors.values():
 		check(employee.score == 0 and employee.deaths == 0 and employee.health == 100 and employee.ammo == 5, "round restores employee state")
 	check(game.counter_scores.is_empty() and game.attack_ready.is_empty(), "round resets combat bookkeeping")
@@ -199,7 +199,7 @@ func sweep_tests() -> void:
 
 
 func network_server() -> void:
-	game.start_game(3, false)
+	game.start_game()
 	for employee in game.actors.values():
 		employee.is_bot = false
 	var deadline := Time.get_ticks_msec() + 25000

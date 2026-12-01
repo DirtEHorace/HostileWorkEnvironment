@@ -45,7 +45,10 @@ func _run() -> void:
 		quit(1)
 		return
 	game.match_duration = 20.0
-	game.start_game(7, true)
+	game.start_game()
+	# Exercise the full eight-rig simulation budget.
+	for index in range(4, 7):
+		game._spawn_actor(-index - 1, game.BOT_NAMES[index], true)
 	check(game.actors.size() == 8, "eight actors spawned")
 	check(not game._input_active(), "headless local input stays inactive")
 	game.actors[1].is_bot = true

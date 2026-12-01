@@ -4,8 +4,7 @@ extends CanvasLayer
 ## HUD units: health 0..100, time in seconds, charge elapsed / 0.9; ready at 1.
 ## ammo is the remaining part count; next_part is a human-readable component title.
 
-signal play_requested(bot_count: int)
-signal host_requested(bot_count: int)
+signal host_requested
 signal join_requested
 signal leave_requested
 signal restart_requested
@@ -18,7 +17,6 @@ const ORANGE := Color("bb431d")
 const RULE := Color("c9c3af")
 
 var name_input: LineEdit
-var bot_selector: SpinBox
 
 var _root: Control
 var _lobby: Control
@@ -306,18 +304,8 @@ func _build_lobby() -> void:
 	name_input.custom_minimum_size.y = 38
 	name_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	name_column.add_child(name_input)
-	var bots := _box(identity)
-	_label(bots, "BOT COLLEAGUES", 11, MUTED)
-	bot_selector = SpinBox.new()
-	bot_selector.min_value = 1
-	bot_selector.max_value = 7
-	bot_selector.step = 1
-	bot_selector.value = 5
-	bot_selector.custom_minimum_size = Vector2(142, 38)
-	bots.add_child(bot_selector)
 	var actions := _box(column, true)
-	_connect_buttons.append(_button(actions, "SOLO  /  CLOCK IN", func() -> void: play_requested.emit(int(bot_selector.value)), true))
-	_connect_buttons.append(_button(actions, "HOST", func() -> void: host_requested.emit(int(bot_selector.value))))
+	_connect_buttons.append(_button(actions, "HOST", func() -> void: host_requested.emit(), true))
 	_label(column, "02  /  JOIN AN EXISTING DISPUTE", 12, ORANGE)
 	_connect_buttons.append(_button(column, "Join Online Server", func() -> void: join_requested.emit()))
 	var footer := _box(column, true)
@@ -577,7 +565,6 @@ func set_connecting(connecting: bool) -> void:
 	for button: Button in _connect_buttons:
 		button.disabled = connecting
 	name_input.editable = not connecting
-	bot_selector.editable = not connecting
 	_cancel.visible = connecting
 	_lobby_message.text = "Connecting. Your desk is being assigned..." if connecting else ""
 	if connecting and _lobby.is_visible_in_tree():

@@ -107,7 +107,6 @@ var final_minute_active := false
 var final_purge_triggered := false
 var session_menu: SessionMenu
 var match_guide: CanvasLayer
-var practice_mode := false
 var connecting := false
 var connection_started := 0
 var cancel_connection: Button
@@ -183,10 +182,6 @@ func _setup_session_ui() -> void:
 	lobby.visibility_changed.connect(func() -> void: session_menu.set_match_active(not lobby.visible))
 	match_guide = preload("res://scripts/ui/match_guide.gd").new()
 	add_child(match_guide)
-	var practice := Button.new()
-	practice.text = "EMPLOYEE ORIENTATION / SOLO PRACTICE"
-	practice.pressed.connect(_start_practice)
-	$UI/Lobby/Panel/VBox.add_child(practice)
 	cancel_connection = Button.new()
 	cancel_connection.text = "CANCEL CONNECTION"
 	cancel_connection.visible = false
@@ -230,20 +225,6 @@ func _leave_session() -> void:
 	audio.set_ambience(false)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	get_tree().call_deferred("reload_current_scene")
-
-
-func _start_practice() -> void:
-	if connecting or not lobby.visible:
-		return
-	practice_mode = true
-	_host_game()
-	if not match_running:
-		practice_mode = false
-		return
-	var player := players.get_node_or_null("Player1") as OfficePlayer
-	player.snap_to_state(Transform3D(Basis(Vector3.UP, PI), match_guide.PRACTICE_SPAWN))
-	accepted_player_states[1] = player.global_transform
-	match_guide.start_practice()
 
 
 func _parse_network_arguments(arguments: PackedStringArray) -> bool:
@@ -459,10 +440,6 @@ func _process(delta: float) -> void:
 	if multiplayer.is_server() and not pending_registrations.is_empty():
 		_expire_pending_registrations()
 	if match_phase == MatchPhase.LOBBY:
-		return
-	if practice_mode:
-		_update_hud()
-		timer_label.text = "PRACTICE"
 		return
 	phase_remaining = maxf(0.0, phase_remaining - delta)
 	if multiplayer.is_server():
@@ -755,7 +732,7 @@ func _join_game(address: String = SessionMenu.DEFAULT_SERVER_ADDRESS) -> void:
 
 
 func _start_match() -> void:
-	if multiplayer.is_server() and not practice_mode:
+	if multiplayer.is_server():
 		_prepare_chaos_round()
 	match_phase = MatchPhase.RUNNING
 	phase_remaining = match_duration
@@ -870,9 +847,6 @@ func _on_connection_failed() -> void:
 func _on_peer_connected(id: int) -> void:
 	if not multiplayer.is_server():
 		return
-	if practice_mode:
-		(multiplayer.multiplayer_peer as ENetMultiplayerPeer).disconnect_peer(id)
-		return
 	pending_registrations[id] = Time.get_ticks_msec() + REGISTRATION_TIMEOUT_MS
 	if dedicated_server:
 		print("Peer %d connected; awaiting registration" % id)
@@ -905,7 +879,7 @@ func _on_peer_disconnected(id: int) -> void:
 
 @rpc("any_peer", "reliable")
 func register_name(nickname: String) -> void:
-	if not multiplayer.is_server() or practice_mode:
+	if not multiplayer.is_server():
 		return
 	var id := multiplayer.get_remote_sender_id()
 	if roster.has(id):

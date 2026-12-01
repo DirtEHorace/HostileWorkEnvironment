@@ -157,7 +157,7 @@ func _run() -> void:
 		push_error("Component capture: main did not compile")
 		quit(1)
 		return
-	game.start_game(1, true)
+	game.start_game()
 	root.focus_exited.disconnect(game.menu._on_focus_lost)
 	game.menu.set_process_input(false)
 	game.menu.close_menu()

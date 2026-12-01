@@ -41,7 +41,7 @@ def main():
             )
 
         try:
-            launch("server", ["--dedicated-server", "--bots=7"])
+            launch("server", ["--dedicated-server"])
             last_sample = 0
             while time.monotonic() - started < args.timeout:
                 output = {role: path.read_text(errors="replace") for role, path in logs.items()}

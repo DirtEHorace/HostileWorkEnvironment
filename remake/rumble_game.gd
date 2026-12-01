@@ -9,7 +9,9 @@ const Shot = preload("res://remake/rumble_projectile.gd")
 const Bot = preload("res://remake/rumble_bot.gd")
 const Interface = preload("res://remake/rumble_ui.gd")
 const Effects = preload("res://remake/rumble_effects.gd")
-const PROTOCOL := 4
+const PROTOCOL := 5
+const MIN_ENTITIES := 5
+const SETUP_SECONDS := 5.0
 const PORT := 7777
 const ROUND_SECONDS := 240.0
 const BOT_NAMES := ["Pat from Payroll", "The Intern", "Reply All", "Lunch Thief", "Middle Management", "HR Representative", "Last-Minute Larry"]
@@ -32,10 +34,15 @@ var menu: SessionMenu
 var audio: GameAudio
 var effects: RumbleEffects
 var lobby_camera: Camera3D
-var phase := "lobby"
+var phase := "lobby":
+	set(value):
+		if phase == value:
+			return
+		phase = value
+		if arena and arena.break_door:
+			arena.set_break_room_open(value in ["running", "overtime", "results"])
 var remaining := 0.0
 var round_number := 0
-var solo := false
 var dedicated := false
 var connecting := false
 var connection_deadline := 0.0
@@ -51,7 +58,6 @@ var event_remaining := 0.0
 var event_name := ""
 var supply_warning := false
 var match_duration := ROUND_SECONDS
-var requested_bots := 5
 var listen_port := PORT
 var smoke_mode := false
 var footsteps := 0.0
@@ -76,8 +82,6 @@ func _ready() -> void:
 	for arg in args:
 		if arg.begins_with("--port="):
 			listen_port = clampi(arg.get_slice("=", 1).to_int(), 1024, 65535)
-		if arg.begins_with("--bots="):
-			requested_bots = clampi(arg.get_slice("=", 1).to_int(), 1, 7)
 	arena = Arena.new()
 	arena.name = "Arena"
 	add_child(arena)
@@ -117,8 +121,7 @@ func _ready() -> void:
 		menu.leave_requested.connect(leave_session)
 		menu.open_changed.connect(_menu_changed)
 		ui.name_input.text = menu.player_name
-		ui.play_requested.connect(func(count: int) -> void: start_game(count, true))
-		ui.host_requested.connect(func(count: int) -> void: start_game(count, false))
+		ui.host_requested.connect(start_game)
 		ui.join_requested.connect(join_game)
 		ui.leave_requested.connect(leave_session)
 		ui.restart_requested.connect(func() -> void:
@@ -132,10 +135,8 @@ func _ready() -> void:
 	multiplayer.connected_to_server.connect(func() -> void: register_employee.rpc_id(1, PROTOCOL, _nickname()))
 	multiplayer.connection_failed.connect(func() -> void: leave_session("Could not connect to the server. Please try again."))
 	multiplayer.server_disconnected.connect(func() -> void: leave_session("The host left. Your next office awaits."))
-	if dedicated or "--host" in args:
-		call_deferred("start_game", requested_bots, false)
-	elif "--solo" in args or smoke_mode:
-		call_deferred("start_game", requested_bots, true)
+	if dedicated or "--host" in args or smoke_mode:
+		call_deferred("start_game")
 	else:
 		for arg in args:
 			if arg.begins_with("--join="):
@@ -177,29 +178,25 @@ func _nickname() -> String:
 	return ui.name_input.text.strip_edges().left(20) if ui and not ui.name_input.text.strip_edges().is_empty() else "New Employee"
 
 
-func start_game(bot_count: int = 5, offline: bool = true) -> void:
+func start_game() -> void:
 	if phase != "lobby" or connecting:
 		return
-	solo = offline
-	requested_bots = clampi(bot_count, 1, 7)
-	if not solo:
-		var peer := ENetMultiplayerPeer.new()
-		var error := peer.create_server(listen_port, 8 if dedicated else 7)
-		if error != OK:
-			if ui:
-				ui.show_lobby("UDP %d is unavailable: %s" % [listen_port, error_string(error)])
-			return
-		multiplayer.multiplayer_peer = peer
+	var peer := ENetMultiplayerPeer.new()
+	var error := peer.create_server(listen_port, 8 if dedicated else 7)
+	if error != OK:
+		push_warning("Unable to host on UDP %d: %s" % [listen_port, error_string(error)])
+		if ui:
+			ui.show_lobby("UDP %d is unavailable: %s" % [listen_port, error_string(error)])
+		return
+	multiplayer.multiplayer_peer = peer
 	if menu:
 		menu.remember_player_name(ui.name_input.text)
 		menu.save_settings()
+	phase = "waiting"
 	if not dedicated:
-		_spawn_actor(1, _nickname(), false)
-	for index in requested_bots:
-		_spawn_actor(-index - 1, BOT_NAMES[index], true)
-	_begin_round()
+		_add_human(1, _nickname())
 	_enter_match()
-	print("Rumble ready: %s, %d employees, UDP %d" % ["solo" if solo else "host", actors.size(), listen_port])
+	print("Rumble ready: host, %d employees, UDP %d" % [actors.size(), listen_port])
 
 
 func join_game(address: String = SessionMenu.DEFAULT_SERVER_ADDRESS) -> void:
@@ -289,14 +286,9 @@ func register_employee(version: int, nickname: String) -> void:
 		return
 	pending_peers.erase(id)
 	if actors.size() >= 8:
-		for existing: int in actors.keys():
-			if existing < 0:
-				_remove_actor(existing)
-				break
-	if actors.size() >= 8:
 		(multiplayer.multiplayer_peer as ENetMultiplayerPeer).disconnect_peer(id)
 		return
-	_spawn_actor(id, nickname.strip_edges().left(20), false)
+	_add_human(id, nickname.strip_edges().left(20))
 	initial_state.rpc_id(id, _snapshot())
 	_broadcast("announce", ["%s clocked in" % actors[id].nickname, "info"])
 
@@ -313,10 +305,33 @@ func _peer_left(id: int) -> void:
 	if actors.has(id):
 		_broadcast("announce", ["%s clocked out" % actors[id].nickname, "info"])
 		_remove_actor(id)
-		for index in requested_bots:
-			var bot_id := -index - 1
-			if not actors.has(bot_id) and actors.size() < 8:
-				_spawn_actor(bot_id, BOT_NAMES[index], true)
+		_balance_roster()
+
+
+func _add_human(id: int, nickname: String) -> void:
+	var first := phase == "waiting"
+	_spawn_actor(id, nickname, false)
+	_balance_roster()
+	if first:
+		_begin_round()
+
+
+func _balance_roster() -> void:
+	var humans := 0
+	for id: int in actors:
+		if id > 0:
+			humans += 1
+	var needed := maxi(0, MIN_ENTITIES - humans) if humans > 0 else 0
+	for index in MIN_ENTITIES - 1:
+		var id := -index - 1
+		if index >= needed and actors.has(id):
+			_remove_actor(id)
+		elif index < needed and not actors.has(id):
+			_spawn_actor(id, BOT_NAMES[index], true)
+	if humans == 0:
+		phase = "waiting"
+		remaining = 0.0
+		_reset_round_world()
 
 
 func _remove_actor(id: int) -> void:
@@ -343,7 +358,7 @@ func _spawn_actor(id: int, nickname: String, bot: bool) -> RumbleActor:
 	actors[id] = actor
 	actor.reset_at(_safe_spawn(id))
 	actor.protected_until = _now() + 2.0
-	if multiplayer.is_server() and phase != "lobby":
+	if multiplayer.is_server() and phase not in ["lobby", "waiting"]:
 		_give_starter(actor)
 	if bot:
 		brains[id] = Bot.new()
@@ -354,6 +369,20 @@ func _spawn_actor(id: int, nickname: String, bot: bool) -> RumbleActor:
 
 
 func _safe_spawn(id: int) -> Vector3:
+	if phase == "setup":
+		# Choose the most distant staging slot, including for mid-setup arrivals.
+		var slot := Vector3.ZERO
+		var clearance := -1.0
+		for index in 8:
+			var point := arena.break_room_slot(index)
+			var nearest := INF
+			for other: RumbleActor in actors.values():
+				if other.actor_id != id:
+					nearest = minf(nearest, point.distance_squared_to(other.position))
+			if nearest > clearance:
+				clearance = nearest
+				slot = point
+		return slot
 	var best := arena.spawn_points[posmod(id, arena.spawn_points.size())]
 	var best_score := -INF
 	for index in arena.spawn_points.size():
@@ -383,12 +412,9 @@ func _safe_spawn(id: int) -> Vector3:
 	return best + Vector3.UP * 0.05
 
 
-func _begin_round() -> void:
+func _reset_round_world() -> void:
 	for id: int in held_bodies.keys():
 		_release_hold(id)
-	round_number += 1
-	phase = "warmup"
-	remaining = 5.0
 	next_event = 42.0
 	event_remaining = 0.0
 	event_name = ""
@@ -401,6 +427,13 @@ func _begin_round() -> void:
 	_clear_drops()
 	for prop: RumblePickup in pickups.values():
 		_restore_supply(prop, true)
+
+
+func _begin_round() -> void:
+	round_number += 1
+	phase = "setup"
+	remaining = SETUP_SECONDS
+	_reset_round_world()
 	for actor: RumbleActor in actors.values():
 		actor.score = 0
 		actor.deaths = 0
@@ -428,7 +461,7 @@ func _menu_changed(open: bool) -> void:
 
 
 func _input_active() -> bool:
-	return not dedicated and phase in ["warmup", "running", "overtime"] and not menu.is_open and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+	return not dedicated and phase in ["setup", "running", "overtime"] and not menu.is_open and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -448,7 +481,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_send_action("drop")
 	if event.is_action_pressed("attack") and local_charge < 0.0:
 		var actor: RumbleActor = actors.get(multiplayer.get_unique_id())
-		if actor and not actor.weapon_kind.is_empty() and phase != "warmup":
+		if actor and not actor.weapon_kind.is_empty() and phase != "setup":
 			local_charge = _now()
 			audio.start_charge()
 			_send_action("charge")
@@ -504,7 +537,7 @@ func input_command(command: Dictionary) -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if phase == "lobby":
+	if phase in ["lobby", "waiting"]:
 		return
 	var local_id := multiplayer.get_unique_id()
 	var input := {"move": Vector2.ZERO, "yaw": local_yaw, "pitch": local_pitch}
@@ -531,7 +564,7 @@ func _physics_process(delta: float) -> void:
 			var command: Dictionary = commands.get(id, {})
 			if phase == "results":
 				command = {"yaw": actor.aim_yaw, "pitch": actor.aim_pitch}
-			elif actor.is_bot and arena.navigation_ready:
+			elif actor.is_bot and phase != "setup" and arena.navigation_ready:
 				command = brains[id].think(delta, actor, self)
 			elif id > 1 and _now() - float(command_times.get(id, 0.0)) > 0.3:
 				command = {"yaw": actor.aim_yaw, "pitch": actor.aim_pitch}
@@ -567,6 +600,9 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 		charge_starts.erase(id)
 		return
 	if phase not in ["running", "overtime"] or actor.health <= 0.0:
+		return
+	if action in ["charge", "fire", "shove"] and arena.in_break_room(actor.position):
+		charge_starts.erase(id)
 		return
 	if payload.has("yaw"):
 		var yaw := float(payload.yaw)
@@ -975,6 +1011,8 @@ func _shot_contact(shot: RumbleProjectile, collider: Object, at: Vector3, _norma
 
 
 func _damage(target: RumbleActor, attacker: int, amount: float, impulse: Vector3, weapon: String, at: Vector3 = Vector3.INF) -> void:
+	if arena.in_break_room(target.position):
+		return
 	if phase not in ["running", "overtime"] or target.health <= 0.0 or target.protected_until > _now() or target.actor_id == attacker:
 		return
 	target.health = maxf(0.0, target.health - amount)
@@ -1073,13 +1111,14 @@ func _process(delta: float) -> void:
 			if _now() > float(pending_peers[id]):
 				pending_peers.erase(id)
 				(multiplayer.multiplayer_peer as ENetMultiplayerPeer).disconnect_peer(id)
-		if arena.navigation_ready:
-			remaining = maxf(0.0, remaining - delta)
+		if phase == "waiting":
+			return
+		remaining -= delta
 		if remaining <= 0.0:
 			match phase:
-				"warmup":
+				"setup":
 					phase = "running"
-					remaining = match_duration
+					remaining += match_duration - SETUP_SECONDS
 					_broadcast("announce", ["OFFICE RUMBLE / OPEN FOR BUSINESS", "info"])
 				"running":
 					var entries := standings()
@@ -1193,12 +1232,14 @@ func _update_local_ui(delta: float) -> void:
 	if held and not held.remaining_parts.is_empty():
 		held.set_component_highlight(held.remaining_parts[0], local_charge >= 0.0)
 	var event := event_name
-	if phase == "warmup":
-		event = "ORIENTATION / FIND YOUR BALANCE / %d" % ceili(remaining)
+	var clock := remaining
+	if phase == "setup":
+		event = "BREAK ROOM / DOORS OPEN IN %d" % ceili(remaining)
+		clock += match_duration - SETUP_SECONDS
 	elif phase == "overtime":
 		event = "OVERTIME / TAKE THE OUTRIGHT LEAD"
 	var next_part := str(Catalog.component(actor.weapon_kind, actor.remaining_parts[0]).title) if not actor.remaining_parts.is_empty() else ""
-	ui.update_hud({"health": actor.health, "score": actor.score, "time": remaining, "phase": phase, "room": arena.room_name(actor.position), "weapon": Catalog.spec(actor.weapon_kind).title if not actor.weapon_kind.is_empty() else "EMPTY HANDED", "ammo": actor.ammo, "next_part": next_part, "charge": charge, "counter_ready": _now() >= float(counter_ready.get(actor.actor_id, 0.0)), "protected": actor.protected_until > _now(), "brace": _input_active() and Input.is_action_pressed("slide"), "prompt": prompt, "event": event, "alive": actor.health > 0.0})
+	ui.update_hud({"health": actor.health, "score": actor.score, "time": clock, "phase": phase, "room": arena.room_name(actor.position), "weapon": Catalog.spec(actor.weapon_kind).title if not actor.weapon_kind.is_empty() else "EMPTY HANDED", "ammo": actor.ammo, "next_part": next_part, "charge": charge, "counter_ready": _now() >= float(counter_ready.get(actor.actor_id, 0.0)), "protected": actor.protected_until > _now() or arena.in_break_room(actor.position), "brace": _input_active() and Input.is_action_pressed("slide"), "prompt": prompt, "event": event, "alive": actor.health > 0.0})
 	ui.set_scoreboard(standings(), Input.is_action_pressed("scoreboard") and not menu.is_open)
 	var speed := Vector2(actor.velocity.x, actor.velocity.z).length()
 	if speed > 1.0 and actor.is_on_floor() and actor.health > 0.0:
@@ -1307,7 +1348,7 @@ func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
 	if ui and previous_phase != phase:
 		if phase == "results":
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-		elif phase == "warmup":
+		elif phase == "setup":
 			ui.show_match()
 			if not menu.is_open and DisplayServer.get_name() != "headless":
 				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED

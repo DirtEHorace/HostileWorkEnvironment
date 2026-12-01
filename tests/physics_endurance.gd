@@ -179,7 +179,10 @@ func _run() -> void:
 		quit(1)
 		return
 	game.match_duration = 20.0
-	game.start_game(7, true)
+	game.start_game()
+	# Exercise the full eight-rig simulation budget.
+	for index in range(4, 7):
+		game._spawn_actor(-index - 1, game.BOT_NAMES[index], true)
 	game.actors[1].is_bot = true
 	game.brains[1] = Bot.new()
 	for id in game.pickups:
@@ -204,7 +207,7 @@ func _run() -> void:
 		var new_round: bool = game.round_number != previous_round
 		if new_round:
 			restarts += 1
-			check(game.round_number == previous_round + 1 and previous_phase == "results" and game.phase == "warmup", "automatic next round")
+			check(game.round_number == previous_round + 1 and previous_phase == "results" and game.phase == "setup", "automatic next round")
 			check(game.remaining > 4.8 and game.remaining <= 5.0, "actual five second warmup")
 			check(game.projectiles.is_empty() and game.pickup_returns.is_empty() and game.charge_starts.is_empty(), "reset transient registries")
 			for identity in old_drops:

@@ -1,6 +1,6 @@
 # Hostile Work Environment: Office Rumble
 
-The current project is a first-person office arena brawler built for **Godot 4.7.1, Forward+**, using Jolt physics. The default scene is `res://remake/Rumble.tscn`. Play solo against bots, host a direct-IP match, or join a headless dedicated server, with up to eight employees in a timed free-for-all.
+The current project is a first-person office arena brawler built for **Godot 4.7.1, Forward+**, using Jolt physics. The default scene is `res://remake/Rumble.tscn`. Host a direct-IP match, or join a headless dedicated server, with up to eight employees in a timed free-for-all.
 
 This is an implemented, playable remake under development, not a final commercial release. See [GAME.md](GAME.md) for the current rules, weapon statistics, networking model, and architecture. The older game remains in the repository for manual use; it is not the default.
 
@@ -30,20 +30,19 @@ Open the project in Godot 4.7.1 and run the project, or launch from the reposito
 
 ```bash
 godot --path .
-godot --path . res://remake/Rumble.tscn -- --solo --bots=5
 godot --path . res://remake/Rumble.tscn -- --host --port=7777
 godot --path . res://remake/Rumble.tscn -- --join=127.0.0.1 --port=7777
 ```
 
-The lobby offers Solo, Host, Join Online Server, a player name field, and a bot-count selector. Solo is offline. Bot count defaults to five and is clamped to 1-7; there is no bot-difficulty selector. Hosting starts immediately with a local player and the requested bots. A listen server accepts up to seven remote humans.
+Host a network match or select **Join Online Server**. A listen host counts as the first human and accepts up to seven guests.
 
 ### Dedicated Server
 
 ```bash
-godot --headless --path . res://remake/Rumble.tscn -- --dedicated-server --bots=7 --port=7777
+godot --headless --path . res://remake/Rumble.tscn -- --dedicated-server --port=7777
 ```
 
-There is no local player on a dedicated server, so it accepts eight remote humans. It starts rounds with the requested bots without waiting for a human. Humans join available slots, then replace bots once the roster reaches eight. Departing humans allow missing bots from the requested set to return, subject to the eight-employee cap. `--bots=7` therefore starts seven bots, not eight; it is not an unconditional eight-slot autofill.
+A dedicated server accepts up to eight humans and waits empty until the first one joins. Bots fill the roster to five: two humans get three bots; five or more humans get none. When the last human leaves, the round ends immediately and the server waits for a fresh match.
 
 Host and guests must use the same remake build. Allow the selected UDP port through the server firewall and forward it on the router for direct internet hosting. Replace `127.0.0.1` with the server's reachable address when joining from another machine. There is no matchmaking, relay, or automatic NAT traversal. The remake reads `--port` but does not implement the legacy `--bind` argument.
 
@@ -59,7 +58,7 @@ If checks fail, inspect the **Build and deploy game server** workflow and rerun 
 
 ## Play
 
-- Five-second warmup, four-minute match, twelve-second recap, then an automatic new warmup.
+- The four-minute clock starts with the first human. During the first five seconds, everyone stages in the locked break room. The door then opens onto the main floor. Players inside the break room remain immune to damage; late arrivals spawn on the main floor. After the twelve-second recap, the next match begins.
 - One KO earns one point. A positive tied lead at time expiry triggers up to thirty seconds of overtime: take the outright lead to win. A remaining tie is a draw.
 - Players are always physical: eleven rigid bodies and ten limited joints form a force-driven active ragdoll. A KO disables its motors for three seconds, then resets the same bodies, not a separate corpse.
 - Every throw detaches the next authored piece at its actual physical source pose with inherited point velocity. Tap or charge for up to 0.9 seconds; either spends exactly one piece. Full-size rigid-body projectiles tumble, bounce, and remain as recoverable, disarmed debris when resting, with a 25-second lifetime.
@@ -87,7 +86,7 @@ Default controller labels use the Xbox/Godot convention; physical labels vary by
 
 Settings provides separate keyboard/mouse and controller rebinding for gameplay actions, conflict rejection, and restore defaults. Right-stick look is read directly and is not remappable through that action UI; there is no dedicated controller-look sensitivity setting. Start opens the menu; B braces. Brace retains the old `slide` action identifier and its saved bindings. Gameplay hints reflect current bindings; the HUD identifies the next piece and remaining count.
 
-Settings apply locally and persist in `user://session_settings.cfg`: mouse sensitivity, FOV, master/SFX/ambience volumes, reduced motion, reduced flashes, toggle sprint, player name, and bindings. Opening the menu or losing focus releases the cursor and cancels charging; the match keeps running, including in solo.
+Settings apply locally and persist in `user://session_settings.cfg`: mouse sensitivity, FOV, master/SFX/ambience volumes, reduced motion, reduced flashes, toggle sprint, player name, and bindings. Opening the menu or losing focus releases the cursor and cancels charging; the match keeps running.
 
 ## Validation
 
@@ -130,7 +129,7 @@ Loose furnishings use compound rigid-body collision; toilet lids, fridge doors, 
 
 The limits are 64 flying/debris pieces and 32 runtime pickup assemblies, including held starter chairs; the initial scene has 277 original assemblies plus one physical starter per actor. Runtime pickups expire only when unheld, sleeping, and past their 60-second deadline. Originals restock only when unavailable, at a clear home pose; blocked returns retry after two seconds. Global restocks skip existing active assemblies rather than repairing them.
 
-Protocol 4 keeps rigid-body simulation on the server. Clients interpolate frozen replicas, including orientations, with replicated velocities, sleep, and articulated-body state. Local aim is immediate, but movement waits for server state: removing local movement prediction is an explicit latency regression/tradeoff, not prediction under another name. Full compressed snapshots target 20 Hz, bounded to 262144 decoded bytes and 64 fragments of 960 bytes, following a reliable initial baseline. Each frame is all-or-nothing, not independently usable fragment updates; bandwidth, loss, jitter, and WAN behavior still need testing.
+Protocol 5 keeps rigid-body simulation on the server. Clients interpolate frozen replicas, including orientations, with replicated velocities, sleep, and articulated-body state. Local aim is immediate, but movement waits for server state: removing local movement prediction is an explicit latency regression/tradeoff, not prediction under another name. Full compressed snapshots target 20 Hz, bounded to 262144 decoded bytes and 64 fragments of 960 bytes, following a reliable initial baseline. Each frame is all-or-nothing, not independently usable fragment updates; bandwidth, loss, jitter, and WAN behavior still need testing.
 
 Active-ragdoll balance/locomotion, furniture mass and joint tuning, and fast rotating/thin-body CCD and contact-query edge cases remain risks. There is no rollback, lag compensation, replay, progression, matchmaking, or relay. Bot skill is randomized, not user-selected.
 

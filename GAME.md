@@ -24,20 +24,20 @@ The 23 catalog kinds are authored component assemblies. Each successful throw re
 | Rule | Implemented Value |
 | --- | --- |
 | Mode | Timed free-for-all, up to eight humans/bots combined |
-| Warmup | 5 seconds; movement allowed, combat actions disabled |
-| Regulation | 240 seconds |
+| Setup | First 5 seconds of regulation: all arrivals stage in the locked break room; the door then opens |
+| Regulation | 240 seconds including setup |
 | Score | 1 point per KO; deaths tracked separately |
 | Overtime | Up to 30 seconds when the top score is tied and positive |
 | Overtime finish | After a KO produces an outright lead, or time expires |
 | Draw | Top scores still tied at final expiry; a 0-0 regulation tie skips overtime |
-| Recap | 12 seconds, then automatic reset and warmup |
+| Recap | 12 seconds, then automatic reset and setup |
 | Health | 100 |
 | Respawn delay | 3 seconds; same rig, motors disabled during KO |
 | Protection | 2 seconds on spawn/respawn; 6 seconds from round reset |
 
 Firing, countering, or shoving ends the actor's protection. Damage does not hurt its current attacker. Spawns use capsule clearance and prefer separation from living opponents, penalizing nearby exposed positions. Round reset clears projectiles, drops, scores, deaths, counters, cooldowns, and pending supply returns, then restores supplies, health, and chair loadouts.
 
-Live standings and recap show names, scores, deaths, and successful counters. The recap includes employee/counter awards and Leave/Settings controls; the host or solo player can restart early. Display ordering uses score, then fewer deaths and name, but tied top scores still count as a draw, not a death-count tiebreak victory.
+Live standings and recap show names, scores, deaths, and successful counters. The recap includes employee/counter awards and Leave/Settings controls; the listen host can restart early. Display ordering uses score, then fewer deaths and name, but tied top scores still count as a draw, not a death-count tiebreak victory.
 
 ## Weapons
 
@@ -79,13 +79,13 @@ The procedural office has two floors separated by 3.6 metres, two staircase rout
 
 Both restroom areas are furnished rooms: six toilets total, four restroom sinks plus two break-room sinks, pickupable dispensers/bins, tiled floors and wall bands, numbered stalls, installed paper outlets, and framed mirror art. Mirrors are decorative geometry, not live reflections. Cream, petrol, mint, and orange geometry and paper-like UI form the presentation, with Forward+ SSAO and batched contact-shadow art. Loose desks and fixtures remain physical when collected; the shell, floors, stairs, installed counters, partitions, and decoration remain fixed.
 
-`office_arena.gd` builds a clearance-tested AStar3D navigation graph around authored furnishing envelopes. Bots select enemies, route between floors, seek objects when empty, aim with error using the next component's speed, throw quick/charged pieces, counter threats, shove, and recover from stuck navigation. Each bot randomizes its skill between 0.55 and 0.85. The UI selects bot count only, not difficulty.
+`office_arena.gd` builds a clearance-tested AStar3D navigation graph around authored furnishing envelopes. Bots select enemies, route between floors, seek objects when empty, aim with error using the next component's speed, throw quick/charged pieces, counter threats, shove, and recover from stuck navigation. Each bot randomizes its skill between 0.55 and 0.85.
 
-Solo and listen hosting start with one human plus 1-7 requested bots. Dedicated hosting starts immediately with 1-7 bots and no local player. Humans occupy empty slots and replace a bot at capacity, up to eight humans. On disconnect, missing requested bots can return if there is room. This is requested-bot replenishment, not a guarantee of eight actors at all times.
+The first human starts the clock (the local host counts). Bots fill the roster to five and yield slots as humans join; there are no bots with five or more humans. Once setup ends, new arrivals and respawns go to the main floor. The break room remains damage-free. When the last human leaves, the server clears the match and waits for the next human.
 
 ## Authority And Network
 
-ENet direct-IP sessions use UDP 7777 by default. Listen hosting reserves one local slot and accepts seven remotes; dedicated hosting accepts eight. Registration checks remake protocol **4** and times out unregistered connections after twelve seconds. A reliable initial baseline includes actor rigs, held-body IDs, component inventories, projectiles, and original/runtime furniture state. Host departure returns clients to the lobby rather than migrating authority.
+ENet direct-IP sessions use UDP 7777 by default. Listen hosting reserves one local slot and accepts seven remotes; dedicated hosting accepts eight. Registration checks remake protocol **5** and times out unregistered connections after twelve seconds. A reliable initial baseline includes actor rigs, held-body IDs, component inventories, projectiles, and original/runtime furniture state. Host departure returns clients to the lobby rather than migrating authority.
 
 The server owns all rigid-body simulation, bot decisions, charge timing, holds, contacts, damage, scoring, respawns, phases, and restocks. Clients submit bounded movement/aim commands at approximately 30 Hz and reliable action requests. Full world snapshots target 20 Hz, DEFLATE-compressed with a 262144-byte decoded budget and at most 64 fragments of 960 bytes each on unreliable channel 3. Oversized frames are rejected; frame ordering and stale incomplete-frame cleanup bound assembly.
 

@@ -96,7 +96,7 @@ func _run() -> void:
 	if root.focus_exited.is_connected(game.menu._on_focus_lost):
 		root.focus_exited.disconnect(game.menu._on_focus_lost)
 	await capture("lobby")
-	game.start_game(2, true)
+	game.start_game()
 	game.menu.close_menu()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	for employee: Node in game.actors.values():
@@ -106,7 +106,7 @@ func _run() -> void:
 	await wait_real(3.0)
 	game.phase = "running"
 	game.remaining = 120.0
-	check(game.actors.size() == 3, "player plus two non-AI physical actors")
+	check(game.actors.size() == 5, "five physical actors")
 	for kind: String in ["chair", "toilet"]:
 		var prop := await acquire(kind)
 		if prop != null:

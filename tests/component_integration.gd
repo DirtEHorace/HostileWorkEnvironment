@@ -52,7 +52,7 @@ func _run() -> void:
 		push_error("Component integration: main script did not compile")
 		quit(1)
 		return
-	game.start_game(1, true)
+	game.start_game()
 	game.set_process(false)
 	game.set_physics_process(false)
 	game.phase = "running"

@@ -10,7 +10,7 @@ var release := ""
 
 
 func physics_checks(authoritative: bool) -> void:
-	check(game.PROTOCOL == 4, "PROTOCOL4 physics contract")
+	check(game.PROTOCOL == 5, "PROTOCOL5 physics contract")
 	var state: Dictionary = game._snapshot()
 	check(state.frame is int and state.supplies.size() == 277, "frame and 277 non-dynamic supplies")
 	for data: Dictionary in state.actors:
@@ -102,20 +102,10 @@ func _run() -> void:
 func server() -> void:
 	await process_frame
 	check(game.dedicated and game.multiplayer.is_server(), "dedicated authority")
-	check(game.actors.size() == 7 and humans().is_empty(), "seven bots and no Player1 at startup")
+	check(game.actors.is_empty() and game.phase == "waiting" and game.remaining == 0.0, "empty server waits without bots or timer")
 	check(game.ui == null and game.menu == null, "dedicated skips UI")
-	check(game.pickups.size() == 284, "277 originals plus seven dynamic held starter chairs")
-	# An explicit node property must override the server's default authority.
-	var explicit_actor = game.actors.values()[0]
-	explicit_actor.simulation_enabled = false
-	for body: RigidBody3D in explicit_actor._rig.bodies:
-		check(body.freeze, "explicit simulation_enabled=false freezes server rig")
-	explicit_actor.simulation_enabled = true
-	for body: RigidBody3D in explicit_actor._rig.bodies:
-		check(not body.freeze and not body.sleeping, "explicit simulation_enabled=true wakes authoritative rig")
+	check_match_rules()
 	physics_checks(true)
-	for actor in game.actors.values():
-		check(actor.is_bot and not actor.is_local, "only nonlocal bots at startup")
 	game.multiplayer.peer_disconnected.connect(func(id: int) -> void: departed.append(id))
 	print("DEDICATED READY")
 	var deadline := Time.get_ticks_msec() + 60000
@@ -132,7 +122,7 @@ func server() -> void:
 		await physics_frame
 		check(not game.actors.has(1), "actor 1 is never reserved")
 		if not rejected_clean and not departed.is_empty():
-			check(humans().is_empty() and game.actors.size() == 7, "version mismatch leaves bot roster unchanged")
+			check(humans().is_empty() and game.actors.is_empty(), "version mismatch leaves bot roster unchanged")
 			check(game.pending_peers.is_empty(), "rejected peer removed from pending registrations")
 			rejected_clean = true
 			print("REJECTION CLEAN")
@@ -140,8 +130,8 @@ func server() -> void:
 			full = true
 			joined = humans()
 			stable_roster = roster()
-			check(game.actors.size() == 8, "real clients fill eight slots and replace bots")
-			check(game.brains.size() == 8 - expected, "replaced bot brains removed")
+			check(game.actors.size() == maxi(5, expected), "real clients replace filler bots")
+			check(game.brains.size() == maxi(0, 5 - expected), "replaced bot brains removed")
 			print("ROSTER " + roster())
 		if full and humans().size() == expected:
 			if full_at == 0:
@@ -162,6 +152,7 @@ func server() -> void:
 				var victim = game.actors[joined[0]]
 				game.phase = "running"
 				game.remaining = 60.0
+				victim.reset_at(Vector3(5, 0.1, 9))
 				victim.protected_until = 0.0
 				victim.counter_until = game._now() + 0.75
 				game.counter_ready[victim.actor_id] = game._now() + 4.0
@@ -180,7 +171,7 @@ func server() -> void:
 			check(exercised and revived, "physics lifecycle completed before disconnect")
 			check(chair_motion and chair_tilt, "server selected chair captures velocity and tilted rotation")
 			check(rejected_clean, "wrong-version disconnect observed")
-			check(game.actors.size() == 7 and game.brains.size() == 7, "disconnects refill configured seven bots")
+			check(game.actors.is_empty() and game.brains.is_empty() and game.phase == "waiting" and game.remaining == 0.0, "last departure resets match")
 			check(game.pending_peers.is_empty(), "no pending peers after disconnects")
 			for id in joined:
 				check(id in departed, "real peer disconnect observed")
@@ -189,6 +180,34 @@ func server() -> void:
 			print("REFILL CLEAN")
 			return
 	check(false, "server timed out waiting for joins/disconnects")
+
+
+func check_match_rules() -> void:
+	game._process(300.0)
+	check(game.round_number == 0 and game.remaining == 0, "empty server does not advance")
+	for id in range(2, 8):
+		game._add_human(id, "Employee %d" % id)
+		check(game.actors.size() == maxi(5, id - 1) and game.brains.size() == maxi(0, 6 - id), "balance on each join")
+		if id == 2:
+			game._process(1.0)
+		check(game.phase == "setup" and game.remaining == 4, "joining does not restart setup")
+		for actor in game.actors.values():
+			check(game.arena.in_break_room(actor.position), "setup stages every actor")
+	check(game.arena.break_door.visible and game.arena.break_door.collision_layer == 1, "setup door blocks exit")
+	game._process(4.0)
+	check(game.phase == "running" and game.remaining == game.match_duration - 5.0, "setup consumes regulation time")
+	check(not game.arena.break_door.visible and game.arena.break_door.collision_layer == 0, "round opens exit")
+	var target = game.actors[2]
+	target.protected_until = 0
+	game._damage(target, 3, 1000, Vector3.ZERO, "chair")
+	check(target.health == 100, "room protection persists after opening")
+	game._add_human(8, "Late")
+	check(not game.arena.in_break_room(game.actors[8].position), "late human joins on floor")
+	for id in range(8, 1, -1):
+		game._peer_left(id)
+		var count := id - 2
+		check(game.brains.size() == (maxi(0, 5 - count) if count else 0), "balance on each departure")
+	check(game.actors.is_empty() and game.phase == "waiting" and game.arena.break_door.visible, "reset for next actual network join")
 
 
 func bad_version() -> void:
@@ -216,7 +235,7 @@ func client() -> void:
 		return
 	var id: int = game.multiplayer.get_unique_id()
 	check(id > 1 and game.actors.has(id) and not game.actors.has(1), "own actor exists, no dedicated Player1")
-	check(game.actors.size() == 8, "eight replicated employees")
+	check(game.actors.size() == maxi(5, expected), "balanced replicated roster")
 	print("ROSTER " + roster())
 	physics_checks(false)
 	var stable_roster := roster()
@@ -266,7 +285,7 @@ func client() -> void:
 	for shot in game.projectiles.values():
 		check(not shot.simulation_enabled and shot.component_id in game.Catalog.component_ids(shot.kind), "dedicated client projectiles retain component type without authority simulation")
 		check(shot.heavy == bool(game.Catalog.component(shot.kind, shot.component_id).heavy), "replicated physical weight derives from component metadata")
-	check(game.phase in ["warmup", "running", "overtime"], "client remains in live match")
+	check(game.phase in ["setup", "running", "overtime"], "client remains in live match")
 	print("SNAPSHOTS %d" % (game.last_snapshot - initial_frame))
 	print("OBSERVED")
 	deadline = Time.get_ticks_msec() + 15000

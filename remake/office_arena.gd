@@ -18,6 +18,7 @@ const TILE_WALL: Color = Color("d5dfd6")
 const Catalog = preload("res://remake/weapon_catalog.gd")
 
 var spawn_points: Array[Vector3] = []
+var break_door: StaticBody3D
 var pickup_spawns: Array[Dictionary] = []
 var navigation_ready: bool = false
 var _graph: AStar3D = AStar3D.new()
@@ -228,12 +229,61 @@ func _build_shell() -> void:
 	_box(Vector3(0, 7.07, 0), Vector3(50, 0.18, 36), CREAM, true)
 	for y in [0.0, SECOND_FLOOR_Y]:
 		_wall(Vector3(-25, y, -18), Vector3(25, y, -18), 3.6)
-		_wall(Vector3(-25, y, 18), Vector3(25, y, 18), 3.6)
+		if y == 0.0:
+			_wall(Vector3(-25, y, 18), Vector3(-5, y, 18), 3.6)
+			_wall(Vector3(5, y, 18), Vector3(25, y, 18), 3.6)
+			_build_break_room()
+		else:
+			_wall(Vector3(-25, y, 18), Vector3(25, y, 18), 3.6)
 		_wall(Vector3(-25, y, -18), Vector3(-25, y, 18), 3.6)
 		_wall(Vector3(25, y, -18), Vector3(25, y, 18), 3.6)
 		_box(Vector3(0, y + 0.012, -8), Vector3(49, 0.012, 1.8), PETROL)
 		_box(Vector3(0, y + 0.02, -7.2), Vector3(49, 0.012, 0.1), ORANGE)
 		_box(Vector3(0, y + 0.012, 5.9), Vector3(24, 0.012, 1.1), PETROL)
+
+
+func _build_break_room() -> void:
+	_box(Vector3(0, -0.12, 22), Vector3(10.2, 0.24, 8), TILE_FLOOR, true)
+	_box(Vector3(0, 3.58, 22), Vector3(10.2, 0.24, 8), CREAM, true)
+	for x: float in [-5.0, 5.0]:
+		_wall(Vector3(x, 0, 18), Vector3(x, 0, 26), 3.6)
+	_wall(Vector3(-5, 0, 26), Vector3(5, 0, 26), 3.6)
+	_box(Vector3(0, 0.22, 25.45), Vector3(6, 0.44, 0.65), WOOD, true)
+	for x: float in [-2.8, 2.8]:
+		_box(Vector3(x, 3.43, 22), Vector3(0.42, 0.06, 3), Color("fff9e5"))
+	_label("BREAK ROOM  /  SAFE ZONE", Vector3(0, 2.4, 25.85), 38, PETROL, PI)
+	_label("MAIN FLOOR", Vector3(0, 3.1, 18.18), 38, ORANGE)
+	break_door = StaticBody3D.new()
+	break_door.collision_mask = 0
+	break_door.position = Vector3(0, 1.8, 18)
+	add_child(break_door)
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(10, 3.6, 0.18)
+	var collision := CollisionShape3D.new()
+	collision.shape = shape
+	break_door.add_child(collision)
+	var panel := MeshInstance3D.new()
+	var mesh := BoxMesh.new()
+	mesh.size = shape.size
+	var material := StandardMaterial3D.new()
+	material.albedo_color = PETROL
+	mesh.material = material
+	panel.mesh = mesh
+	break_door.add_child(panel)
+
+
+func set_break_room_open(open: bool) -> void:
+	break_door.visible = not open
+	break_door.collision_layer = 0 if open else 1
+
+
+func in_break_room(at: Vector3) -> bool:
+	var p := to_local(at)
+	return absf(p.x) <= 5.1 and p.z >= 18 and p.z <= 26.1 and p.y < 3.6
+
+
+func break_room_slot(index: int) -> Vector3:
+	return to_global(Vector3(-3.6 + (index % 4) * 2.4, 0.1, 20.0 + floorf(index / 4.0) * 3.5))
 
 
 func _chart(at: Vector3, title: String, variant: int) -> void:
@@ -376,7 +426,7 @@ func _build_department_floor(y: float, level: int) -> void:
 		var x: float = side * 19
 		_wall(Vector3(x - 6, y, 7), Vector3(x - 1.2, y, 7))
 		_wall(Vector3(x + 1.2, y, 7), Vector3(x + 6, y, 7))
-		_door(x, y, 7, ("FUEL / BREAK" if side < 0 else "REFRESH / WC") if level == 0 else ("IDEA LAB" if side < 0 else "QUIET QUITTING"))
+		_door(x, y, 7, ("FUEL / CAFE" if side < 0 else "REFRESH / WC") if level == 0 else ("IDEA LAB" if side < 0 else "QUIET QUITTING"))
 		_wall(Vector3(side * 13, y, 7), Vector3(side * 13, y, 15))
 	_box(Vector3(-19, y + 0.01, 12.5), Vector3(11.6, 0.012, 10.4), Color("d9b48c"))
 	for table_x in [-21.0, -17.0]:
@@ -726,6 +776,8 @@ func get_route(from: Vector3, to: Vector3) -> PackedVector3Array:
 
 
 func room_name(at: Vector3) -> String:
+	if in_break_room(at):
+		return "BREAK ROOM"
 	var p: Vector3 = to_local(at)
 	var upper: bool = p.y >= SECOND_FLOOR_Y - 0.3
 	var prefix: String = "L2 / " if upper else "L1 / "
@@ -737,7 +789,7 @@ func room_name(at: Vector3) -> String:
 		return prefix + names[index]
 	if p.z > 7:
 		if p.x < -13:
-			return prefix + ("Idea Lab" if upper else "Break Room")
+			return prefix + ("Idea Lab" if upper else "Staff Cafe")
 		if p.x > 13:
 			return prefix + ("Wellness" if upper else "Restrooms")
 		return prefix + ("Management Lounge" if upper else "Reception")
