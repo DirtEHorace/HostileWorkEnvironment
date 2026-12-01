@@ -386,7 +386,7 @@ func animate_action(kind: String) -> void:
 		"charge":
 			_charge_elapsed = 0.0
 			_action_duration = 0.0
-		"fire", "throw": _action_duration = 0.26
+		"fire", "throw": _action_duration = 0.18
 		"shove": _action_duration = 0.32
 		"counter": _action_duration = 0.42
 		_: _action_duration = 0.0
@@ -455,10 +455,10 @@ func _process(delta: float) -> void:
 	charging = charging and health > 0.0 and dead_until <= Time.get_ticks_msec() * 0.001
 	_highlight_component(get_next_component_name(), charging)
 	_charge_elapsed = _charge_elapsed + delta if charging else 0.0
-	var progress := clampf(float(get_meta("charge_progress", _charge_elapsed / 0.8)), 0.0, 1.0)
+	var progress := clampf(float(get_meta("charge_progress", _charge_elapsed / WeaponCatalog.FULL_CHARGE_SECONDS)), 0.0, 1.0)
 	var charge_target := 0.4 + 0.6 * progress if charging else 0.0
 	_charge_pose = lerpf(_charge_pose, charge_target, 1.0 - exp(-delta * 14.0))
-	var fire := action if _action in ["fire", "throw"] else 0.0
+	var fire := pow(_action_left / _action_duration, 1.6) if _action in ["fire", "throw"] and _action_left > 0.0 else 0.0
 	var shove := action if _action == "shove" else 0.0
 	var countering := counter_until > Time.get_ticks_msec() * 0.001 or (_action == "counter" and _action_left > 0.0)
 	var motion := 0.0 if _reduced_motion else 1.0
@@ -470,6 +470,10 @@ func _process(delta: float) -> void:
 	camera.global_position = _camera_position
 	# Move the local replica with the final rendered eye, not last tick's pelvis.
 	var held := _rig.held_pickup
+	if is_local and is_instance_valid(held) and held.holder_id == actor_id:
+		var gesture_scale := 0.35 if _reduced_motion else 1.0
+		var offset := Vector3(0.065, 0.035, 0.14) * _charge_pose + Vector3(-0.04, -0.025, -0.24) * fire
+		held.pose_art(Basis.from_euler(Vector3(aim_pitch, aim_yaw, 0.0), EULER_ORDER_YXZ) * offset * gesture_scale)
 	if is_local and not simulation_enabled and is_instance_valid(held) and held.holder_id == actor_id:
 		held.local_grip = true
 		held.drive_hold(held.grip_pose(_camera_position - Vector3.UP * 0.33, aim_yaw, aim_pitch))

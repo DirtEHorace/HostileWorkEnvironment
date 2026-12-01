@@ -23,6 +23,8 @@ var home_position := Vector3.ZERO
 var holder_id: int = 0:
 	set(value):
 		if holder_id != value:
+			if holder_id != 0:
+				pose_art(Vector3.ZERO)
 			holder_id = value
 			local_grip = false
 			if is_node_ready():
@@ -273,6 +275,16 @@ func collision_rids() -> Array[RID]:
 	for body: RigidBody3D in _bodies.values():
 		result.append(body.get_rid())
 	return result
+
+
+# Move only render roots, including pieces attached to a separate hinged body.
+func pose_art(world_offset: Vector3) -> void:
+	if is_instance_valid(_model):
+		_model.position = global_basis.inverse() * world_offset
+	for id: String in _bodies:
+		var body: RigidBody3D = _bodies[id]
+		var art := body.get_node(NodePath(id)) as Node3D
+		art.position = body.global_basis.inverse() * world_offset
 
 
 func grip_pose(anchor: Vector3, yaw: float, pitch: float) -> Transform3D:

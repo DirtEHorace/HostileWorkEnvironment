@@ -7,6 +7,7 @@ const KINDS := ["chair", "keyboard", "monitor", "cushion", "extinguisher", "copi
 	"toilet", "desk", "table", "cabinet", "couch", "plant", "bin", "lamp", "whiteboard",
 	"water_cooler", "coffee_machine", "microwave", "fridge", "sink", "dispenser", "phone", "server_rack",
 	"shrub", "fence_board", "garden_rock", "helicopter_key", "cuck_chair", "helicopter_wreck"]
+const FULL_CHARGE_SECONDS := 0.5
 const OBJECTIVE_ITEMS := ["helicopter_key", "cuck_chair"]
 const OBJECTIVE_GLOW := Color.WHITE
 const OBJECTIVE_GLOW_ENERGY := 3.5
@@ -762,9 +763,9 @@ static func _finish(title: String, color: Color, material: String, parts: Array)
 		var soft: bool = part.material == "fabric"
 		var data := {"id": part.id, "title": part.title, "bounds": bounds,
 			"damage": clampf(16.0 + sqrt(mass) * 8.0 - (5.0 if soft else 0.0), 12.0, 65.0),
-			"speed": clampf(27.0 / (1.0 + sqrt(mass) * 0.19), 9.0, 27.0),
+			"speed": clampf(36.0 / (1.0 + sqrt(mass) * 0.19), 12.0, 36.0),
 			"knockback": clampf(3.0 + sqrt(mass) * 2.3, 3.0, 17.0),
-			"recovery": clampf(0.28 + sqrt(mass) * 0.095, 0.28, 0.85),
+			"recovery": clampf(0.14 + sqrt(mass) * 0.085, 0.16, 0.65),
 			"material": part.material, "throw_scale": 1.0,
 			"heavy": mass >= 5.0 or extent >= 0.85, "special": part.special, "mass": mass}
 		if title == "Helicopter Key":

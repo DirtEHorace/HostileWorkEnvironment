@@ -38,6 +38,8 @@ var brains: Dictionary = {}
 var commands: Dictionary = {}
 var command_times: Dictionary = {}
 var charge_starts: Dictionary = {}
+const THROW_BUFFER := 0.10
+var buffered_taps: Dictionary = {}
 var attack_ready: Dictionary = {}
 var counter_ready: Dictionary = {}
 var counter_scores: Dictionary = {}
@@ -67,6 +69,7 @@ var input_clock := 0.0
 var local_yaw := 0.0
 var local_pitch := 0.0
 var local_charge := -1.0
+var local_throw_ready := 0.0
 var hovered: RumblePickup
 var next_event := 42.0
 var event_remaining := 0.0
@@ -240,6 +243,8 @@ func leave_session(message: String = "") -> void:
 	phase = "lobby"
 	connecting = false
 	local_charge = -1.0
+	local_throw_ready = 0.0
+	buffered_taps.clear()
 	for actor: RumbleActor in actors.values():
 		actor.free()
 	actors.clear()
@@ -432,6 +437,8 @@ func _safe_spawn(id: int) -> Vector3:
 
 
 func _reset_round_world() -> void:
+	local_throw_ready = 0.0
+	buffered_taps.clear()
 	for id: int in actors:
 		_end_grapple(id)
 	roof.reset()
@@ -512,13 +519,23 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("attack") and local_charge < 0.0:
 		if actor and roof.pilot == actor.actor_id:
 			_send_action("roof_fire")
-		elif actor and not actor.weapon_kind.is_empty() and phase != "setup":
-			local_charge = _now()
+		elif actor and not actor.weapon_kind.is_empty() and phase != "setup" and actor.health > 0.0:
+			if _now() + THROW_BUFFER < local_throw_ready:
+				return
+			local_charge = maxf(local_throw_ready, _now())
+			actor.set_meta("charging", true)
 			audio.start_charge()
 			_send_action("charge")
 		else:
 			_send_action("bare_attack" if actor and actor.weapon_kind.is_empty() else "shove")
 	if event.is_action_released("attack") and local_charge >= 0.0:
+		if actor and not actor.remaining_parts.is_empty():
+			actor.set_meta("charging", false)
+			var spec := Catalog.component(actor.weapon_kind, actor.remaining_parts[0])
+			local_throw_ready = maxf(local_throw_ready, _now()) + float(spec.recovery)
+			if not multiplayer.is_server():
+				actor.animate_action("fire")
+				_play_part_launch(actor.camera.global_position, spec)
 		local_charge = -1.0
 		audio.stop_charge()
 		_send_action("fire")
@@ -588,6 +605,11 @@ func _physics_process(delta: float) -> void:
 		var pilot_command: Dictionary = {}
 		for id: int in actors:
 			var actor: RumbleActor = actors[id]
+			if buffered_taps.has(id) and _now() >= float(attack_ready.get(id, 0.0)):
+				buffered_taps.erase(id)
+				if charge_starts.has(id):
+					charge_starts[id] = _now()
+					perform_action(id, "fire")
 			if actor.health <= 0.0 and _now() >= actor.dead_until:
 				_release_hold(id)
 				actor.reset_at(_safe_spawn(id))
@@ -608,7 +630,7 @@ func _physics_process(delta: float) -> void:
 			if id == roof.pilot:
 				pilot_command = command
 			actor.set_meta("charging", charge_starts.has(id))
-			actor.set_meta("charge_progress", clampf((_now() - float(charge_starts.get(id, _now()))) / 0.9, 0.0, 1.0))
+			actor.set_meta("charge_progress", _charge_fraction(float(charge_starts.get(id, _now()))))
 			if roof.outside(actor.position):
 				_end_grapple(id)
 				_release_hold(id)
@@ -730,16 +752,20 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 		"drop":
 			_release_hold(id)
 		"charge":
-			if not actor.weapon_kind.is_empty() and now >= float(attack_ready.get(id, 0.0)) and not charge_starts.has(id):
-				charge_starts[id] = now
+			var ready := float(attack_ready.get(id, 0.0))
+			if not actor.weapon_kind.is_empty() and now + THROW_BUFFER >= ready and not charge_starts.has(id):
+				buffered_taps.erase(id)
+				charge_starts[id] = maxf(now, ready)
 				_broadcast("combat_event", ["charge", id, 0, actor.position, actor.weapon_kind])
 		"fire":
 			if not charge_starts.has(id) or actor.weapon_kind.is_empty():
 				return
 			var elapsed := now - float(charge_starts[id])
-			charge_starts.erase(id)
 			if now < float(attack_ready.get(id, 0.0)):
+				buffered_taps[id] = true
 				return
+			buffered_taps.erase(id)
+			charge_starts.erase(id)
 			if projectiles.size() >= 64 or not held_bodies.has(id):
 				return
 			var prop: RumblePickup = pickups.get(held_bodies[id])
@@ -747,7 +773,7 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 				return
 			var component_id := prop.remaining_parts[0]
 			var spec := Catalog.component(actor.weapon_kind, component_id)
-			var charge := 0.0 if prop.kind == "helicopter_key" else clampf(elapsed / 0.9, 0.0, 1.0)
+			var charge := 0.0 if prop.kind == "helicopter_key" else clampf(elapsed / Catalog.FULL_CHARGE_SECONDS, 0.0, 1.0)
 			var direction := actor.get_aim_direction()
 			var source := prop.component_world_transform(component_id)
 			var release := Transform3D(source.basis, source * spec.bounds.get_center())
@@ -947,6 +973,7 @@ func _take_hold(actor: RumbleActor, prop: RumblePickup) -> void:
 
 
 func _release_hold(id: int) -> void:
+	buffered_taps.erase(id)
 	charge_starts.erase(id)
 	var prop: RumblePickup = pickups.get(int(held_bodies.get(id, -1)))
 	held_bodies.erase(id)
@@ -1248,6 +1275,19 @@ func _damage(target: RumbleActor, attacker: int, amount: float, impulse: Vector3
 				_finish_round()
 
 
+func _launch_weight(spec: Dictionary) -> float:
+	return clampf(0.42 + sqrt(float(spec.mass)) * 0.14, 0.45, 1.0)
+
+
+func _play_part_launch(at: Vector3, spec: Dictionary) -> void:
+	var weight := _launch_weight(spec)
+	audio.play_launch(at, spec.material, weight, false, lerpf(1.35, 0.78, weight))
+
+
+func _charge_fraction(start: float) -> float:
+	return clampf((_now() - start) / Catalog.FULL_CHARGE_SECONDS, 0.0, 1.0)
+
+
 func _line_clear(from: Vector3, to: Vector3) -> bool:
 	var query := PhysicsRayQueryParameters3D.create(from, to, 1)
 	return get_world_3d().direct_space_state.intersect_ray(query).is_empty()
@@ -1256,7 +1296,8 @@ func _line_clear(from: Vector3, to: Vector3) -> bool:
 @rpc("authority", "call_remote", "reliable")
 func combat_event(kind: String, who: int, victim: int, at: Vector3, weapon: String, component_id: String = "") -> void:
 	var actor: RumbleActor = actors.get(who)
-	if actor:
+	var predicted := actor and actor.is_local and not multiplayer.is_server() and kind in ["charge", "fire"]
+	if actor and not predicted and kind in ["charge", "fire", "counter", "shove"]:
 		actor.animate_action(kind)
 	if dedicated:
 		return
@@ -1272,11 +1313,14 @@ func combat_event(kind: String, who: int, victim: int, at: Vector3, weapon: Stri
 		"burst":
 			effects.burst(at, Color("d8e9e2") if weapon == "extinguisher" else Color("fff6da"), 1.8)
 			audio.play_impact("soft", at, 0.95)
-		"fire": audio.play_launch(at, material, 0.6)
+		"fire":
+			if not predicted:
+				_play_part_launch(at, Catalog.component(weapon, component_id))
 		"pickup": audio.play_pickup(at, material, who == multiplayer.get_unique_id())
 		"impact":
 			effects.burst(at, Color("e9b45e"), 0.6)
-			audio.play_impact(material, at, 0.55)
+			var weight := _launch_weight(Catalog.component(weapon, component_id)) if not component_id.is_empty() else 0.55
+			audio.play_impact(material, at, weight)
 		"parry":
 			effects.counter(at)
 			audio.play_ui("full_charge", -4.0, 1.2)
@@ -1450,7 +1494,10 @@ func _update_local_ui(delta: float) -> void:
 		hovered = selected
 		if hovered:
 			hovered.set_highlight(true)
-	var charge := clampf((_now() - local_charge) / 0.9, 0.0, 1.0) if local_charge >= 0.0 else 0.0
+	var charge := _charge_fraction(local_charge) if local_charge >= 0.0 else 0.0
+	if not multiplayer.is_server():
+		actor.set_meta("charging", local_charge >= 0.0)
+		actor.set_meta("charge_progress", charge)
 	if local_charge >= 0.0:
 		audio.update_charge(charge)
 	var prompt := "%s  GRAB %s" % [ui._binding("interact", "E"), Catalog.spec(hovered.kind).title] if hovered else ""
@@ -1523,7 +1570,7 @@ func _snapshot(incremental: bool = false) -> Dictionary:
 	var drops: Array = []
 	var now := _now()
 	for actor: RumbleActor in actors.values():
-		people.append({"id": actor.actor_id, "name": actor.nickname, "bot": actor.is_bot, "rig": actor.capture_physics(), "held": int(held_bodies.get(actor.actor_id, -1)), "y": actor.aim_yaw, "a": actor.aim_pitch, "hp": actor.health, "s": actor.score, "d": actor.deaths, "w": actor.weapon_kind, "parts": actor.remaining_parts.duplicate(), "protect": maxf(0.0, actor.protected_until - now), "counter": maxf(0.0, actor.counter_until - now), "ready": maxf(0.0, float(counter_ready.get(actor.actor_id, 0.0)) - now), "dead": maxf(0.0, actor.dead_until - now), "charging": charge_starts.has(actor.actor_id), "charge": clampf((now - float(charge_starts.get(actor.actor_id, now))) / 0.9, 0.0, 1.0)})
+		people.append({"id": actor.actor_id, "name": actor.nickname, "bot": actor.is_bot, "rig": actor.capture_physics(), "held": int(held_bodies.get(actor.actor_id, -1)), "y": actor.aim_yaw, "a": actor.aim_pitch, "hp": actor.health, "s": actor.score, "d": actor.deaths, "w": actor.weapon_kind, "parts": actor.remaining_parts.duplicate(), "protect": maxf(0.0, actor.protected_until - now), "counter": maxf(0.0, actor.counter_until - now), "ready": maxf(0.0, float(counter_ready.get(actor.actor_id, 0.0)) - now), "dead": maxf(0.0, actor.dead_until - now), "charging": charge_starts.has(actor.actor_id), "charge": _charge_fraction(float(charge_starts.get(actor.actor_id, now)))})
 		people.back()["roof_warp"] = int(actor.get_meta("roof_warp", 0))
 		people.back()["grip"] = actor.grapple_target
 		people.back()["grabbed"] = actor.grapple_holder
@@ -1698,8 +1745,9 @@ func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
 			held_bodies[id] = held
 		if actor.weapon_kind != data.w or actor.remaining_parts != PackedStringArray(data.parts):
 			actor.set_weapon(data.w, PackedStringArray(data.parts))
-		actor.set_meta("charging", bool(data.get("charging", false)))
-		actor.set_meta("charge_progress", float(data.get("charge", 0.0)))
+		if not actor.is_local:
+			actor.set_meta("charging", bool(data.get("charging", false)))
+			actor.set_meta("charge_progress", float(data.get("charge", 0.0)))
 	for id: int in actors.keys():
 		if id not in present:
 			_remove_actor(id)

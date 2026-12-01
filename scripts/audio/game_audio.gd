@@ -173,11 +173,11 @@ func play_drop(at: Vector3, material: String) -> void:
 	play_impact(material, at, 0.2)
 
 
-func play_launch(at: Vector3, material: String, charge: float, gore := false) -> void:
+func play_launch(at: Vector3, material: String, charge: float, gore := false, pitch_scale := 1.0) -> void:
 	if gore:
 		_play_world("gore", at, -2.0, randf_range(0.92, 1.06))
 	var cue := "metal_launch" if material == "metal" else "launch"
-	_play_world(cue, at, lerpf(-8.0, -1.0, charge), randf_range(0.94, 1.07))
+	_play_world(cue, at, lerpf(-8.0, -1.0, charge), pitch_scale * randf_range(0.94, 1.07))
 
 
 func play_impact(material: String, at: Vector3, strength: float) -> void:

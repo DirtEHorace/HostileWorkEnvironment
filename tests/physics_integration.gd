@@ -95,6 +95,7 @@ func _run() -> void:
 		starter.reset_home(Transform3D(Basis.IDENTITY, Vector3(30, 50.05, 20)), starter.remaining_parts)
 	furniture_impact(actor)
 	await hold_and_fire(actor)
+	await desk_followup(actor)
 	await debris_and_damage(actor, victim)
 	await knockout(actor, victim)
 	await finish()
@@ -204,6 +205,34 @@ func hold_and_fire(actor: Node) -> void:
 				break
 	check(actor.ammo == 0 and actor.remaining_parts.is_empty() and prop.remaining_parts.is_empty(), "full dismantling reaches zero without regenerated parts")
 	check(not game.held_bodies.has(1) and (not prop.visible or prop.is_queued_for_deletion()), "depletion releases hold and removes ghost geometry")
+
+
+func desk_followup(actor: Node) -> void:
+	var ids := Catalog.component_ids("desk")
+	var prop: RumblePickup = game._new_pickup("desk", ids, actor.global_transform)
+	game._take_hold(actor, prop)
+	game._drive_holds()
+	await wait_real(0.7)
+	game.perform_action(1, "charge")
+	await wait_real(Catalog.FULL_CHARGE_SECONDS)
+	var drawer_pose := prop.component_world_transform(ids[0])
+	var drawer_art := prop._bodies[ids[0]].get_node(NodePath(ids[0])) as Node3D
+	check(drawer_art.global_position.distance_to(drawer_pose.origin) > 0.035, "wind-up moves the visible drawer off its physics pose")
+	check(prop._model.position.length() > 0.035, "desk and articulated drawer wind up together")
+	var serial: int = game.projectile_serial + 1
+	game.perform_action(1, "fire")
+	if check(game.projectiles.has(serial), "desk drawer launches"):
+		check(game.projectiles[serial].charged == 1.0, "half-second hold fully charges drawer")
+		game.attack_ready[1] = game._now() + 0.08
+		game.perform_action(1, "charge")
+		game.perform_action(1, "fire")
+		game.perform_action(1, "fire")
+		check(prop.remaining_parts == ids.slice(1), "buffer cannot fire before recovery")
+		await wait_real(0.16)
+		check(prop.remaining_parts == ids.slice(2), "early tap releases exactly one follow-up drawer")
+		check(game.projectiles.has(serial + 1) and game.projectiles[serial + 1].charged < 0.01, "buffer adds no charge")
+	game._release_hold(1)
+	game._remove_drop(prop.pickup_id)
 
 
 func furniture_impact(actor: Node) -> void:

@@ -1,7 +1,7 @@
 class_name RumbleUI
 extends CanvasLayer
 ## Presentation only. The caller owns networking, mouse capture, and Tab input.
-## HUD units: health 0..100, time in seconds, charge elapsed / 0.9; ready at 1.
+## HUD units: health 0..100, time in seconds, normalized charge; ready at 1.
 ## ammo is the remaining part count; next_part is a human-readable component title.
 
 signal join_requested
@@ -13,6 +13,7 @@ const INK := Color("37332f")
 const MUTED := Color("605e53")
 const ORANGE := Color("763f48")
 const RULE := Color("b4ac98")
+const THROW_HINT := "TAP %s / QUICK THROW\nHOLD %.1fs / POWER THROW"
 
 var name_input: LineEdit
 
@@ -360,7 +361,7 @@ func _refresh_bindings() -> void:
 	_hud_controls.text = "%s GRAB / DROP     %s TIMED COUNTER     %s SHOVE     %s BRACE     %s STANDINGS" % [grab, counter, shove, slide, standings]
 	_board_controls.text = "%s / BACK TO WORK" % standings
 	_counter.text = "%s  Counter" % counter
-	_weapon_hint.text = "TAP %s / ONE PART\nHOLD .9s / SAME PART, HARDER" % _attack_binding
+	_weapon_hint.text = THROW_HINT % [_attack_binding, WeaponCatalog.FULL_CHARGE_SECONDS]
 
 
 func _bar(parent: Node, maximum: float) -> ProgressBar:
@@ -613,7 +614,7 @@ func update_hud(state: Dictionary) -> void:
 	_crosshair.visible = alive
 	_counter.visible = alive and bool(state.get("counter_ready", false))
 	_heavy_cue.visible = alive and charge >= 1.0
-	_weapon_hint.text = "READY: POWER THROW\nRELEASE ONE PART" if charge >= 1.0 else "TAP %s / ONE PART\nHOLD .9s / SAME PART, HARDER" % _attack_binding
+	_weapon_hint.text = "READY: POWER THROW\nRELEASE ONE PART" if charge >= 1.0 else THROW_HINT % [_attack_binding, WeaponCatalog.FULL_CHARGE_SECONDS]
 	var pilot_status := str(state.get("pilot_status", ""))
 	if state.get("phase") == "setup":
 		_weapon_hint.text = "Grab an object when the doors open."
