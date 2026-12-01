@@ -114,6 +114,8 @@ func _ready() -> void:
 	for index in arena.pickup_spawns.size():
 		var entry: Dictionary = arena.pickup_spawns[index]
 		var prop := Pickup.new()
+		if dedicated:
+			prop.simulation_enabled = false
 		prop.pickup_id = index
 		prop.kind = entry.kind
 		prop.position = entry.position
@@ -213,7 +215,7 @@ func _start_dedicated_server() -> void:
 		get_tree().quit(1)
 		return
 	multiplayer.multiplayer_peer = peer
-	_begin_round()
+	phase = "idle"
 	print("Dedicated server ready on UDP %d" % listen_port)
 
 
@@ -291,6 +293,7 @@ func _enter_match() -> void:
 	if DisplayServer.get_name() != "headless" and not menu.is_open:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	audio.set_ambience(true)
+	_update_local_ui(0.0)
 
 
 func _peer_connected(id: int) -> void:
@@ -329,9 +332,17 @@ func _peer_left(id: int) -> void:
 		_broadcast("announce", ["%s clocked out" % actors[id].nickname, "info"])
 		_remove_actor(id)
 		_balance_roster()
+		if dedicated and actors.is_empty():
+			phase = "idle"
+			remaining = 0.0
+			snapshot_clock = 0.0
+			sent_supplies.clear()
+			_reset_round_world()
 
 
 func _add_human(id: int, nickname: String) -> void:
+	if dedicated and phase == "idle":
+		_begin_round()
 	_spawn_actor(id, nickname, false)
 	_balance_roster()
 
@@ -579,7 +590,7 @@ func input_command(command: Dictionary) -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if phase == "lobby":
+	if phase in ["lobby", "idle"]:
 		return
 	var local_id := multiplayer.get_unique_id()
 	var input := {"move": Vector2.ZERO, "yaw": local_yaw, "pitch": local_pitch}
@@ -1020,7 +1031,7 @@ func _restore_supply(prop: RumblePickup, force: bool = false) -> bool:
 			if not get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty():
 				return false
 	prop.support_id = int(prop.get_meta("home_support", -1))
-	prop.simulation_enabled = multiplayer.is_server()
+	prop.simulation_enabled = multiplayer.is_server() and phase != "idle"
 	prop.reset_home(pose, parts)
 	return true
 
@@ -1381,6 +1392,8 @@ func _process(delta: float) -> void:
 			if _now() > float(pending_peers[id]):
 				pending_peers.erase(id)
 				(multiplayer.multiplayer_peer as ENetMultiplayerPeer).disconnect_peer(id)
+		if phase == "idle":
+			return
 		if phase in ["running", "overtime"] and not actors.is_empty():
 			active_round_play += delta
 		remaining -= delta
@@ -1388,7 +1401,7 @@ func _process(delta: float) -> void:
 			match phase:
 				"setup":
 					phase = "running"
-					remaining += match_duration - SETUP_SECONDS
+					remaining = match_duration
 					_broadcast("announce", ["OFFICE RUMBLE / OPEN FOR BUSINESS", "info"])
 				"running":
 					var entries := standings()
@@ -1535,7 +1548,7 @@ func _update_local_ui(delta: float) -> void:
 	var clock := remaining
 	if phase == "setup":
 		event = "BREAK ROOM / DOORS OPEN IN %d" % ceili(remaining)
-		clock += match_duration - SETUP_SECONDS
+		clock = match_duration
 	elif phase == "overtime":
 		event = "OVERTIME / TAKE THE OUTRIGHT LEAD"
 	if roof.reveal_banner_until > _now():

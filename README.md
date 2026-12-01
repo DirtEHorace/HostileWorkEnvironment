@@ -50,7 +50,7 @@ godot --path . res://remake/Rumble.tscn -- --join=127.0.0.1 --port=7777
 godot --headless --path . res://remake/Rumble.tscn -- --dedicated-server --port=7777
 ```
 
-A dedicated server runs one shared match for up to eight humans. Its clock keeps moving even when nobody is connected. While humans are present, bots fill the roster to five: two humans get three bots; five or more humans get none.
+A dedicated server waits for its first human before starting the break-room countdown. The last human leaving ends the match; the next arrival starts fresh. While humans are present, bots fill the roster to five: two humans get three bots; five or more humans get none.
 
 Server and clients must use the same remake build. Allow the selected UDP port through the server firewall and forward it on the router for inbound internet connections. Replace `127.0.0.1` with the server's reachable address when joining from another machine. There is no matchmaking, relay, or automatic NAT traversal. The remake reads `--port` but does not implement the legacy `--bind` argument.
 
@@ -65,7 +65,7 @@ On the host, use `readlink /opt/hwe/current` to see the deployed revision, `jour
 
 ## Play
 
-- Each four-minute round starts with everyone in the locked break room for 30 seconds. Everyone starts empty-handed. When the door opens, the eight loose objects can be grabbed and combat is live inside the room. Late arrivals spawn on the main floor with the current score and clock. After the twelve-second recap, everyone stages together again.
+- Before each four-minute round, everyone stages empty-handed in the locked break room for 30 seconds. The four-minute clock starts when the door opens. The eight loose objects can then be grabbed and combat is live inside the room. Late arrivals spawn on the main floor with the current score and clock. After the twelve-second recap, everyone stages together again.
 - One KO earns one point. A positive tied lead at time expiry triggers up to thirty seconds of overtime: take the outright lead to win. A remaining tie is a draw.
 - Players are always physical: eleven rigid bodies and ten limited joints form a force-driven active ragdoll. A KO disables its motors for three seconds, then resets the same bodies, not a separate corpse.
 - Every throw detaches the next authored piece at its actual physical source pose with inherited point velocity. Tap for a quick throw or hold for half a second for full power; either spends exactly one piece. A tap in the last 0.1 seconds of recovery queues the next throw. Full-size rigid-body projectiles tumble, bounce, and remain as recoverable, disarmed debris when resting, with a 25-second lifetime.

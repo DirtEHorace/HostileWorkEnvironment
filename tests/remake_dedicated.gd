@@ -102,10 +102,9 @@ func _run() -> void:
 func server() -> void:
 	await process_frame
 	check(game.dedicated and game.multiplayer.is_server(), "dedicated authority")
-	check(game.actors.is_empty() and game.phase == "setup" and game.round_number == 1, "server starts one round before any joins")
+	check(game.actors.is_empty() and game.phase == "idle" and game.round_number == 0, "server listens without starting a round")
 	check(game.ui == null and game.menu == null, "dedicated skips UI")
 	check_match_rules()
-	physics_checks(true)
 	game.multiplayer.peer_disconnected.connect(func(id: int) -> void: departed.append(id))
 	print("DEDICATED READY")
 	var deadline := Time.get_ticks_msec() + 60000
@@ -125,7 +124,7 @@ func server() -> void:
 		await physics_frame
 		check(not game.actors.has(1), "actor 1 is never reserved")
 		if not rejected_clean and not departed.is_empty():
-			check(humans().is_empty() and game.actors.is_empty(), "version mismatch leaves bot roster unchanged")
+			check(game.phase == "idle" and humans().is_empty() and game.actors.is_empty(), "version mismatch leaves server idle")
 			check(game.pending_peers.is_empty(), "rejected peer removed from pending registrations")
 			rejected_clean = true
 			print("REJECTION CLEAN")
@@ -222,27 +221,35 @@ func server() -> void:
 			check(exercised and revived, "physics lifecycle completed before disconnect")
 			check(chair_motion and chair_tilt, "server selected chair captures velocity and tilted rotation")
 			check(rejected_clean, "wrong-version disconnect observed")
-			check(game.actors.is_empty() and game.brains.is_empty() and game.round_number == active_round + 1 and game.remaining > 0.0, "empty server keeps the shared next round")
+			check(game.actors.is_empty() and game.brains.is_empty() and game.phase == "idle" and game.remaining == 0.0, "last departure ends the round")
 			check(game.pending_peers.is_empty(), "no pending peers after disconnects")
 			for id in joined:
 				check(id in departed, "real peer disconnect observed")
 				for data: Dictionary in [game.actors, game.brains, game.commands, game.command_times, game.charge_starts, game.attack_ready, game.counter_ready, game.counter_scores, game.remote_targets]:
 					check(not data.has(id), "departed human removed from session bookkeeping")
+			FileAccess.open(release + ".idle", FileAccess.WRITE).close()
+			while not FileAccess.file_exists(release + ".rejoined") and Time.get_ticks_msec() < deadline:
+				await physics_frame
+			check(FileAccess.file_exists(release + ".rejoined"), "returning client received a fresh waiting room")
 			print("REFILL CLEAN")
 			return
 	check(false, "server timed out waiting for joins/disconnects")
 
 
 func check_match_rules() -> void:
-	var before: float = game.remaining
-	game._process(0.25)
-	check(game.remaining == before - 0.25, "clock advances without players")
+	game._process(game.SETUP_SECONDS + game.match_duration + 1)
+	game._physics_process(1.0)
+	check(game.remaining == 0 and game.round_number == 0 and game.snapshot_serial == 0 and game.active_round_play == 0, "empty server never advances clocks or snapshots")
+	for prop in game.pickups.values():
+		check(prop.freeze, "empty server freezes world supplies")
 	for id in range(2, 8):
 		game._add_human(id, "Employee %d" % id)
 		check(game.actors.size() == maxi(5, id - 1) and game.brains.size() == maxi(0, 6 - id), "balance on each join")
 		if id == 2:
+			check(game.remaining == game.SETUP_SECONDS and game.round_number == 1, "first human starts full setup")
+			physics_checks(true)
 			game._process(1.0)
-		check(game.phase == "setup" and game.remaining == before - 1.25, "joining does not restart setup")
+		check(game.phase == "setup" and game.remaining == game.SETUP_SECONDS - 1.0, "joining does not restart setup")
 		for actor in game.actors.values():
 			check(game.arena.in_break_room(actor.position), "setup stages every actor")
 			check(actor.weapon_kind.is_empty() and not game.held_bodies.has(actor.actor_id), "setup stages everyone empty-handed")
@@ -254,7 +261,7 @@ func check_match_rules() -> void:
 	game._process(game.remaining - 0.1)
 	check(game.phase == "setup" and game.arena.break_door.visible, "door stays closed until the countdown ends")
 	game._process(game.remaining)
-	check(game.phase == "running" and game.remaining == game.match_duration - 30.0, "setup consumes regulation time")
+	check(game.phase == "running" and game.remaining == game.match_duration, "regulation starts at full duration after setup")
 	check(not game.arena.break_door.visible and game.arena.break_door.collision_layer == 0, "round opens exit")
 	game._damage(target, 3, 10, Vector3.ZERO, "chair")
 	check(target.health == 90, "break-room occupants take damage when the door opens")
@@ -264,7 +271,7 @@ func check_match_rules() -> void:
 		game._peer_left(id)
 		var count := id - 2
 		check(game.brains.size() == (maxi(0, 5 - count) if count else 0), "balance on each departure")
-	check(game.actors.is_empty() and game.phase == "running" and not game.arena.break_door.visible, "empty arena stays in same running round")
+	check(game.actors.is_empty() and game.phase == "idle" and game.arena.break_door.visible and game.remaining == 0, "abandoned running round closes immediately")
 
 
 func bad_version() -> void:
@@ -417,3 +424,13 @@ func client() -> void:
 		check(game.arena.in_break_room(game.actors[human].position), "connected human staged in break room")
 	game.leave_session()
 	check(game.actors.is_empty() and game.remote_targets.is_empty() and game.snapshot_parts.is_empty(), "client leave clears replicated state")
+	if "--late" not in OS.get_cmdline_user_args():
+		deadline = Time.get_ticks_msec() + 8000
+		while not FileAccess.file_exists(release + ".idle") and Time.get_ticks_msec() < deadline:
+			await physics_frame
+		game.join_game("127.0.0.1")
+		while game.connecting and Time.get_ticks_msec() < deadline:
+			await physics_frame
+		check(game.phase == "setup" and game.remaining > 28 and game.round_number == active_round + 2, "first reconnect gets a fresh countdown")
+		check(game.ui._clock.text == "04:00", "regulation clock stays full during staging")
+		FileAccess.open(release + ".rejoined", FileAccess.WRITE).close()

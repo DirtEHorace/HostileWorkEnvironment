@@ -178,7 +178,7 @@ func _run() -> void:
 		push_error("PHYSICS ENDURANCE: Main failed to compile")
 		quit(1)
 		return
-	game.match_duration = game.SETUP_SECONDS + 15.0
+	game.match_duration = 15.0
 	preload("res://tests/match_fixture.gd").stage(game)
 	# Exercise the full eight-rig simulation budget.
 	for index in range(4, 7):

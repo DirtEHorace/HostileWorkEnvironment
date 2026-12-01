@@ -26,8 +26,8 @@ Empty-handed employees can hold Interact while aiming at another employee within
 | Rule | Implemented Value |
 | --- | --- |
 | Mode | Timed free-for-all, up to eight humans/bots combined |
-| Setup | First 30 seconds of regulation: all arrivals stage in the locked break room; the door then opens |
-| Regulation | 240 seconds including setup |
+| Setup | 30 seconds in the locked break room before regulation; the door then opens |
+| Regulation | 240 seconds starting when the break-room door opens |
 | Score | 1 point per KO; deaths tracked separately |
 | Overtime | Up to 30 seconds when the top score is tied and positive |
 | Overtime finish | After a KO produces an outright lead, or time expires |
@@ -87,7 +87,7 @@ Both restroom areas are furnished rooms: six toilets total, four restroom sinks 
 
 `office_arena.gd` builds a clearance-tested AStar3D navigation graph around authored furnishing envelopes. Bots select enemies, route between floors, seek objects when empty, aim with error using the next component's speed, throw quick/charged pieces, counter threats, shove, and recover from stuck navigation. Each bot randomizes its skill between 0.55 and 0.85.
 
-The dedicated server starts a shared round clock at startup. Joining or leaving never restarts it, even if the roster becomes empty. Bots fill an occupied roster to five and yield slots as humans join. Once setup ends, new arrivals and respawns go to the main floor. Players stage empty-handed. Once setup ends, the eight break-room objects can be grabbed and the room allows normal combat. After the recap, all connected players stage there together for the next round.
+The dedicated server waits for the first registered human before starting the break-room countdown. The match clock stays at 4:00 until the door opens. Further joins and departures preserve the countdown or match while anyone remains. The last human leaving ends the round, clears its state, and returns the server to idle until someone joins again. Bots fill an occupied roster to five and yield slots as humans join. Players stage empty-handed; once the door opens the eight break-room objects can be grabbed, and new arrivals and respawns go to the main floor. After the recap, all connected players stage together for the next round.
 
 ### Roof Access
 
