@@ -503,6 +503,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("attack") and local_charge < 0.0:
 		if actor and roof.pilot == actor.actor_id:
 			_send_action("roof_fire")
+		elif actor and arena.in_break_room(actor.position):
+			return
 		elif actor and not actor.weapon_kind.is_empty() and phase != "setup":
 			local_charge = _now()
 			audio.start_charge()
@@ -512,8 +514,6 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_released("attack") and local_charge >= 0.0:
 		local_charge = -1.0
 		audio.stop_charge()
-		elif actor and arena.in_break_room(actor.position):
-			return
 		_send_action("fire")
 	if event.is_action_pressed("counter"):
 		local_charge = -1.0
