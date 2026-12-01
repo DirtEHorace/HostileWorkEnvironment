@@ -179,7 +179,7 @@ func _start_dedicated_server() -> void:
 		get_tree().quit(1)
 		return
 	multiplayer.multiplayer_peer = peer
-	phase = "waiting"
+	_begin_round()
 	print("Dedicated server ready on UDP %d" % listen_port)
 
 
@@ -293,11 +293,8 @@ func _peer_left(id: int) -> void:
 
 
 func _add_human(id: int, nickname: String) -> void:
-	var first := phase == "waiting"
 	_spawn_actor(id, nickname, false)
 	_balance_roster()
-	if first:
-		_begin_round()
 
 
 func _balance_roster() -> void:
@@ -312,10 +309,6 @@ func _balance_roster() -> void:
 			_remove_actor(id)
 		elif index < needed and not actors.has(id):
 			_spawn_actor(id, BOT_NAMES[index], true)
-	if humans == 0:
-		phase = "waiting"
-		remaining = 0.0
-		_reset_round_world()
 
 
 func _remove_actor(id: int) -> void:
@@ -342,7 +335,7 @@ func _spawn_actor(id: int, nickname: String, bot: bool) -> RumbleActor:
 	actors[id] = actor
 	actor.reset_at(_safe_spawn(id))
 	actor.protected_until = _now() + 2.0
-	if multiplayer.is_server() and phase not in ["lobby", "waiting"]:
+	if multiplayer.is_server() and phase != "lobby":
 		_give_starter(actor)
 	if bot:
 		brains[id] = Bot.new()
@@ -521,7 +514,7 @@ func input_command(command: Dictionary) -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if phase in ["lobby", "waiting"]:
+	if phase == "lobby":
 		return
 	var local_id := multiplayer.get_unique_id()
 	var input := {"move": Vector2.ZERO, "yaw": local_yaw, "pitch": local_pitch}
@@ -1095,8 +1088,6 @@ func _process(delta: float) -> void:
 			if _now() > float(pending_peers[id]):
 				pending_peers.erase(id)
 				(multiplayer.multiplayer_peer as ENetMultiplayerPeer).disconnect_peer(id)
-		if phase == "waiting":
-			return
 		remaining -= delta
 		if remaining <= 0.0:
 			match phase:

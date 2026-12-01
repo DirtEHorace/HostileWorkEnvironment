@@ -58,8 +58,10 @@ def main():
                     launch("bad-version", ["--bad-version", "--host"])
                 if "REJECTION CLEAN" in output["server"] and "client-1" not in processes:
                     if processes["bad-version"].poll() == 0:
-                        for index in range(1, args.clients + 1):
-                            launch(f"client-{index}", [])
+                        launch("client-1", [])
+                if "ACTIVE ROUND" in output["server"] and "client-2" not in processes:
+                    for index in range(2, args.clients + 1):
+                        launch(f"client-{index}", ["--late"])
                 if time.monotonic() - last_sample > 1:
                     last_sample = time.monotonic()
                     pids = [str(p.pid) for p in processes.values() if p.poll() is None]

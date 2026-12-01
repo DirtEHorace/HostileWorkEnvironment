@@ -81,7 +81,7 @@ Both restroom areas are furnished rooms: six toilets total, four restroom sinks 
 
 `office_arena.gd` builds a clearance-tested AStar3D navigation graph around authored furnishing envelopes. Bots select enemies, route between floors, seek objects when empty, aim with error using the next component's speed, throw quick/charged pieces, counter threats, shove, and recover from stuck navigation. Each bot randomizes its skill between 0.55 and 0.85.
 
-The first human starts the clock. Bots fill the roster to five and yield slots as humans join; there are no bots with five or more humans. Once setup ends, new arrivals and respawns go to the main floor. The break room remains damage-free. When the last human leaves, the server clears the match and waits for the next human.
+The dedicated server starts a shared round clock at startup. Joining or leaving never restarts it, even if the roster becomes empty. Bots fill an occupied roster to five and yield slots as humans join. Once setup ends, new arrivals and respawns go to the main floor. The break room remains damage-free. After the recap, all connected players stage there together for the next round.
 
 ## Authority And Network
 
