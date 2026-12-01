@@ -10,7 +10,7 @@ var release := ""
 
 
 func physics_checks(authoritative: bool) -> void:
-	check(game.PROTOCOL == 9, "Protocol 9: gunship flight and roof reveal")
+	check(game.PROTOCOL == 10, "Protocol 10: replicated grapple roles")
 	var state: Dictionary = game._snapshot()
 	check(state.frame is int and state.supplies.size() == 285, "frame and 285 non-dynamic supplies")
 	for data: Dictionary in state.actors:
@@ -205,6 +205,14 @@ func server() -> void:
 				revived = true
 				check(game.actors[joined[0]].health > 0.0 and game.actors[joined[0]].motor_enabled, "server respawn restores health and motors")
 				print("LIFECYCLE CLEAN")
+				var holder: RumbleActor = game.actors[joined.back()]
+				var defender: RumbleActor = game.actors[joined.front()]
+				for employee in [holder, defender]:
+					game._release_hold(employee.actor_id)
+				holder.set_pose(Vector3(0, 50.04, 0), 0.0, 0.0)
+				defender.set_pose(Vector3(0, 50.04, -0.8), PI, 0.0)
+				defender.protected_until = 0.0
+				FileAccess.open(release + ".grapple", FileAccess.WRITE).close()
 			if revived and not rolling and FileAccess.file_exists(release):
 				rolling = true
 				game.remaining = 0.0
@@ -307,6 +315,10 @@ func client() -> void:
 	var saw_motion := false
 	var saw_tilt := false
 	var saw_reveal := false
+	var requested_grapple := false
+	var punched := false
+	var saw_punch := false
+	var saw_release := false
 	print("CLIENT READY")
 	deadline = Time.get_ticks_msec() + 15000
 	while not FileAccess.file_exists(release + ".begin") and Time.get_ticks_msec() < deadline:
@@ -321,6 +333,26 @@ func client() -> void:
 	var end := Time.get_ticks_msec() + 10000
 	while Time.get_ticks_msec() < end:
 		await physics_frame
+		if id == humans().back() and not requested_grapple and FileAccess.file_exists(release + ".grapple"):
+			requested_grapple = true
+			game.local_yaw = 0.0
+			game.action_request.rpc_id(1, "grapple", {"yaw": 0.0, "pitch": 0.0})
+		if victim.grapple_holder == humans().back() and game.actors[humans().back()].grapple_target == victim_id:
+			if id == humans().back() and not punched:
+				punched = true
+				game.action_request.rpc_id(1, "bare_attack", {})
+				game.action_request.rpc_id(1, "bare_attack", {})
+			if victim.health == 90:
+				saw_punch = true
+				if id == victim_id:
+					# A headless viewport can't capture the mouse. Send the
+					# same continuous brace command as a playing client.
+					game.set_physics_process(false)
+					game.input_command.rpc_id(1, {"move": Vector2.ZERO, "slide": true})
+		elif saw_punch:
+			saw_release = true
+			if id == victim_id:
+				game.set_physics_process(true)
 		if id == humans().back() and Time.get_ticks_msec() < end - 8200:
 			game.local_yaw += 0.008
 			var runner: RumbleActor = game.actors[id]
@@ -359,6 +391,7 @@ func client() -> void:
 	check(saw_ko and saw_revive and saw_counter, "client lifecycle KO=%s revive=%s counter=%s" % [saw_ko, saw_revive, saw_counter])
 	check(saw_motion and saw_tilt, "selected chair snapshot motion=%s tilt=%s" % [saw_motion, saw_tilt])
 	check(saw_reveal, "Both clients display the reveal banner during the round")
+	check(saw_punch and saw_release and victim.health == 90, "replicated grapple punch=%s released=%s health=%.1f" % [saw_punch, saw_release, victim.health])
 	check(game.roof.door_index >= 0 and game.roof._door.visible, "Server-selected door replicated")
 	check(game.roof.health == 0.0 and not game.roof.get_node("Helicopter").visible, "Helicopter destruction replicated")
 	check(not game.arena.exterior_panels[0].visible and game.arena.exterior_panels[0].collision_layer == 0,

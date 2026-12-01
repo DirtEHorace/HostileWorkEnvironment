@@ -21,6 +21,8 @@ The 29 catalog kinds are authored component assemblies. Each successful throw re
 
 ## Match Rules
 
+Empty-handed employees can hold Interact while aiming at another employee within 1.5 metres to grapple. A spring pulls the grabbing forearm toward the defender’s chest. Attack delivers a 10-damage punch every 0.4 seconds while held. Release Interact to let go; defenders can hold Brace continuously for one second to escape. Bots automatically struggle. Both players’ grapple roles and physical limb poses replicate from the server.
+
 | Rule | Implemented Value |
 | --- | --- |
 | Mode | Timed free-for-all, up to eight humans/bots combined |

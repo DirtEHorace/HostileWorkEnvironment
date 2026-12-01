@@ -132,19 +132,42 @@ func simulate(delta: float, input: Dictionary) -> void:
 			_view_lead = Vector3.ZERO
 
 
+var grapple_target := 0
+var grapple_holder := 0
+var escape_time := 0.0
+
+
+func grapple_eye() -> Vector3:
+	return _rig.bodies[2].global_position + Vector3.UP * 0.05
+
+
+func drive_grapple(target: RumbleActor, punching: bool = false) -> void:
+	var chest: RigidBody3D = target._rig.bodies[1]
+	var hand: RigidBody3D = _rig.bodies[6 if punching else 4]
+	var offset := chest.global_position - hand.global_position
+	if punching:
+		hand.apply_central_impulse(offset.normalized() * 7.0)
+	else:
+		var force := (offset * 230.0 + (chest.linear_velocity - hand.linear_velocity) * 18.0).limit_length(250.0)
+		hand.apply_central_force(force)
+		chest.apply_central_force(-force)
+
+
 func _wish_velocity(input: Dictionary) -> Vector3:
+	if grapple_holder != 0:
+		return Vector3.ZERO
 	var move: Vector2 = input.get("move", Vector2.ZERO)
 	move = move.limit_length()
 	var wish := Basis(Vector3.UP, aim_yaw) * Vector3(move.x, 0, move.y)
 	wish *= RUN_SPEED if bool(input.get("sprint", false)) else WALK_SPEED
-	return wish * 0.45 if bool(input.get("slide", false)) else wish
+	return wish * 0.45 if grapple_target != 0 or bool(input.get("slide", false)) else wish
 
 
 func _physics_process(delta: float) -> void:
 	if simulation_enabled:
 		var wish := _wish_velocity(_motor_input)
 		var brace := bool(_motor_input.get("slide", false))
-		var jump: bool = _motor_input.get("jump", false)
+		var jump: bool = grapple_holder == 0 and grapple_target == 0 and _motor_input.get("jump", false)
 		_rig.step(delta, wish, aim_yaw, jump and not _jump_held, not piloting and motor_enabled and health > 0.0 and dead_until <= Time.get_ticks_msec() * 0.001, brace)
 		_jump_held = jump
 	else:
@@ -436,7 +459,8 @@ func _update_visibility() -> void:
 	for body: RigidBody3D in _rig.bodies:
 		for child: Node in body.get_children():
 			if child is Node3D and not child is CollisionShape3D:
-				child.visible = not piloting and (not is_local or not alive)
+				var show_fist := grapple_target != 0 and body in [_rig.bodies[4], _rig.bodies[6]]
+				child.visible = not piloting and (not is_local or not alive or show_fist)
 	_view.visible = alive and is_local and not piloting
 	_world_carry.visible = alive and not is_local and not bool(get_meta("physical_hold", false))
 	_view_carry.visible = alive and not bool(get_meta("physical_hold", false))

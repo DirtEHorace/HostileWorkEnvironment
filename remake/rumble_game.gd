@@ -11,7 +11,9 @@ const Interface = preload("res://remake/rumble_ui.gd")
 const Effects = preload("res://remake/rumble_effects.gd")
 const RoofAccess = preload("res://remake/roof_access.gd")
 const Minion = preload("res://remake/rumble_minion.gd")
-const PROTOCOL := 9
+const PROTOCOL := 10
+const GRAPPLE_REACH := 1.5
+const GRAPPLE_BREAK_DISTANCE := 2.1
 ## Throwing a monitor component deploys a walking CRT instead of a projectile.
 const MINION_KIND := "monitor"
 ## Most CRT bots in the office at once; a monitor throw past the cap fires a normal piece.
@@ -345,6 +347,7 @@ func _balance_roster() -> void:
 
 
 func _remove_actor(id: int) -> void:
+	_end_grapple(id)
 	if multiplayer.is_server() and roof.pilot == id:
 		roof.dismount(false)
 	_release_hold(id)
@@ -428,6 +431,8 @@ func _safe_spawn(id: int) -> Vector3:
 
 
 func _reset_round_world() -> void:
+	for id: int in actors:
+		_end_grapple(id)
 	roof.reset()
 	active_round_play = 0.0
 	for id: int in held_bodies.keys():
@@ -494,12 +499,16 @@ func _unhandled_input(event: InputEvent) -> void:
 		audio.stop_charge()
 		if actor and not roof.interaction(actor).is_empty():
 			_send_action("roof_interact")
+		elif actor and _grapple_candidate(actor):
+			_send_action("grapple")
 		elif is_instance_valid(hovered):
 			_send_action("pickup", {"id": hovered.pickup_id})
 		elif is_instance_valid(hovered_piece):
 			_send_action("pickup_piece", {"id": hovered_piece.projectile_id})
 		else:
 			_send_action("drop")
+	if event.is_action_released("interact"):
+		_send_action("release_grapple")
 	if event.is_action_pressed("attack") and local_charge < 0.0:
 		if actor and roof.pilot == actor.actor_id:
 			_send_action("roof_fire")
@@ -510,7 +519,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			audio.start_charge()
 			_send_action("charge")
 		else:
-			_send_action("shove")
+			_send_action("bare_attack" if actor and actor.weapon_kind.is_empty() else "shove")
 	if event.is_action_released("attack") and local_charge >= 0.0:
 		local_charge = -1.0
 		audio.stop_charge()
@@ -593,15 +602,27 @@ func _physics_process(delta: float) -> void:
 				command = brains[id].think(delta, actor, self)
 			elif id > 1 and _now() - float(command_times.get(id, 0.0)) > 0.3:
 				command = {"yaw": actor.aim_yaw, "pitch": actor.aim_pitch}
+			if actor.grapple_holder != 0:
+				actor.escape_time = actor.escape_time + delta if actor.is_bot or command.get("slide", false) else 0.0
+				if actor.escape_time >= 1.0:
+					_end_grapple(id)
 			actor.simulate(delta, command)
 			if id == roof.pilot:
 				pilot_command = command
 			actor.set_meta("charging", charge_starts.has(id))
 			actor.set_meta("charge_progress", clampf((_now() - float(charge_starts.get(id, _now()))) / 0.9, 0.0, 1.0))
 			if roof.outside(actor.position):
+				_end_grapple(id)
 				_release_hold(id)
 				actor.reset_at(_safe_spawn(id))
 		roof.step(delta, pilot_command)
+		for actor: RumbleActor in actors.values():
+			if actor.grapple_target != 0:
+				var target: RumbleActor = actors[actor.grapple_target]
+				if _grapple_intact(actor, target):
+					actor.drive_grapple(target)
+				else:
+					_end_grapple(actor.actor_id)
 		_drive_holds()
 		for shot: RumbleProjectile in projectiles.values():
 			if is_instance_valid(shot):
@@ -636,10 +657,13 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 	var actor: RumbleActor = actors[id]
 	if action == "cancel":
 		charge_starts.erase(id)
+	if action in ["release_grapple", "cancel"]:
+		if actor.grapple_target != 0:
+			_end_grapple(id)
 		return
 	if phase not in ["running", "overtime"] or actor.health <= 0.0:
 		return
-	if action in ["charge", "fire", "shove"] and arena.in_break_room(actor.position):
+	if action in ["charge", "fire", "shove", "bare_attack", "grapple"] and arena.in_break_room(actor.position):
 		charge_starts.erase(id)
 		return
 	if payload.has("yaw"):
@@ -649,6 +673,22 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 			return
 		actor.aim_yaw = fposmod(yaw, TAU)
 		actor.aim_pitch = clampf(pitch, -1.45, 1.45)
+	if actor.grapple_holder != 0:
+		return
+	if actor.grapple_target != 0:
+		if action == "bare_attack" and _now() >= float(attack_ready.get(id, 0.0)):
+			var target: RumbleActor = actors[actor.grapple_target]
+			if _grapple_intact(actor, target):
+				attack_ready[id] = _now() + 0.4
+				actor.drive_grapple(target, true)
+				_damage(target, id, 10.0, (target.position - actor.position).normalized() * 2.0, "fists")
+			else:
+				_end_grapple(id)
+		return
+	if action == "bare_attack":
+		if not actor.weapon_kind.is_empty():
+			return
+		action = "shove"
 	if action == "roof_interact":
 		charge_starts.erase(id)
 		roof.interact(actor)
@@ -661,6 +701,14 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 		return
 	var now := _now()
 	match action:
+		"grapple":
+			var target := _grapple_candidate(actor)
+			if target:
+				actor.grapple_target = target.actor_id
+				target.grapple_holder = id
+				target.escape_time = 0.0
+				actor.protected_until = 0.0
+				charge_starts.erase(target.actor_id)
 		"pickup":
 			_expire_drops()
 			var prop: RumblePickup = pickups.get(int(payload.get("id", -1)))
@@ -768,6 +816,34 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 				var flat := Vector3(offset.x, 0.0, offset.z)
 				if minion.owner_id != id and flat.length() < 2.1 and absf(offset.y) < 1.2 and facing.normalized().dot(flat.normalized()) > 0.3:
 					_hit_minion(minion, id)
+
+
+func _grapple_candidate(actor: RumbleActor) -> RumbleActor:
+	if not actor.weapon_kind.is_empty() or actor.health <= 0.0 or actor.piloting or actor.grapple_holder != 0 or actor.grapple_target != 0 or arena.in_break_room(actor.position):
+		return null
+	var eye := actor.grapple_eye()
+	var query := PhysicsRayQueryParameters3D.create(eye, eye + actor.get_aim_direction() * GRAPPLE_REACH, 1 | 2 | 4)
+	query.exclude = actor.collision_rids()
+	var target := _actor_for(get_world_3d().direct_space_state.intersect_ray(query).get("collider"))
+	if target and target.grapple_holder == 0 and target.grapple_target == 0 and _can_damage(target, actor.actor_id):
+		return target
+	return null
+
+
+func _grapple_intact(actor: RumbleActor, target: RumbleActor) -> bool:
+	return _can_damage(target, actor.actor_id) and actor.health > 0.0 and not actor.piloting and not arena.in_break_room(actor.position) and actor.position.distance_to(target.position) <= GRAPPLE_BREAK_DISTANCE and _line_clear(actor.position + Vector3.UP, target.position + Vector3.UP)
+
+
+func _end_grapple(id: int) -> void:
+	var actor: RumbleActor = actors.get(id)
+	if not actor:
+		return
+	var other: RumbleActor = actors.get(actor.grapple_target if actor.grapple_target != 0 else actor.grapple_holder)
+	for participant: RumbleActor in [actor, other]:
+		if participant:
+			participant.grapple_target = 0
+			participant.grapple_holder = 0
+			participant.escape_time = 0.0
 
 
 func _action_notice(id: int, message: String) -> void:
@@ -1162,6 +1238,7 @@ func _damage(target: RumbleActor, attacker: int, amount: float, impulse: Vector3
 	var lethal := target.health <= 0.0
 	_broadcast("combat_event", ["ko" if lethal else "hit", attacker, target.actor_id, target.position + Vector3.UP, weapon])
 	if lethal:
+		_end_grapple(target.actor_id)
 		target.motor_enabled = false
 		target.deaths += 1
 		target.dead_until = _now() + 3.0
@@ -1188,7 +1265,7 @@ func combat_event(kind: String, who: int, victim: int, at: Vector3, weapon: Stri
 		actor.animate_action(kind)
 	if dedicated:
 		return
-	var material := str(Catalog.spec(weapon).get("material", "plastic")) if not weapon.is_empty() and weapon != "shove" else "soft"
+	var material := str(Catalog.spec(weapon).get("material", "plastic")) if weapon not in ["", "shove", "fists"] else "soft"
 	if not component_id.is_empty():
 		material = str(Catalog.component(weapon, component_id).get("material", material))
 	match kind:
@@ -1314,6 +1391,8 @@ func _process(delta: float) -> void:
 
 
 func _finish_round() -> void:
+	for id: int in actors:
+		_end_grapple(id)
 	roof.stop_combat()
 	phase = "results"
 	remaining = 12.0
@@ -1386,6 +1465,15 @@ func _update_local_ui(delta: float) -> void:
 	if hovered_piece:
 		prompt = "%s  RECOVER %s" % [ui._binding("interact", "E"), Catalog.component(hovered_piece.kind, hovered_piece.component_id).title]
 	var interact_key := ui._binding("interact", "E")
+	var grapple_prompt := true
+	if actor.grapple_target != 0:
+		prompt = "%s PUNCH  /  RELEASE %s TO LET GO" % [ui._binding("attack", "LMB"), interact_key]
+	elif actor.grapple_holder != 0:
+		prompt = "HOLD %s TO BREAK FREE" % ui._binding("slide", "Ctrl")
+	elif _input_active() and _grapple_candidate(actor):
+		prompt = "HOLD %s TO GRAPPLE" % interact_key
+	else:
+		grapple_prompt = false
 	var pilot_status := ""
 	var missile_reload := 0.0
 	match roof_action:
@@ -1418,7 +1506,7 @@ func _update_local_ui(delta: float) -> void:
 	var next_part := str(Catalog.component(actor.weapon_kind, actor.remaining_parts[0]).title) if not actor.remaining_parts.is_empty() else ""
 	ui.update_hud({"kind": actor.weapon_kind, "parts": actor.remaining_parts, "pilot_status": pilot_status, "missile_reload": missile_reload, "in_break_room": in_break_room,
 		"health": actor.health, "score": actor.score, "time": clock, "phase": phase, "room": arena.room_name(actor.position), "weapon": actor.weapon_kind.replace("_", " ") if not actor.weapon_kind.is_empty() else "Bare hands", "ammo": actor.ammo, "next_part": next_part, "charge": charge, "counter_ready": _now() >= float(counter_ready.get(actor.actor_id, 0.0)), "protected": actor.protected_until > _now() or arena.in_break_room(actor.position), "brace": _input_active() and Input.is_action_pressed("slide"), "prompt": prompt, "event": event, "alive": actor.health > 0.0})
-	if not roof_action.is_empty():
+	if not roof_action.is_empty() or grapple_prompt:
 		ui.place_prompt(get_viewport().get_visible_rect().size * Vector2(0.5, 0.6))
 	elif hovered_piece or hovered:
 		var target := hovered_piece.global_position if hovered_piece else hovered.interaction_point()
@@ -1443,6 +1531,8 @@ func _snapshot(incremental: bool = false) -> Dictionary:
 	for actor: RumbleActor in actors.values():
 		people.append({"id": actor.actor_id, "name": actor.nickname, "bot": actor.is_bot, "rig": actor.capture_physics(), "held": int(held_bodies.get(actor.actor_id, -1)), "y": actor.aim_yaw, "a": actor.aim_pitch, "hp": actor.health, "s": actor.score, "d": actor.deaths, "w": actor.weapon_kind, "parts": actor.remaining_parts.duplicate(), "protect": maxf(0.0, actor.protected_until - now), "counter": maxf(0.0, actor.counter_until - now), "ready": maxf(0.0, float(counter_ready.get(actor.actor_id, 0.0)) - now), "dead": maxf(0.0, actor.dead_until - now), "charging": charge_starts.has(actor.actor_id), "charge": clampf((now - float(charge_starts.get(actor.actor_id, now))) / 0.9, 0.0, 1.0)})
 		people.back()["roof_warp"] = int(actor.get_meta("roof_warp", 0))
+		people.back()["grip"] = actor.grapple_target
+		people.back()["grabbed"] = actor.grapple_holder
 	for shot: RumbleProjectile in projectiles.values():
 		var item := shot.capture_physics()
 		item.merge({"id": shot.projectile_id, "owner": shot.owner_id, "kind": shot.kind, "component": shot.component_id, "charge": shot.charged})
@@ -1599,6 +1689,8 @@ func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
 		var rig: Array = Actor.ActiveRagdoll.unpack_pose(data.rig) if data.rig is PackedByteArray else data.rig
 		actor.apply_physics(rig, force_snap or fresh or new_round or revived or warped)
 		actor.health = data.hp
+		actor.grapple_target = int(data.grip)
+		actor.grapple_holder = int(data.grabbed)
 		actor.motor_enabled = float(data.hp) > 0.0
 		actor.score = data.s
 		actor.deaths = data.d
