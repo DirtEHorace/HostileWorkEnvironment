@@ -26,7 +26,7 @@ func _run() -> void:
 	# Render at the requested canvas resolution even under a tiling window manager.
 	root.content_scale_mode = Window.CONTENT_SCALE_MODE_VIEWPORT
 	await _capture("lobby")
-	game.start_game()
+	preload("res://tests/match_fixture.gd").stage(game)
 	game.phase = "running"
 	game.remaining = 240.0
 	game.set_physics_process(false)

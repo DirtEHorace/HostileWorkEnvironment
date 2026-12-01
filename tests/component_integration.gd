@@ -48,11 +48,11 @@ func _run() -> void:
 	game = scene.instantiate()
 	root.add_child(game)
 	current_scene = game
-	if not game.has_method("start_game"):
+	if not game.has_method("join_game"):
 		push_error("Component integration: main script did not compile")
 		quit(1)
 		return
-	game.start_game()
+	preload("res://tests/match_fixture.gd").stage(game)
 	game.set_process(false)
 	game.set_physics_process(false)
 	game.phase = "running"

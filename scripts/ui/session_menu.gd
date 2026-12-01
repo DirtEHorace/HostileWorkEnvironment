@@ -409,7 +409,7 @@ func _build_ui() -> void:
 	_leave = _button(_home, "LEAVE SESSION", _request_leave)
 	_leave.hide()
 	_button(_home, "QUIT TO DESKTOP", _quit)
-	_label(_home, "The office keeps running while this menu is open.\nLeaving as host disconnects everyone.", 16)
+	_label(_home, "The office keeps running while this menu is open.", 16)
 	_settings = VBoxContainer.new()
 	_settings.add_theme_constant_override("separation", 10)
 	content.add_child(_settings)

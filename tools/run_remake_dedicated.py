@@ -55,7 +55,7 @@ def main():
                     if process.poll() is not None and (process.returncode != 0 or "DEDICATED PASS" not in output[role]):
                         raise RuntimeError(f"{role} exited without successful test completion")
                 if "DEDICATED READY" in output["server"] and "bad-version" not in processes:
-                    launch("bad-version", ["--bad-version"])
+                    launch("bad-version", ["--bad-version", "--host"])
                 if "REJECTION CLEAN" in output["server"] and "client-1" not in processes:
                     if processes["bad-version"].poll() == 0:
                         for index in range(1, args.clients + 1):

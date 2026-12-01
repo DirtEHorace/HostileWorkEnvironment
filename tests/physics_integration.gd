@@ -55,7 +55,7 @@ func _run() -> void:
 	root.add_child(game)
 	current_scene = game
 	var api_ok := true
-	for method in ["start_game", "perform_action", "_give_starter", "_drive_holds", "_release_hold", "_snapshot"]:
+	for method in ["join_game", "perform_action", "_give_starter", "_drive_holds", "_release_hold", "_snapshot"]:
 		api_ok = check(game.has_method(method), "required Main helper " + method) and api_ok
 	if not api_ok:
 		await finish()
@@ -64,7 +64,7 @@ func _run() -> void:
 		await finish()
 		return
 	await world_stability()
-	game.start_game()
+	preload("res://tests/match_fixture.gd").stage(game)
 	# Keep Main's physics, timers, holds, projectiles, and respawn loop enabled.
 	# Only autonomous input is disabled for reproducible action fixtures.
 	for employee in game.actors.values():

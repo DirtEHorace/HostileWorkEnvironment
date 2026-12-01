@@ -153,11 +153,11 @@ func _run() -> void:
 	game = load("res://remake/Rumble.tscn").instantiate()
 	root.add_child(game)
 	current_scene = game
-	if not game.has_method("start_game"):
+	if not game.has_method("join_game"):
 		push_error("Component capture: main did not compile")
 		quit(1)
 		return
-	game.start_game()
+	preload("res://tests/match_fixture.gd").stage(game)
 	root.focus_exited.disconnect(game.menu._on_focus_lost)
 	game.menu.set_process_input(false)
 	game.menu.close_menu()

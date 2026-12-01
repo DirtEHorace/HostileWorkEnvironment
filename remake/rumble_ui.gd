@@ -4,10 +4,8 @@ extends CanvasLayer
 ## HUD units: health 0..100, time in seconds, charge elapsed / 0.9; ready at 1.
 ## ammo is the remaining part count; next_part is a human-readable component title.
 
-signal host_requested
 signal join_requested
 signal leave_requested
-signal restart_requested
 signal settings_requested
 
 const PAPER := Color("f4ecd9")
@@ -51,7 +49,6 @@ var _feed: VBoxContainer
 var _notices: Array[Dictionary] = []
 var _results: PanelContainer
 var _results_title: Label
-var _restart: Button
 var _countdown: Label
 var _awards: Label
 var _results_rows: VBoxContainer
@@ -304,10 +301,8 @@ func _build_lobby() -> void:
 	name_input.custom_minimum_size.y = 38
 	name_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	name_column.add_child(name_input)
-	var actions := _box(column, true)
-	_connect_buttons.append(_button(actions, "HOST", func() -> void: host_requested.emit(), true))
 	_label(column, "02  /  JOIN AN EXISTING DISPUTE", 12, ORANGE)
-	_connect_buttons.append(_button(column, "Join Online Server", func() -> void: join_requested.emit()))
+	_connect_buttons.append(_button(column, "Join Online Server", func() -> void: join_requested.emit(), true))
 	var footer := _box(column, true)
 	_connect_buttons.append(_button(footer, "SETTINGS", func() -> void: settings_requested.emit()))
 	_cancel = _button(footer, "CANCEL CONNECTION", func() -> void: leave_requested.emit())
@@ -459,10 +454,6 @@ func _build_reports() -> void:
 	_awards.custom_minimum_size.y = 42
 	_countdown = _label(column, "", 13, MUTED)
 	var actions := _box(column, true)
-	_restart = _button(actions, "RESTART", func() -> void:
-		if bool(get_meta("is_host", true)):
-			restart_requested.emit()
-	, true)
 	_button(actions, "LEAVE", func() -> void: leave_requested.emit())
 	_button(actions, "SETTINGS", func() -> void: settings_requested.emit())
 	_scoreboard = _panel(_root)
@@ -624,8 +615,6 @@ func show_results(entries: Array, headline: String, countdown: float) -> void:
 	_feed.hide()
 	_results.show()
 	_results_title.text = headline
-	_restart.disabled = not bool(get_meta("is_host", true))
-	_restart.text = "WAITING FOR HOST" if _restart.disabled else "RESTART"
 	_countdown.text = "NEXT SHIFT IN %ds" % maxi(0, ceili(countdown)) if countdown >= 0.0 else "SHIFT COMPLETE / AWAITING NEXT ROUND"
 	var ordered := _ordered_entries(entries)
 	var signature := JSON.stringify(ordered)

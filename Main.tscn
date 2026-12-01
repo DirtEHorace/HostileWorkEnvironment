@@ -88,10 +88,6 @@ layout_mode = 2
 placeholder_text = "Player name"
 max_length = 18
 
-[node name="Host" type="Button" parent="UI/Lobby/Panel/VBox"]
-layout_mode = 2
-text = "HOST FFA  (PORT 7777)"
-
 [node name="Join" type="Button" parent="UI/Lobby/Panel/VBox"]
 layout_mode = 2
 text = "Join Online Server"

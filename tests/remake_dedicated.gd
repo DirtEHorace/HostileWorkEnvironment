@@ -82,7 +82,7 @@ func _run() -> void:
 	game = load("res://remake/Rumble.tscn").instantiate()
 	root.add_child(game)
 	current_scene = game
-	if not game.has_method("start_game"):
+	if not game.has_method("join_game"):
 		quit(1)
 		return
 	if "--dedicated-server" in args:
@@ -211,6 +211,10 @@ func check_match_rules() -> void:
 
 
 func bad_version() -> void:
+	# Even with the retired --host flag, a player launch stays in the join lobby.
+	await process_frame
+	check(game.phase == "lobby" and game.multiplayer.multiplayer_peer is OfflineMultiplayerPeer and game.actors.is_empty(), "client launch never opens a server")
+	check(game.ui.join_requested.is_connected(game.join_game), "lobby join action connects to the server")
 	# Keep the real node path and RPC table, replacing only automatic registration.
 	for connection in game.multiplayer.connected_to_server.get_connections():
 		game.multiplayer.connected_to_server.disconnect(connection.callable)

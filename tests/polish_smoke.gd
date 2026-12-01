@@ -36,8 +36,9 @@ func _run() -> void:
 	var menu = game.session_menu
 	check(get_first_node_in_group("session_menu") == menu, "gameplay must discover Main's session menu")
 	check(game.lobby.visible and not menu.match_active, "initial session must be in the lobby")
-	game._host_game()
-	check(game.match_running and menu.match_active, "host starts a multiplayer session")
+	game.audio.playback_enabled = false
+	game.start_client_match()
+	check(menu.match_active, "joining activates the session menu")
 
 	menu.close_menu()
 	var escape := InputEventKey.new()

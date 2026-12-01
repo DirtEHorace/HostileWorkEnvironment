@@ -1,6 +1,6 @@
 # Hostile Work Environment: Office Rumble
 
-The current project is a first-person office arena brawler built for **Godot 4.7.1, Forward+**, using Jolt physics. The default scene is `res://remake/Rumble.tscn`. Host a direct-IP match, or join a headless dedicated server, with up to eight employees in a timed free-for-all.
+The current project is a first-person office arena brawler built for **Godot 4.7.1, Forward+**, using Jolt physics. The default scene is `res://remake/Rumble.tscn`. Join the dedicated server, with up to eight employees in a timed free-for-all.
 
 This is an implemented, playable remake under development, not a final commercial release. See [GAME.md](GAME.md) for the current rules, weapon statistics, networking model, and architecture. The older game remains in the repository for manual use; it is not the default.
 
@@ -24,17 +24,14 @@ and Pillow. `tools/office_gallery.gd` renders the catalog from the playable mode
 
 ## Run
 
-Select **Join Online Server** to connect to the public server. To join a different host, use `--join` as shown below.
+Select **Join Online Server** to connect to the public server. To join a different dedicated server, use `--join` as shown below.
 
 Open the project in Godot 4.7.1 and run the project, or launch from the repository root:
 
 ```bash
 godot --path .
-godot --path . res://remake/Rumble.tscn -- --host --port=7777
 godot --path . res://remake/Rumble.tscn -- --join=127.0.0.1 --port=7777
 ```
-
-Host a network match or select **Join Online Server**. A listen host counts as the first human and accepts up to seven guests.
 
 ### Dedicated Server
 
@@ -44,7 +41,7 @@ godot --headless --path . res://remake/Rumble.tscn -- --dedicated-server --port=
 
 A dedicated server accepts up to eight humans and waits empty until the first one joins. Bots fill the roster to five: two humans get three bots; five or more humans get none. When the last human leaves, the round ends immediately and the server waits for a fresh match.
 
-Host and guests must use the same remake build. Allow the selected UDP port through the server firewall and forward it on the router for direct internet hosting. Replace `127.0.0.1` with the server's reachable address when joining from another machine. There is no matchmaking, relay, or automatic NAT traversal. The remake reads `--port` but does not implement the legacy `--bind` argument.
+Server and clients must use the same remake build. Allow the selected UDP port through the server firewall and forward it on the router for inbound internet connections. Replace `127.0.0.1` with the server's reachable address when joining from another machine. There is no matchmaking, relay, or automatic NAT traversal. The remake reads `--port` but does not implement the legacy `--bind` argument.
 
 ### Production deployment
 
@@ -141,7 +138,6 @@ To run the retained old game, explicitly select its scene rather than the new pr
 
 ```bash
 godot --path . res://Main.tscn
-godot --path . res://Main.tscn -- --host
 godot --path . res://Main.tscn -- --join=127.0.0.1
 ```
 

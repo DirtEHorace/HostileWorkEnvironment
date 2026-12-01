@@ -174,12 +174,12 @@ func _run() -> void:
 	game = scene.instantiate()
 	root.add_child(game)
 	current_scene = game
-	if not game.has_method("start_game"):
+	if not game.has_method("join_game"):
 		push_error("PHYSICS ENDURANCE: Main failed to compile")
 		quit(1)
 		return
 	game.match_duration = 20.0
-	game.start_game()
+	preload("res://tests/match_fixture.gd").stage(game)
 	# Exercise the full eight-rig simulation budget.
 	for index in range(4, 7):
 		game._spawn_actor(-index - 1, game.BOT_NAMES[index], true)

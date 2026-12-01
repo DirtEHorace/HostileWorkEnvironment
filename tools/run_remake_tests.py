@@ -31,7 +31,7 @@ def run_suite(name, args):
     complete = False
     joined_at = None
     paired = name in ("network", "network-state")
-    scripted = name in SCRIPT_CHECKS or name in ("gameplay", "network-state")
+    scripted = name in SCRIPT_CHECKS or name in ("gameplay", "bots", "network-state")
     base = ["--script", "res://tests/remake_smoke.gd"] if scripted else ["remake/Rumble.tscn"]
     marker = b"REMAKE TEST PASS" if scripted else b"RUMBLE SMOKE PASS"
     if name in SCRIPT_CHECKS:
@@ -58,14 +58,14 @@ def run_suite(name, args):
                     selector.unregister(key.fileobj)
 
         try:
-            flags = ["--test-server" if scripted else "--host", f"--port={args.port}"] if paired else ([] if scripted else ["--rumble-smoke"])
-            launch("host" if paired else "standalone", flags)
+            flags = ["--dedicated-server", f"--port={args.port}"] if paired else (["--test-bots"] if name == "bots" else [])
+            launch("server" if paired else "standalone", flags)
             while time.monotonic() - started < args.timeout:
                 drain(0.05)
                 if any(ERROR.search(data) for data in output.values()):
                     failure = "Godot emitted errors"
                     break
-                if paired and len(processes) == 1 and b"Rumble ready: host" in output["host"]:
+                if paired and len(processes) == 1 and b"Dedicated server ready on UDP" in output["server"]:
                     launch("client", ["--test-client" if scripted else "--join=127.0.0.1", f"--port={args.port}"])
                 if name == "network":
                     if b"Rumble joined:" in output.get("client", b"") and joined_at is None:

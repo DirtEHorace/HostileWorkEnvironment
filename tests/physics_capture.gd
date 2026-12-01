@@ -87,7 +87,7 @@ func _run() -> void:
 	game = load("res://remake/Rumble.tscn").instantiate()
 	root.add_child(game)
 	current_scene = game
-	if not check(game.has_method("start_game"), "Rumble main compiles"):
+	if not check(game.has_method("join_game"), "Rumble main compiles"):
 		await finish()
 		return
 	game.set_process_input(false)
@@ -96,7 +96,7 @@ func _run() -> void:
 	if root.focus_exited.is_connected(game.menu._on_focus_lost):
 		root.focus_exited.disconnect(game.menu._on_focus_lost)
 	await capture("lobby")
-	game.start_game()
+	preload("res://tests/match_fixture.gd").stage(game)
 	game.menu.close_menu()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	for employee: Node in game.actors.values():

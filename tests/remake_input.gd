@@ -156,8 +156,8 @@ func _run() -> void:
 	current_scene = game
 	await wait_real(0.3)
 	bindings(KEY_TAB)
-	game.start_game()
-	check(current_scene == game and game.multiplayer.multiplayer_peer is ENetMultiplayerPeer and game.actors.size() == 5, "current scene hosts with four bots")
+	preload("res://tests/match_fixture.gd").stage(game)
+	check(current_scene == game and game.actors.size() == 5, "staged scene has the test employee and four bots")
 	for actor: Node in game.actors.values():
 		actor.is_bot = false
 	game.phase = "running"

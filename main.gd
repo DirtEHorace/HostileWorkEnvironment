@@ -82,9 +82,6 @@ var rigid_clock_samples: Array[Dictionary] = []
 var rigid_render_time_ms := 0.0
 var rigid_tracks: Dictionary = {}
 var rigid_terminal_epochs: Dictionary = {}
-var network_smoke_host := false
-var network_smoke_client := false
-var network_smoke_initial_prop_count := 0
 var listen_port := PORT
 var last_countdown_second := -1
 var last_match_tick := -1
@@ -123,15 +120,12 @@ func _ready() -> void:
 		push_error("Dedicated server mode requires Godot's --headless option")
 		get_tree().quit(2)
 		return
-	var host_button: Button = $UI/Lobby/Panel/VBox/Host
 	var join_button: Button = $UI/Lobby/Panel/VBox/Join
 	if not dedicated_server:
 		_setup_session_ui()
-		host_button.pressed.connect(_host_game)
 		join_button.pressed.connect(_join_game)
-		for button in [host_button, join_button]:
-			button.mouse_entered.connect(audio.play_ui.bind("ui_hover", -8.0, 1.0))
-			button.pressed.connect(audio.play_ui.bind("ui_press", -5.0, 1.0))
+		join_button.mouse_entered.connect(audio.play_ui.bind("ui_hover", -8.0, 1.0))
+		join_button.pressed.connect(audio.play_ui.bind("ui_press", -5.0, 1.0))
 	multiplayer.peer_connected.connect(_on_peer_connected)
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
 	multiplayer.connected_to_server.connect(_on_connected_to_server)
@@ -143,10 +137,6 @@ func _ready() -> void:
 		held_preview.set_process(false)
 		($UI/HUD/HeldObjectCard/Margin/VBox/Preview/Viewport as SubViewport).render_target_update_mode = SubViewport.UPDATE_DISABLED
 		call_deferred("_start_dedicated_server")
-	elif "--host-network-smoke" in arguments:
-		network_smoke_host = true
-		listen_port = PORT + 1
-		call_deferred("_host_game")
 	elif "--smoke-spawns" in arguments:
 		call_deferred("_run_spawn_smoke")
 	elif "--smoke-map-layout" in arguments:
@@ -155,19 +145,12 @@ func _ready() -> void:
 		call_deferred("_run_audio_smoke")
 	elif "--smoke-chaos" in arguments:
 		call_deferred("_run_chaos_smoke")
-	elif "--host" in arguments:
-		call_deferred("_host_game")
 	else:
 		for argument in arguments:
 			if argument.begins_with("--join-dedicated-network-smoke="):
 				dedicated_smoke_client = true
 				listen_port = PORT + 2
 				call_deferred("_join_game", argument.trim_prefix("--join-dedicated-network-smoke="))
-				break
-			if argument.begins_with("--join-network-smoke="):
-				network_smoke_client = true
-				listen_port = PORT + 1
-				call_deferred("_join_game", argument.trim_prefix("--join-network-smoke="))
 				break
 			if argument.begins_with("--join="):
 				call_deferred("_join_game", argument.trim_prefix("--join="))
@@ -211,7 +194,7 @@ func _cancel_connection(message: String) -> void:
 
 
 func _on_server_disconnected() -> void:
-	get_tree().set_meta("session_message", "The host disconnected. You can host or join another office.")
+	get_tree().set_meta("session_message", "Disconnected from the server. Please try again.")
 	_leave_session()
 
 
@@ -647,26 +630,18 @@ func sync_rigid_world_baseline(body_round_id: int, server_time_ms: int, map_prop
 			holder.network_pickup(held_state[1])
 
 
-func _host_game() -> void:
-	if connecting or not lobby.visible:
-		return
-	if session_menu:
-		session_menu.remember_player_name(name_input.text)
-		session_menu.save_settings()
-	if not _create_server(MAX_PLAYERS - 1):
-		return
-	roster[1] = _nickname()
-	print("Hosting Hostile Work Environment listen server on UDP %d" % listen_port)
-	_start_match()
-	spawn_player.rpc(1, roster[1], _spawn_position(0))
-	if network_smoke_host:
-		_prepare_network_smoke_baseline()
-
-
 func _start_dedicated_server() -> void:
-	if not _create_server(MAX_PLAYERS):
+	if not dedicated_server:
+		return
+	var peer := ENetMultiplayerPeer.new()
+	peer.set_bind_ip(bind_address)
+	var error := peer.create_server(listen_port, MAX_PLAYERS)
+	if error != OK:
+		push_error("Could not bind UDP %s:%d: %s" % [bind_address, listen_port, error_string(error)])
 		get_tree().quit(1)
 		return
+	multiplayer.multiplayer_peer = peer
+	_clear_corpses()
 	roster.clear()
 	scores.clear()
 	match_phase = MatchPhase.LOBBY
@@ -675,43 +650,6 @@ func _start_dedicated_server() -> void:
 	if players.has_node("Player1") or roster.has(1):
 		push_error("Dedicated server incorrectly reserved peer 1 as a player")
 		get_tree().quit(1)
-
-
-func _create_server(max_remote_players: int) -> bool:
-	var peer := ENetMultiplayerPeer.new()
-	peer.set_bind_ip(bind_address)
-	var error := peer.create_server(listen_port, max_remote_players)
-	if error != OK:
-		var message := "Could not bind UDP %s:%d: %s" % [bind_address, listen_port, error_string(error)]
-		push_error(message)
-		if not dedicated_server:
-			status_label.text = message
-			audio.play_ui("error")
-		return false
-	multiplayer.multiplayer_peer = peer
-	_clear_corpses()
-	return true
-
-
-func _prepare_network_smoke_baseline() -> void:
-	var props := get_tree().get_nodes_in_group("destructible_prop")
-	var host_player := players.get_node_or_null("Player1") as OfficePlayer
-	if props.size() < 3 or not host_player:
-		return
-	var consumed_source := props[props.size() - 1] as DestructibleProp
-	var existing_piece := consumed_source.release_next_part()
-	if existing_piece:
-		existing_piece.freeze = true
-		existing_piece.sleeping = true
-	var held_prop := props[props.size() - 2] as RigidBody3D
-	host_player.network_pickup(held_prop.get_path())
-	held_by_player[1] = str(held_prop.get_path())
-	holder_by_object[str(held_prop.get_path())] = 1
-	for node in props:
-		var fixture := node as OfficeProp
-		if fixture and fixture.kind == OfficeProp.Kind.FLUORESCENT_FIXTURE:
-			fixture.apply_network_state({"powered": false})
-			break
 
 
 func _join_game(address: String = SessionMenu.DEFAULT_SERVER_ADDRESS) -> void:
@@ -834,7 +772,7 @@ func _set_players_gameplay(enabled: bool) -> void:
 
 
 func _on_connected_to_server() -> void:
-	print("Connected to office host")
+	print("Connected to office server")
 	audio.play_ui("success")
 	register_name.rpc_id(1, _nickname())
 
@@ -901,8 +839,6 @@ func register_name(nickname: String) -> void:
 	match_phase_event.rpc_id(id, match_phase, phase_remaining, round_id, snapshot_scores, snapshot_roster)
 	chaos_state_event.rpc_id(id, round_id, chaos_revision, chaos_event, chaos_event_remaining, chaos_modifier, chaos_hostility, chaos_seed, "")
 	_send_rigid_world_baseline(id)
-	if network_smoke_host:
-		_send_rigid_world_baseline(id)
 	start_client_match.rpc_id(id)
 	if dedicated_server:
 		print("Registered peer %d as %s (%d/%d players)" % [id, roster[id], roster.size(), MAX_PLAYERS])
@@ -928,56 +864,8 @@ func start_client_match() -> void:
 	hud.visible = true
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	audio.set_ambience(true)
-	if network_smoke_client:
-		call_deferred("_begin_client_network_smoke")
-	elif dedicated_smoke_client:
+	if dedicated_smoke_client:
 		call_deferred("_begin_client_dedicated_smoke")
-
-
-func _begin_client_network_smoke() -> void:
-	await get_tree().physics_frame
-	var host_player := players.get_node_or_null("Player1") as OfficePlayer
-	if get_tree().get_nodes_in_group("projectile").is_empty() or not host_player or not host_player.held_object:
-		push_error("Network smoke client did not reconstruct join-in-progress debris and held ownership")
-		return
-	if int(host_player.held_object.get_meta("pickup_layer", 0)) == 0 or int(host_player.held_object.get_meta("pickup_mask", 0)) == 0:
-		push_error("Network smoke replayed baseline corrupted held collision metadata")
-		return
-	var reconstructed_unpowered_fixture := false
-	for node in get_tree().get_nodes_in_group("destructible_prop"):
-		var fixture := node as OfficeProp
-		if fixture and fixture.kind == OfficeProp.Kind.FLUORESCENT_FIXTURE and not fixture.powered:
-			reconstructed_unpowered_fixture = true
-			break
-	if not reconstructed_unpowered_fixture:
-		push_error("Network smoke client did not reconstruct fluorescent fixture power state")
-		return
-	network_smoke_initial_prop_count = get_tree().get_nodes_in_group("destructible_prop").size()
-	var local_player := players.get_node_or_null("Player%d" % multiplayer.get_unique_id()) as OfficePlayer
-	if not local_player:
-		push_error("Network smoke could not find the local client player")
-		return
-	for frame in range(4):
-		await get_tree().physics_frame
-	var jump_start := local_player.global_position.y
-	var jump_peak := jump_start
-	var became_airborne := false
-	Input.action_press("jump")
-	await get_tree().physics_frame
-	Input.action_release("jump")
-	for frame in range(180):
-		await get_tree().physics_frame
-		jump_peak = maxf(jump_peak, local_player.global_position.y)
-		became_airborne = became_airborne or not local_player.is_on_floor()
-		if became_airborne and local_player.is_on_floor() and frame > 10:
-			break
-	var jump_rise := jump_peak - jump_start
-	if jump_rise < 1.1 or jump_rise > 1.4 or not local_player.is_on_floor():
-		push_error("Network smoke client jump regression: rise=%.2f" % jump_rise)
-		return
-	print("Network smoke client jumped %.2fm and landed under real peer authority" % jump_rise)
-	print("Network smoke client reconstructed join-in-progress rigid state")
-	server_begin_network_smoke.rpc_id(1)
 
 
 func _begin_client_dedicated_smoke() -> void:
@@ -1086,370 +974,6 @@ func server_complete_dedicated_smoke(prop_path: NodePath) -> void:
 		push_error("Dedicated smoke server did not retain authoritative held ownership")
 		return
 	print("Dedicated network smoke passed without a local server player")
-
-
-@rpc("any_peer", "reliable")
-func server_begin_network_smoke() -> void:
-	if not multiplayer.is_server() or not network_smoke_host:
-		return
-	var id := multiplayer.get_remote_sender_id()
-	var player := players.get_node_or_null("Player%d" % id) as OfficePlayer
-	var props := get_tree().get_nodes_in_group("destructible_prop")
-	if not player or props.is_empty():
-		push_error("Network smoke host could not find the joining player and a prop")
-		return
-	var prop: RigidBody3D
-	for node in props:
-		var rack := node as OfficeProp
-		if rack and rack.kind == OfficeProp.Kind.SERVER_RACK and not holder_by_object.has(str(rack.get_path())):
-			prop = rack
-			break
-	if not prop:
-		push_error("Network smoke host could not find an available server rack")
-		return
-	var test_transform := player.global_transform
-	test_transform.origin = prop.global_position + Vector3(0, 0.9, 2.0)
-	player.snap_to_state(test_transform)
-	accepted_player_states[id] = test_transform
-	accepted_player_times[id] = Time.get_ticks_msec()
-	prop = _smoke_visible_pickup_body(player, prop)
-	var resting_piece := ProjectilePiece.new()
-	resting_piece.name = "RestingDamageSmokePiece"
-	add_child(resting_piece)
-	resting_piece.configure("Resting Damage Smoke Piece", Vector3(0.3, 0.3, 0.3), null, 1.0)
-	resting_piece.arm(1)
-	resting_piece.previous_velocity = Vector3.ZERO
-	var health_before := player.health
-	resting_piece.try_hit_player(player)
-	resting_piece.queue_free()
-	if player.health != health_before:
-		push_error("Network smoke allowed resting debris contact to damage a player")
-		return
-	var knocked_fixture: OfficeProp
-	for node in props:
-		var fixture := node as OfficeProp
-		if fixture and fixture.kind == OfficeProp.Kind.FLUORESCENT_FIXTURE and fixture.powered:
-			knocked_fixture = fixture
-			break
-	if not knocked_fixture:
-		push_error("Network smoke host could not find a powered fluorescent fixture")
-		return
-	var knock_source := ProjectilePiece.new()
-	knock_source.name = "FixtureKnockSmokeSource"
-	add_child(knock_source)
-	knock_source._on_body_entered(knocked_fixture)
-	knock_source.queue_free()
-	if knocked_fixture.powered or knocked_fixture.freeze:
-		push_error("Network smoke host did not knock loose and deenergize the fluorescent fixture")
-		return
-	client_run_network_smoke.rpc_id(id, test_transform, prop.get_path(), knocked_fixture.get_path())
-
-
-@rpc("authority", "call_remote", "reliable")
-func client_run_network_smoke(test_transform: Transform3D, prop_path: NodePath, knocked_fixture_path: NodePath) -> void:
-	var id := multiplayer.get_unique_id()
-	var player := players.get_node_or_null("Player%d" % id) as OfficePlayer
-	var prop := get_node_or_null(prop_path) as RigidBody3D
-	if not player or not prop:
-		push_error("Network smoke client could not resolve its player and prop")
-		return
-	player.snap_to_state(test_transform)
-	await get_tree().physics_frame
-	var knocked_fixture := get_node_or_null(knocked_fixture_path) as OfficeProp
-	if not knocked_fixture or knocked_fixture.powered:
-		push_error("Network smoke client did not receive the knocked fixture's power state")
-		return
-	var pickup_position := prop.global_position
-	request_prop_action("pickup", id, prop_path, _smoke_pickup_direction(player, prop), 0.0, Vector3.ZERO)
-	for frame in range(15):
-		await get_tree().physics_frame
-		if player.held_object == prop:
-			break
-	if player.held_object != prop:
-		push_error("Network smoke client failed to pick up the authoritative prop")
-		return
-	var initial_parts: int = prop.remaining_parts()
-	await get_tree().process_frame
-	await get_tree().process_frame
-	var held_bottom := prop.global_position.y + player._held_visual_bottom_offset(prop)
-	var expected_bottom := player.global_position.y + 1.08 + player.held_head_clearance
-	if prop.collision_layer != 0 or prop.collision_mask != 0 or absf(held_bottom - expected_bottom) > 0.02 or not player._held_pose_is_clear(prop, prop.global_transform) or not held_preview.visible or held_preview.preview_mesh_count() == 0:
-		push_error("Network smoke client did not present the collisionless overhead object and preview")
-		return
-	request_prop_action("fire_part", id, prop_path, Vector3.FORWARD, 0.5, Vector3(2, 4, 1))
-	for frame in range(15):
-		await get_tree().physics_frame
-		if prop.remaining_parts() == initial_parts - 1:
-			break
-	if prop.remaining_parts() != initial_parts - 1:
-		push_error("Network smoke client picked up the prop but could not fire a component")
-		return
-	if not is_instance_valid(player.last_created_piece):
-		push_error("Network smoke client consumed a rack part without creating clear debris")
-		return
-	await get_tree().process_frame
-	await get_tree().process_frame
-	if player.get_held_piece_count() != initial_parts - 1:
-		push_error("Network smoke held preview did not follow authoritative component count")
-		return
-	print("Network smoke client picked up and fired an authoritative prop")
-	request_prop_action("drop", id, prop_path, Vector3.ZERO, 0.0, Vector3.ZERO)
-	for frame in range(10):
-		await get_tree().physics_frame
-		if not player.held_object:
-			break
-	if player.held_object:
-		push_error("Network smoke client could not drop the authoritative prop before corpse test")
-		return
-	var player_horizontal := Vector2(player.global_position.x, player.global_position.z)
-	var prop_horizontal := Vector2(prop.global_position.x, prop.global_position.z)
-	if prop_horizontal.distance_to(player_horizontal) > 1.0 or prop.global_position.distance_to(pickup_position) < 1.0:
-		push_error("Network smoke returned a dropped rack toward its pickup position: pickup=%s player=%s drop=%s" % [pickup_position, player.global_position, prop.global_position])
-		return
-	print("Network smoke kept the full-height rack clear and dropped it at the player")
-	server_begin_repeat_pickup_smoke.rpc_id(1, prop_path)
-
-
-@rpc("any_peer", "reliable")
-func server_begin_repeat_pickup_smoke(prop_path: NodePath) -> void:
-	if not multiplayer.is_server() or not network_smoke_host:
-		return
-	var id := multiplayer.get_remote_sender_id()
-	var player := players.get_node_or_null("Player%d" % id) as OfficePlayer
-	var prop := get_node_or_null(prop_path) as RigidBody3D
-	if not player or not prop or holder_by_object.has(str(prop_path)):
-		push_error("Repeat pickup smoke host could not prepare the released prop")
-		return
-	var collision_height := 0.0
-	for node in prop.find_children("*", "CollisionShape3D", true, false):
-		var collision := node as CollisionShape3D
-		if collision and not collision.disabled:
-			collision_height = collision.position.y
-			break
-	prop.global_transform = Transform3D(Basis.IDENTITY, Vector3(0, 1.55 - collision_height, 0))
-	prop.freeze = true
-	prop.sleeping = true
-	prop.collision_layer = _canonical_collision_layer(prop)
-	prop.collision_mask = _canonical_collision_mask(prop)
-	var player_transform := Transform3D(Basis.IDENTITY, Vector3(0, 0.9, 2.0))
-	player.snap_to_state(player_transform)
-	accepted_player_states[id] = player_transform
-	accepted_player_pitches[id] = 0.0
-	accepted_player_times[id] = Time.get_ticks_msec()
-	_broadcast_rigid_transition(prop)
-	client_run_repeat_pickup_smoke.rpc_id(id, player_transform, prop_path, _canonical_collision_layer(prop), _canonical_collision_mask(prop))
-
-
-@rpc("authority", "call_remote", "reliable")
-func client_run_repeat_pickup_smoke(player_transform: Transform3D, prop_path: NodePath, expected_layer: int, expected_mask: int) -> void:
-	var id := multiplayer.get_unique_id()
-	var player := players.get_node_or_null("Player%d" % id) as OfficePlayer
-	var prop := get_node_or_null(prop_path) as RigidBody3D
-	if not player or not prop:
-		push_error("Repeat pickup smoke client could not resolve the player and released prop")
-		return
-	player.snap_to_state(player_transform)
-	await get_tree().physics_frame
-	player._toggle_pickup()
-	for frame in range(15):
-		await get_tree().physics_frame
-		if player.held_object == prop:
-			break
-	if player.held_object != prop:
-		push_error("Repeat pickup smoke client could not pick up a previously released prop")
-		return
-	if int(prop.get_meta("pickup_layer", 0)) != expected_layer or int(prop.get_meta("pickup_mask", 0)) != expected_mask:
-		push_error("Repeat pickup smoke corrupted canonical collision metadata")
-		return
-	request_prop_action("drop", id, prop_path, Vector3.ZERO, 0.0, Vector3.ZERO)
-	for frame in range(15):
-		await get_tree().physics_frame
-		if not player.held_object:
-			break
-	if player.held_object or prop.collision_layer != expected_layer or prop.collision_mask != expected_mask:
-		push_error("Repeat pickup smoke did not restore canonical collision state after the second drop")
-		return
-	print("Network smoke client picked up a previously released prop and restored its collision state")
-	server_begin_corpse_network_smoke.rpc_id(1)
-
-
-@rpc("any_peer", "reliable")
-func server_begin_corpse_network_smoke() -> void:
-	if not multiplayer.is_server() or not network_smoke_host:
-		return
-	var id := multiplayer.get_remote_sender_id()
-	corpse_serial += 1
-	var corpse_transform := Transform3D(Basis.IDENTITY, Vector3(0, 1.1, 0))
-	spawn_corpse_event.rpc(corpse_serial, "Network Target", Color(0.3, 0.5, 0.8), corpse_transform, Vector3(3, 1, 0), Vector3(1, 2, 1), 6)
-	await get_tree().create_timer(0.7).timeout
-	var corpse := corpses.get_node_or_null("Corpse%04d" % corpse_serial) as PlayerCorpse
-	var player := players.get_node_or_null("Player%d" % id) as OfficePlayer
-	if not corpse or not player:
-		push_error("Network corpse smoke host could not resolve the corpse and player")
-		return
-	corpse.freeze = true
-	corpse.global_transform = Transform3D(Basis.IDENTITY, Vector3(0, 0.9, 0))
-	corpse.linear_velocity = Vector3.ZERO
-	corpse.angular_velocity = Vector3.ZERO
-	var player_transform := Transform3D(Basis.IDENTITY, Vector3(0, 0.9, 2.0))
-	player.snap_to_state(player_transform)
-	accepted_player_states[id] = player_transform
-	accepted_player_pitches[id] = 0.0
-	accepted_player_times[id] = Time.get_ticks_msec()
-	client_run_corpse_network_smoke.rpc_id(id, player_transform, corpse.get_path())
-
-
-@rpc("authority", "call_remote", "reliable")
-func client_run_corpse_network_smoke(player_transform: Transform3D, corpse_path: NodePath) -> void:
-	var id := multiplayer.get_unique_id()
-	var player := players.get_node_or_null("Player%d" % id) as OfficePlayer
-	var corpse := get_node_or_null(corpse_path) as PlayerCorpse
-	if not player or not corpse:
-		push_error("Network corpse smoke client could not resolve the corpse and player")
-		return
-	player.snap_to_state(player_transform)
-	# Allow the buffered rigid track to reach the host's terminal corpse pose.
-	for frame in range(18):
-		await get_tree().physics_frame
-	var ray_query := PhysicsRayQueryParameters3D.create(player.camera.global_position, player.camera.global_position - player.camera.global_basis.z * player.pickup_range)
-	ray_query.exclude = [player.get_rid()]
-	var ray_hit := get_world_3d().direct_space_state.intersect_ray(ray_query)
-	player._toggle_pickup()
-	for frame in range(15):
-		await get_tree().physics_frame
-		if player.held_object == corpse:
-			break
-	if player.held_object != corpse:
-		push_error("Network corpse smoke client could not pick up the corpse with its camera ray; player=%s corpse=%s ray=%s" % [player.global_position, corpse.global_position, ray_hit])
-		return
-	var initial_parts := corpse.remaining_parts()
-	request_prop_action("fire_part", id, corpse_path, Vector3.FORWARD, 0.5, Vector3.ZERO)
-	for frame in range(15):
-		await get_tree().physics_frame
-		if corpse.remaining_parts() == initial_parts - 1:
-			break
-	if corpse.remaining_parts() != initial_parts - 1:
-		push_error("Network corpse smoke client could not fire a body part")
-		return
-	print("Network corpse smoke client picked up and fired a synchronized corpse")
-	server_validate_network_clock.rpc_id(1, match_phase, phase_remaining, round_id)
-
-
-@rpc("any_peer", "reliable")
-func server_validate_network_clock(client_phase: int, client_remaining: float, client_round_id: int) -> void:
-	if not multiplayer.is_server() or not network_smoke_host:
-		return
-	if client_phase != match_phase or client_round_id != round_id or absf(client_remaining - phase_remaining) > 0.75:
-		push_error("Network clock smoke test diverged: host=%.2f client=%.2f" % [phase_remaining, client_remaining])
-		return
-	print("Network clock smoke test synchronized within %.2f seconds" % absf(client_remaining - phase_remaining))
-	client_run_kill_timeline_smoke.rpc_id(multiplayer.get_remote_sender_id())
-
-
-@rpc("authority", "call_remote", "reliable")
-func client_run_kill_timeline_smoke() -> void:
-	var initial_corpses := get_tree().get_nodes_in_group("corpse").size()
-	var previous_render_time := rigid_render_time_ms
-	var observed_epochs: Dictionary = {}
-	var saw_hit_feedback := false
-	server_trigger_kill_timeline_smoke.rpc_id(1)
-	for frame in range(180):
-		await get_tree().physics_frame
-		saw_hit_feedback = saw_hit_feedback or hit_marker.modulate.a > 0.0
-		if rigid_render_time_ms < previous_render_time:
-			push_error("Kill timeline smoke rewound render time from %.2f to %.2f" % [previous_render_time, rigid_render_time_ms])
-			return
-		previous_render_time = rigid_render_time_ms
-		for key in rigid_tracks:
-			var epoch := int((rigid_tracks[key] as Dictionary).get("epoch", 0))
-			if epoch < int(observed_epochs.get(key, epoch)):
-				push_error("Kill timeline smoke regressed %s from epoch %d to %d" % [key, int(observed_epochs[key]), epoch])
-				return
-			observed_epochs[key] = epoch
-	if get_tree().get_nodes_in_group("corpse").size() <= initial_corpses:
-		push_error("Kill timeline smoke did not receive the host's new corpse")
-		return
-	if not saw_hit_feedback:
-		push_error("Kill timeline smoke did not show client attacker feedback")
-		return
-	print("Kill timeline smoke kept the shared rigid timeline monotonic through an elimination")
-	var starting_round := round_id
-	server_begin_network_round_smoke.rpc_id(1, starting_round)
-	var saw_recap := false
-	var saw_countdown := false
-	for frame in range(300):
-		await get_tree().process_frame
-		saw_recap = saw_recap or match_phase == MatchPhase.RECAP
-		saw_countdown = saw_countdown or match_phase == MatchPhase.COUNTDOWN
-		if round_id > starting_round and match_phase == MatchPhase.RUNNING:
-			break
-	var local_player := players.get_node_or_null("Player%d" % multiplayer.get_unique_id()) as OfficePlayer
-	if not saw_recap or not saw_countdown or round_id <= starting_round or match_phase != MatchPhase.RUNNING:
-		push_error("Network round smoke did not complete recap, reset, countdown, and restart")
-		return
-	if get_tree().get_nodes_in_group("destructible_prop").size() != network_smoke_initial_prop_count or not get_tree().get_nodes_in_group("corpse").is_empty():
-		push_error("Network round smoke did not restore map props and clear corpses")
-		return
-	if not local_player or not local_player.gameplay_enabled or local_player.health != 100.0:
-		push_error("Network round smoke did not restore the local player")
-		return
-	for node in get_tree().get_nodes_in_group("destructible_prop"):
-		var fixture := node as OfficeProp
-		if fixture and fixture.kind == OfficeProp.Kind.FLUORESCENT_FIXTURE and not fixture.powered:
-			push_error("Network round smoke did not restore fluorescent fixture power")
-			return
-	print("Network round smoke synchronized recap, reset, countdown, and automatic restart")
-
-
-@rpc("any_peer", "reliable")
-func server_trigger_kill_timeline_smoke() -> void:
-	if not multiplayer.is_server() or not network_smoke_host:
-		return
-	var attacker_id := multiplayer.get_remote_sender_id()
-	var victim := players.get_node_or_null("Player1") as OfficePlayer
-	if not victim:
-		push_error("Kill timeline smoke could not find the host victim")
-		return
-	var death_position := victim.global_position
-	var impactor := RigidBody3D.new()
-	impactor.name = "CorpsePlacementImpactor"
-	impactor.freeze = true
-	impactor.collision_layer = 8
-	var impact_shape := CollisionShape3D.new()
-	var impact_box := BoxShape3D.new()
-	impact_box.size = Vector3(1.2, 1.2, 1.2)
-	impact_shape.shape = impact_box
-	impactor.add_child(impact_shape)
-	add_child(impactor)
-	impactor.global_position = death_position
-	_apply_damage(1, attacker_id, 75.0, Vector3.FORWARD, impactor)
-	_apply_damage(1, attacker_id, 25.0, Vector3.FORWARD, impactor)
-	var showed_damage_overlay := damage_overlay.color.a > 0.0
-	var corpse := corpses.get_node_or_null("Corpse%04d" % corpse_serial) as PlayerCorpse
-	if not corpse or corpse.linear_velocity.length() > 2.21:
-		push_error("Kill timeline smoke moved the corpse away from its death point: death=%s corpse=%s velocity=%s" % [death_position, corpse.global_position if corpse else Vector3.INF, corpse.linear_velocity if corpse else Vector3.INF])
-		impactor.queue_free()
-		return
-	for frame in range(30):
-		await get_tree().physics_frame
-	if corpse.global_position.distance_to(death_position) > 1.5:
-		push_error("Kill timeline smoke displaced the corpse after physics: death=%s corpse=%s" % [death_position, corpse.global_position])
-		impactor.queue_free()
-		return
-	print("Network corpse placement smoke kept the body %.2fm from the death point" % corpse.global_position.distance_to(death_position))
-	impactor.queue_free()
-	if not showed_damage_overlay:
-		push_error("Kill timeline smoke did not show host victim feedback")
-
-
-@rpc("any_peer", "reliable")
-func server_begin_network_round_smoke(starting_round: int) -> void:
-	if not multiplayer.is_server() or not network_smoke_host or starting_round != round_id:
-		return
-	match_duration = 0.5
-	recap_duration = 0.3
-	countdown_duration = 0.3
-	phase_remaining = 0.1
 
 
 @rpc("authority", "call_local", "reliable")

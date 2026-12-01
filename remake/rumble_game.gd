@@ -59,7 +59,6 @@ var event_name := ""
 var supply_warning := false
 var match_duration := ROUND_SECONDS
 var listen_port := PORT
-var smoke_mode := false
 var footsteps := 0.0
 var last_second := -1
 var remote_targets: Dictionary = {}
@@ -78,7 +77,6 @@ func _ready() -> void:
 	(multiplayer as SceneMultiplayer).server_relay = false
 	var args := OS.get_cmdline_user_args()
 	dedicated = "--dedicated-server" in args
-	smoke_mode = "--rumble-smoke" in args
 	for arg in args:
 		if arg.begins_with("--port="):
 			listen_port = clampi(arg.get_slice("=", 1).to_int(), 1024, 65535)
@@ -121,28 +119,21 @@ func _ready() -> void:
 		menu.leave_requested.connect(leave_session)
 		menu.open_changed.connect(_menu_changed)
 		ui.name_input.text = menu.player_name
-		ui.host_requested.connect(start_game)
 		ui.join_requested.connect(join_game)
 		ui.leave_requested.connect(leave_session)
-		ui.restart_requested.connect(func() -> void:
-			if multiplayer.is_server() and phase == "results":
-				_begin_round()
-		)
 		ui.settings_requested.connect(menu.open_menu.bind(true))
 		ui.show_lobby("A promotion is not guaranteed. Property damage is.")
 	multiplayer.peer_connected.connect(_peer_connected)
 	multiplayer.peer_disconnected.connect(_peer_left)
 	multiplayer.connected_to_server.connect(func() -> void: register_employee.rpc_id(1, PROTOCOL, _nickname()))
 	multiplayer.connection_failed.connect(func() -> void: leave_session("Could not connect to the server. Please try again."))
-	multiplayer.server_disconnected.connect(func() -> void: leave_session("The host left. Your next office awaits."))
-	if dedicated or "--host" in args or smoke_mode:
-		call_deferred("start_game")
+	multiplayer.server_disconnected.connect(func() -> void: leave_session("Disconnected from the server. Please try again."))
+	if dedicated:
+		call_deferred("_start_dedicated_server")
 	else:
 		for arg in args:
 			if arg.begins_with("--join="):
 				call_deferred("join_game", arg.trim_prefix("--join="))
-	if smoke_mode:
-		call_deferred("_run_smoke")
 
 
 func _register_inputs() -> void:
@@ -178,25 +169,18 @@ func _nickname() -> String:
 	return ui.name_input.text.strip_edges().left(20) if ui and not ui.name_input.text.strip_edges().is_empty() else "New Employee"
 
 
-func start_game() -> void:
-	if phase != "lobby" or connecting:
+func _start_dedicated_server() -> void:
+	if not dedicated or phase != "lobby":
 		return
 	var peer := ENetMultiplayerPeer.new()
-	var error := peer.create_server(listen_port, 8 if dedicated else 7)
+	var error := peer.create_server(listen_port, 8)
 	if error != OK:
-		push_warning("Unable to host on UDP %d: %s" % [listen_port, error_string(error)])
-		if ui:
-			ui.show_lobby("UDP %d is unavailable: %s" % [listen_port, error_string(error)])
+		push_error("Unable to start dedicated server on UDP %d: %s" % [listen_port, error_string(error)])
+		get_tree().quit(1)
 		return
 	multiplayer.multiplayer_peer = peer
-	if menu:
-		menu.remember_player_name(ui.name_input.text)
-		menu.save_settings()
 	phase = "waiting"
-	if not dedicated:
-		_add_human(1, _nickname())
-	_enter_match()
-	print("Rumble ready: host, %d employees, UDP %d" % [actors.size(), listen_port])
+	print("Dedicated server ready on UDP %d" % listen_port)
 
 
 func join_game(address: String = SessionMenu.DEFAULT_SERVER_ADDRESS) -> void:
@@ -295,7 +279,7 @@ func register_employee(version: int, nickname: String) -> void:
 
 @rpc("authority", "reliable")
 func reject_version() -> void:
-	leave_session("Incompatible game build. Host and guests must use the same remake version.")
+	leave_session("Incompatible game build. Client and server versions must match.")
 
 
 func _peer_left(id: int) -> void:
@@ -1188,7 +1172,6 @@ func _update_local_ui(delta: float) -> void:
 	if not actor:
 		return
 	if phase == "results":
-		ui.set_meta("is_host", multiplayer.is_server())
 		var entries := standings()
 		var winner := "%s / EMPLOYEE OF THE ROUND" % entries[0].name if not entries.is_empty() else "NO EMPLOYEE OF THE ROUND"
 		if entries.size() > 1 and entries[0].score == entries[1].score:
@@ -1447,26 +1430,3 @@ func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
 		if prop.dynamic_drop:
 			if prop.pickup_id not in drop_ids:
 				_remove_drop(prop.pickup_id)
-
-
-func _run_smoke() -> void:
-	var deadline := _now() + 30.0
-	while not arena.navigation_ready and _now() < deadline:
-		await get_tree().physics_frame
-	if not arena.navigation_ready or not arena.validate_navigation():
-		push_error("Rumble smoke: navigation failed")
-		get_tree().quit(1)
-		return
-	phase = "running"
-	remaining = 60.0
-	await get_tree().create_timer(12.0).timeout
-	var score := 0
-	for actor: RumbleActor in actors.values():
-		score += actor.score
-	if actors.size() < 2 or projectile_serial < 5:
-		push_error("Rumble smoke: bots failed to engage (%d shots)" % projectile_serial)
-		get_tree().quit(1)
-		return
-	print("RUMBLE SMOKE PASS: %d employees, %d shots, %d KOs, %d supplies" % [actors.size(), projectile_serial, score, pickups.size()])
-	leave_session()
-	get_tree().quit(0)
