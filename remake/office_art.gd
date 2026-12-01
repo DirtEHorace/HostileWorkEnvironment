@@ -7,12 +7,20 @@ const KEYS := preload("res://assets/office/keys.png")
 const TILES := ["plastic", "wood", "cloth", "brushed", "glaze", "screen", "rubber",
 	"service", "crt", "inventory", "records", "fridge", "coffee", "soap", "fire",
 	"cooler", "phone", "wash", "tag", "terminal", "lcd", "mesh", "speaker",
-	"louvers", "weave", "leaf", "planner", "drawer", "socket", "rings", "dial", "power", "shade"]
+	"louvers", "weave", "leaf", "planner", "drawer", "socket", "rings", "dial", "power", "shade",
+	"powder", "twill", "porcelain"]
 static var _pieces := {}
 static var _surfaces := {}
 
 
 static func _stock(kind: String, name: String, material: String, color: Color) -> String:
+	if kind in ["couch", "cushion"] and material == "fabric":
+		return "twill"
+	if material == "ceramic" and kind in ["sink", "toilet"]:
+		return "porcelain"
+	if kind in ["cabinet", "bin", "copier", "extinguisher", "microwave", "fridge"] and name in [
+		"Back", "Side", "Bottom", "Top", "DoorPanel", "PressureTank", "Shoulder", "Rim", "Slat", "Lid"]:
+		return "powder"
 	if name.begins_with("Pedestal") and kind == "desk":
 		return "wood"
 	if name in ["Backrest", "UpholsteredSeat", "UpperLoft", "LowerLoft", "Cushion", "Piping", "Arm"] or kind == "couch" and name == "Back":
@@ -85,7 +93,7 @@ static func finish(kind: String, id: String, material: String, d: Dictionary, in
 		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
 		mat.albedo_color = tint
 		mat.vertex_color_use_as_albedo = true
-		mat.roughness = 0.45 if stock in ["glaze", "brushed"] else 0.91
+		mat.roughness = 0.45 if stock in ["glaze", "brushed", "porcelain"] else 0.91
 		mat.metallic = 0.32 if stock == "brushed" else 0.0
 		_surfaces[mat_key] = mat
 	var mesh: ArrayMesh
@@ -158,7 +166,7 @@ static func _drawer(size: Vector3, stock: String, face: Array) -> ArrayMesh:
 ## capped even at mount points. CRT housing narrows toward its rear ventilation end.
 static func _case_mesh(size: Vector3, stock: String, inlay: Array, key_pos: Vector2i, tube: bool) -> ArrayMesh:
 	var h := size * 0.5
-	var soft := stock == "cloth"
+	var soft := stock in ["cloth", "twill"]
 	var bevel := minf(h[h.min_axis_index()] * (0.46 if soft else 0.22), 0.055 if soft else 0.018)
 	var corner := minf(minf(h.x, h.z) * 0.32, bevel * 2.8)
 	var rings: Array = []

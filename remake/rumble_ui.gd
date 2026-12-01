@@ -8,11 +8,11 @@ signal join_requested
 signal leave_requested
 signal settings_requested
 
-const PAPER := Color("f4ecd9")
-const INK := Color("173c43")
-const MUTED := Color("53696a")
-const ORANGE := Color("bb431d")
-const RULE := Color("c9c3af")
+const PAPER := Color("ece7d8")
+const INK := Color("37332f")
+const MUTED := Color("605e53")
+const ORANGE := Color("763f48")
+const RULE := Color("b4ac98")
 
 var name_input: LineEdit
 
@@ -218,7 +218,7 @@ func _button(parent: Node, text: String, action: Callable, primary: bool = false
 	button.pressed.connect(action)
 	if primary:
 		button.add_theme_stylebox_override("normal", _style(ORANGE, ORANGE))
-		button.add_theme_stylebox_override("hover", _style(Color("9d3516"), INK))
+		button.add_theme_stylebox_override("hover", _style(Color("61353d"), INK))
 		button.add_theme_stylebox_override("pressed", _style(INK, INK))
 		for state: String in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
 			button.add_theme_color_override(state, PAPER)

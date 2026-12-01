@@ -138,6 +138,24 @@ for name in ["terminal", "lcd", "mesh", "speaker", "louvers", "weave", "leaf",
         d.line((48, 18, 48, 47), fill=ink, width=5)
     store(name, im)
 
+# Powder coat wears through to primer at the lip. Keep the broad faces quiet.
+for name, mode in [("powder", "brushed"), ("twill", "cloth"), ("porcelain", "glaze")]:
+    im = tile(name, mode, (234, 231, 219))
+    d = ImageDraw.Draw(im)
+    rng = random.Random(name)
+    if name == "powder":
+        for _ in range(34):
+            x, y = rng.randrange(2, 94), rng.choice((1, 2, 93, 94))
+            d.line((x, y, min(x+rng.randrange(1, 5), 95), y), fill="#a8a697")
+    elif name == "twill":
+        for y in range(3, 95, 6):
+            for x in range(y%5, 95, 6):
+                d.line((x,y,x+1,y-1), fill="#c1bdb5")
+    else:
+        for i in range(4):
+            d.arc((4+i, 4+i, 91-i, 91-i), 12, 84, fill="#d2cfc1")
+    store(name, im)
+
 # Keys are read up close in first person; keep legends on their crowns only.
 keys = Image.new("RGB", (16*32, 5*32), "#ccc7b6")
 draw = ImageDraw.Draw(keys)

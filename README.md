@@ -6,12 +6,13 @@ This is an implemented, playable remake under development, not a final commercia
 
 ### Office furnishing art
 
-The ground-floor **02 / Accounts** workstation is the reference bay for the
-darker office treatment. Compare the [intact bay](docs/office-art/accounts-intact.png)
+Both floors use the ground-floor **02 / Accounts** workstation as their visual reference.
+[Tour the cubicles, conference room, café, washroom, lounge, and Design office](docs/office-art/arena-tour.jpg).
+Compare the [intact reference bay](docs/office-art/accounts-intact.png)
 with [both desk drawers removed](docs/office-art/accounts-dismantled.png) from
 the same player-height camera. Reproduce the pair using `tests/room_capture.gd -- --accounts`.
 
-[View the 23-model catalog](docs/office-art/catalog.png). Each model uses original
+[View the 23-model catalog](docs/office-art/furnishings.png). Each model uses original
 pixel textures and individually capped parts. The same component geometry is
 used on the floor, in hand, and in flight. Collision and removal order come from
 `remake/weapon_catalog.gd`; `remake/office_art.gd` builds the shared render meshes.

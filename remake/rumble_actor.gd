@@ -91,7 +91,7 @@ func _ready() -> void:
 		camera.make_current()
 	_view = Node3D.new()
 	camera.add_child(_view)
-	var shirt := _material(Color.from_hsv(fposmod(float(actor_id) * 0.173, 1.0), 0.43, 0.76))
+	var shirt := _shirt_material()
 	var skin := _material(Color(0.82, 0.59, 0.40))
 	for side: float in [-1.0, 1.0]:
 		var sleeve := _rounded(_view, Vector3(0.24 + side * 0.14, -0.36, -0.61), Vector3(0.095, 0.105, 0.40), shirt)
@@ -435,12 +435,12 @@ func _update_settings() -> void:
 func _build_avatar() -> void:
 	_avatar = Node3D.new()
 	add_child(_avatar)
-	var shirt := _material(Color.from_hsv(fposmod(float(actor_id) * 0.173, 1.0), 0.43, 0.76))
+	var shirt := _shirt_material()
 	var pants := _material(Color(0.10, 0.14, 0.21))
 	var skin := _material(Color(0.82, 0.59, 0.40))
 	var dark := _material(Color(0.035, 0.045, 0.055))
 	var white := _material(Color(0.95, 0.94, 0.84))
-	var accent := _material(Color(1.0, 0.53, 0.19))
+	var accent := _material(Color("78464d"))
 	_rounded(_avatar, Vector3(0, 1.02, 0), Vector3(0.58, 0.62, 0.34), shirt)
 	_rounded(_avatar, Vector3(0, 0.71, 0), Vector3(0.46, 0.19, 0.30), pants)
 	_rounded(_avatar, Vector3(0, 1.05, -0.185), Vector3(0.075, 0.33, 0.035), accent)
@@ -519,6 +519,18 @@ func _bind_physical_art() -> void:
 		shin.position.y = -0.49
 		for child: Node in leg.get_children():
 			child.reparent(_rig.bodies[7 + i * 2 + (1 if child.position.y < -0.3 else 0)], true)
+
+
+func _shirt_material() -> StandardMaterial3D:
+	var colors := [Color("8795a5"), Color("b6ada0"), Color("8b7985"), Color("8d9885"),
+		Color("b59a85"), Color("6d7c90"), Color("9c8e71"), Color("818e8b")]
+	var shirt := _material(colors[posmod(actor_id, colors.size())])
+	var region := WeaponCatalog.OfficeArt._region("twill")
+	shirt.albedo_texture = WeaponCatalog.OfficeArt.SURFACES
+	shirt.uv1_scale = Vector3(region.size.x, region.size.y, 1)
+	shirt.uv1_offset = Vector3(region.position.x, region.position.y, 0)
+	shirt.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+	return shirt
 
 
 func _material(color: Color) -> StandardMaterial3D:
