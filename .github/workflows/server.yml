@@ -24,6 +24,7 @@ jobs:
           echo 'afcc83d8d3d298038f19c58744a0d660fa75dd4baa33cb55d1011bb2565a2a8c2381728924564cb909e37c205a23f21b521b23bd057993afd43ae4da0b2f9d47  templates.zip' | sha512sum -c -
           unzip -q editor.zip
           sudo install Godot_v4.7.1-stable_linux.x86_64 /usr/local/bin/godot
+          mkdir -p "$HOME/.local/share/godot/export_templates/4.7.1.stable"
           unzip -jq templates.zip templates/linux_release.x86_64 -d "$HOME/.local/share/godot/export_templates/4.7.1.stable"
       - name: Test and export
         run: |
