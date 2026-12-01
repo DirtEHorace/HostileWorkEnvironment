@@ -320,16 +320,15 @@ static func _build_recipe(kind: String) -> Dictionary:
 	match kind:
 		"chair":
 			title = "Executive Chair"
-			paint = Color("367c80")
+			paint = Color("596575")
 			material = "metal"
 			for side in [-1.0, 1.0]:
 				parts.append(_part("left_arm" if side < 0 else "right_arm", "Chair Arm", "metal", 1.2, [
 					_b("ArmSupport", Vector3(side * 0.30, 0.59, 0.06), Vector3(0.035, 0.25, 0.035), STEEL),
 					_b("ArmPad", Vector3(side * 0.30, 0.72, 0), Vector3(0.08, 0.05, 0.32), DARK)]))
 			var back := [_b("BackSpine", Vector3(0, 0.74, 0.24), Vector3(0.08, 0.53, 0.06), STEEL),
-				_b("Backrest", Vector3(0, 0.86, 0.235), Vector3(0.51, 0.40, 0.10), paint)]
-			for x in [-0.15, 0.0, 0.15]:
-				back.append(_b("BackSeam", Vector3(x, 0.86, 0.183), Vector3(0.008, 0.30, 0.006), DARK))
+				_b("Backrest", Vector3(0, 0.86, 0.235), Vector3(0.49, 0.36, 0.075), paint)]
+			back.append(_b("BackSeam", Vector3(0, 0.86, 0.275), Vector3(0.44, 0.31, 0.009), Color("525969")))
 			parts.append(_part("back", "Upholstered Back", "fabric", 3.0, back))
 			var base := [_c("GasLift", Vector3(0, 0.28, 0), 0.045, 0.38, STEEL)]
 			for i in range(5):
@@ -343,7 +342,7 @@ static func _build_recipe(kind: String) -> Dictionary:
 				_b("UpholsteredSeat", Vector3(0, 0.53, -0.015), Vector3(0.53, 0.09, 0.48), paint)]))
 		"keyboard":
 			title = "Deadline Keyboard"
-			paint = Color("dfcfa9")
+			paint = Color("aca99b")
 			for row in range(4):
 				var keys: Array = []
 				for column in range(14):
@@ -357,16 +356,13 @@ static func _build_recipe(kind: String) -> Dictionary:
 			parts.append(_part("case", "Keyboard Case", "plastic", 0.7, body))
 		"monitor":
 			title = "Compliance CRT"
-			paint = Color("bbbba9")
+			paint = Color("a5a294")
 			material = "glass"
 			parts.append(_part("stand", "Swivel Stand", "metal", 2.0, [
 				_b("Foot", Vector3(0, 0.035, 0.02), Vector3(0.37, 0.07, 0.32), DARK),
 				_c("Swivel", Vector3(0, 0.10, 0.025), 0.09, 0.10, STEEL)]))
-			var screen := [_b("ScreenRecess", Vector3(0, 0.41, -0.269), Vector3(0.52, 0.37, 0.008), DARK),
-				_b("Glass", Vector3(0, 0.41, -0.275), Vector3(0.47, 0.32, 0.006), GLASS)]
-			for i in range(3):
-				screen.append(_b("CorporateTower", Vector3(-0.17 + i * 0.023, 0.315, -0.280), Vector3(0.014, 0.014 + i * 0.009, 0.004), PAPER))
-			screen.append(_b("CorporateUnderline", Vector3(-0.146, 0.291, -0.280), Vector3(0.072, 0.005, 0.004), AMBER))
+			var screen := [_b("ScreenRecess", Vector3(0, 0.41, -0.239), Vector3(0.53, 0.37, 0.012), DARK),
+				_b("Glass", Vector3(0, 0.41, -0.248), Vector3(0.50, 0.35, 0.006), GLASS)]
 			parts.append(_part("screen", "CRT Glass", "glass", 5.0, screen))
 			parts.append(_part("bezel", "Control Bezel", "plastic", 1.5, [
 				_b("TopRail", Vector3(0, 0.6125, -0.205), Vector3(0.62, 0.055, 0.12), paint),
@@ -465,7 +461,7 @@ static func _build_recipe(kind: String) -> Dictionary:
 		"desk", "table":
 			var desk := kind == "desk"
 			title = "Deadline Desk" if desk else "Consensus Table"
-			paint = Color("b58c60")
+			paint = Color("864a32") if desk else Color("b58c60")
 			material = "wood"
 			var width := 1.50 if desk else 2.10
 			var depth := 0.75 if desk else 1.0
@@ -473,8 +469,12 @@ static func _build_recipe(kind: String) -> Dictionary:
 				for i in range(2):
 					parts.append(_part("drawer_%d" % i, "Desk Drawer", "wood", 2.0, [
 						_b("Drawer", Vector3(0.48, 0.43 + i * 0.19, -0.04), Vector3(0.40, 0.16, 0.58), paint),
-						_b("Pull", Vector3(0.48, 0.43 + i * 0.19, -0.35), Vector3(0.14, 0.025, 0.04), STEEL)]))
-				parts.append(_part("modesty_panel", "Modesty Panel", "wood", 4.0, [_b("Panel", Vector3(0, 0.47, 0.29), Vector3(1.30, 0.40, 0.035), paint)]))
+						_b("Pull", Vector3(0.48, 0.43 + i * 0.19, -0.35), Vector3(0.14, 0.025, 0.04), Color("a48b62"))]))
+				var carcass := [_b("Panel", Vector3(0, 0.47, 0.29), Vector3(1.30, 0.40, 0.035), paint)]
+				for dx in [0.252, 0.708]:
+					carcass.append(_b("PedestalSide", Vector3(dx, 0.39, -0.035), Vector3(0.030, 0.66, 0.63), paint.darkened(0.16)))
+				carcass.append(_b("PedestalFloor", Vector3(0.48, 0.08, -0.035), Vector3(0.45, 0.04, 0.63), paint.darkened(0.28)))
+				parts.append(_part("modesty_panel", "Desk Carcass", "wood", 4.0, carcass))
 			var supports := _legs(width - 0.18, depth - 0.18, 0.71, 0.055, STEEL)
 			for side in [-1.0, 1.0]:
 				supports.append(_b("Apron", Vector3(0, 0.66, side * (depth - 0.18) / 2), Vector3(width - 0.18, 0.08, 0.035), STEEL))

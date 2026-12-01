@@ -23,8 +23,10 @@ def tile(name, mode="plastic", base=(225, 221, 207)):
         for x in range(SIZE):
             grain = rng.randrange(-4, 5)
             if mode == "wood":
-                ring = y * .54 + 2.6 * math.sin(x * .039 + y * .073)
-                grain += int(11 * math.sin(ring) + 7 * math.sin(2.7 * ring))
+                ring = y * .68 + 1.8 * math.sin(x * .052 + y * .082)
+                ring += 2.1 * math.exp(-((x-62)/24)**2-((y-32)/13)**2)
+                grain += int(12 * math.sin(ring) + 5 * math.sin(3.7 * ring))
+                grain -= 24 if math.sin(ring*1.8) > .94 else 0
             elif mode == "cloth":
                 grain += (9 if (x + y // 2) % 4 < 2 else -10) + (7 if y % 3 == 0 else -3)
             elif mode == "brushed":
@@ -83,11 +85,12 @@ for name in ["terminal", "lcd", "mesh", "speaker", "louvers", "weave", "leaf",
               (41, 58, 51) if name in ("terminal", "lcd") else (217, 211, 190))
     d = ImageDraw.Draw(im)
     if name == "terminal":
-        d.rectangle((6, 9, 89, 85), outline="#618279")
-        d.text((10, 15), "MIS / LOGIN", fill="#9fc7a4")
-        d.line((10, 31, 82, 31), fill="#608478")
-        d.text((10, 39), "C:\\OFFICE>", fill="#8eb697")
-        d.rectangle((11, 55, 15, 57), fill=cream)
+        # Unlit, smoked phosphor with a faint fluorescent reflection.
+        for y in range(96):
+            for x in range(96):
+                edge = max(abs(x-47.5), abs(y-47.5))/48
+                value = int(21 + 8*(1-edge**3) + 3*math.exp(-((x+y*.55-23)/9)**2))
+                im.putpixel((x,y), (value-2, value, value+1))
     elif name == "lcd":
         d.text((26, 39), "12:00", fill="#b3c789", stroke_width=1)
     elif name in ("mesh", "speaker", "louvers"):
@@ -149,3 +152,26 @@ out = ROOT / "assets" / "office"
 out.mkdir(parents=True, exist_ok=True)
 atlas.save(out / "surfaces.png")
 keys.save(out / "keys.png")
+
+# Seamless room finishes, sampled in metres by the Accounts bay material.
+for finish in ("carpet", "paper", "partition", "walnut"):
+    im = Image.new("RGB", (128, 128))
+    rng = random.Random("accounts:" + finish)
+    for y in range(128):
+        for x in range(128):
+            if finish == "carpet":
+                rgb = (117, 105, 105)
+                pile = (x if (x//64+y//64)%2 else y) % 3
+                k = rng.randint(-19, 17) + pile*2 - (12 if min(x%64,y%64)==0 else 0)
+            elif finish == "paper":
+                rgb = (112, 66, 72)
+                diamond = abs(abs((x+y//64*16)%32-16)+abs(y%64-32)-10)
+                k = (4 if (x//8)%2 else -3) + (5 if diamond < 2 else 0) + rng.randint(-3,3)
+            elif finish == "partition":
+                rgb = (113, 109, 86)
+                k = (x%3-y%2)*2 + rng.randint(-13,11)
+            else:
+                rgb = (106,62,39)
+                k = int(11*math.sin(y*.9 + math.sin(x*math.tau/128)*2.4)) + rng.randint(-9,7)
+            im.putpixel((x,y),tuple(c+k for c in rgb))
+    im.save(out / (finish + ".png"))

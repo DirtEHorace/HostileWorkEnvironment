@@ -16,6 +16,17 @@ const FLOOR: Color = Color("ddd6c4")
 const TILE_FLOOR: Color = Color("bccbc4")
 const TILE_WALL: Color = Color("d5dfd6")
 const Catalog = preload("res://remake/weapon_catalog.gd")
+# Unique batch keys for the finishes in the ground-floor Accounts bay.
+const BAY_CARPET := Color("#756969")
+const BAY_PAPER := Color("#704248")
+const BAY_WOOL := Color("#716d56")
+const BAY_WOOD := Color("#6a3e27")
+const BAY_FINISHES := {
+	BAY_CARPET: preload("res://assets/office/carpet.png"),
+	BAY_PAPER: preload("res://assets/office/paper.png"),
+	BAY_WOOL: preload("res://assets/office/partition.png"),
+	BAY_WOOD: preload("res://assets/office/walnut.png"),
+}
 
 var spawn_points: Array[Vector3] = []
 var break_door: StaticBody3D
@@ -90,6 +101,15 @@ func _flush_art() -> void:
 		var mesh: BoxMesh = BoxMesh.new()
 		mesh.size = Vector3.ONE
 		mesh.material = material
+		if color in BAY_FINISHES:
+			# World-space UVs keep fibres and wallpaper at the same scale on
+			# differently sized instances in this MultiMesh batch.
+			material.albedo_color = Color.WHITE
+			material.albedo_texture = BAY_FINISHES[color]
+			material.uv1_triplanar = true
+			material.uv1_world_triplanar = true
+			material.uv1_scale = Vector3.ONE * (0.9 if color == BAY_CARPET else 1.8)
+			material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
 		if color == FLOOR or color == TILE_FLOOR or color == TILE_WALL:
 			# Derivative-filtered grout has no coplanar geometry and disappears
 			# before it becomes a distant subpixel grid in either renderer.
@@ -323,8 +343,8 @@ func _chart(at: Vector3, title: String, variant: int) -> void:
 			_label("ONE VISION / THREE APPROVALS", at + Vector3(0, -0.73, 0.05), 14, INK)
 
 
-func _desk(at: Vector3, yaw: float = 0.0) -> int:
-	var desk_id: int = _pickup("desk", at, yaw)
+func _desk(at: Vector3, yaw: float = 0.0, drawers_face_user := false) -> int:
+	var desk_id: int = _pickup("desk", at, yaw + (PI if drawers_face_user else 0.0))
 	var facing: Basis = Basis(Vector3.UP, yaw)
 	_pickup("monitor", at + facing * Vector3(-0.08, 0, -0.17), yaw + PI, desk_id)
 	_pickup("keyboard", at + facing * Vector3(0, 0, 0.25), yaw, desk_id)
@@ -352,6 +372,36 @@ func _pickup(kind: String, at: Vector3, yaw: float = 0.0, support_id: int = -1) 
 	return id
 
 
+func _accounts_bay(x: float) -> void:
+	var trim := Color("625d52")
+	_box(Vector3(x, -0.008, -14), Vector3(12.12, 0.02, 7.7), BAY_CARPET)
+	_box(Vector3(x, 1.69, -17.86), Vector3(12.15, 3.38, 0.04), BAY_PAPER)
+	for side in [-1, 1]:
+		_box(Vector3(x + side*6.07, 1.69, -14), Vector3(0.04, 3.38, 7.77), BAY_PAPER)
+	_box(Vector3(x, 0.085, -17.82), Vector3(12.15, 0.17, 0.05), BAY_WOOD)
+	# Flush-backed bookcases, stepped rows of ragged book spines and paper labels.
+	var jackets := [Color("354953"), Color("827765"), Color("61554b"), Color("565f61"), Color("673e37")]
+	for unit in range(3):
+		var center := x - 0.9 + 1.48*unit
+		var z := -17.53
+		_box(Vector3(center, 1.01, z), Vector3(1.40, 2.02, 0.42), BAY_WOOD, true)
+		_box(Vector3(center, 1.02, z+0.22), Vector3(1.31, 1.92, 0.025), Color("39281e"))
+		for tier in range(5):
+			var height := 0.08 + tier*0.385
+			_box(Vector3(center, height, z+0.26), Vector3(1.4, 0.035, 0.13), BAY_WOOD)
+			for j in range(10):
+				if (unit + tier*2 + j/3)%5 == 0:
+					continue
+				var h := 0.20 + ((j*7+tier*3+unit)%5)*0.026
+				var bx := center-0.56+j*0.115
+				_box(Vector3(bx, height+0.018+h/2, z+0.265), Vector3(0.083, h, 0.07), jackets[(j+unit+tier*2)%5])
+				_box(Vector3(bx, height+h*0.73, z+0.303), Vector3(0.055, 0.018, 0.006), Color("bab39e"))
+	_box(Vector3(x, 0.62, -15.74), Vector3(3.15, 1.24, 0.10), BAY_WOOL, true)
+	_box(Vector3(x, 1.25, -15.74), Vector3(3.19, 0.04, 0.13), trim)
+	for dx in [-1.56, 0.53, 1.56]:
+		_box(Vector3(x+dx, 0.62, -15.74), Vector3(0.035, 1.24, 0.13), trim)
+
+
 func _build_department_floor(y: float, level: int) -> void:
 	var centers: Array[float] = [-18.5, -6.2, 6.2, 18.5]
 	var bounds: Array[float] = [-25, -12.4, 0, 12.4, 25]
@@ -363,8 +413,12 @@ func _build_department_floor(y: float, level: int) -> void:
 		_door(x, y, -10, departments[i])
 		if i > 0:
 			_wall(Vector3(bounds[i], y, -18), Vector3(bounds[i], y, -10))
-		_box(Vector3(x, y + 0.01, -14), Vector3(9.7, 0.015, 6.2), MINT if i % 2 == 0 else Color("cfb99a"))
-		var desk_id: int = _desk(Vector3(x, y, -15), PI)
+		var accounts := level == 0 and i == 1
+		if accounts:
+			_accounts_bay(x)
+		else:
+			_box(Vector3(x, y + 0.01, -14), Vector3(9.7, 0.015, 6.2), MINT if i % 2 == 0 else Color("cfb99a"))
+		var desk_id: int = _desk(Vector3(x, y, -15), 0.0 if accounts else PI, accounts)
 		_pickup("phone", Vector3(x - 0.5, y, -14.85), PI, desk_id)
 		_pickup("plant", Vector3(x + 4.3, y, -16.8))
 		_pickup("cabinet", Vector3(x - 4, y, -16.8))
@@ -379,9 +433,9 @@ func _build_department_floor(y: float, level: int) -> void:
 			_pickup("chair", Vector3(x - 0.8, y, -13.3))
 			_pickup("chair", Vector3(x + 0.8, y, -13.3))
 			_pickup("lamp", Vector3(x + 3.5, y, -12))
-		if level == 0:
+		if level == 0 and not accounts:
 			_poster(Vector3(x, y + 2.05, -17.85), ["TEAMWORK", "GROWTH", "COMPLIANCE", "LEADERSHIP"][i], ["BLAME IS BETTER SHARED", "DO MORE. WITH LESS.", "FUN REQUIRES APPROVAL", "TAKE ALL THE CREDIT"][i])
-		else:
+		elif level != 0:
 			_chart(Vector3(x, y + 2.1, -17.84), ["STRATEGY / ROADMAP", "DESIGN / MATERIAL STUDY", "SALES / QUARTERLY TARGETS", "SYNERGY / REPORTING LINES"][i], i)
 	# Central islands leave a generous east-west cross aisle and perimeter lanes.
 	for row in range(2):
@@ -577,6 +631,9 @@ func _build_lighting() -> void:
 				light.position = Vector3(x, y + 2.8, z)
 				light.light_color = Color("f3f3e9") if x < 0 else Color("fff0db")
 				light.light_energy = 2.2
+				if y == 0 and x == -6 and z == -12:
+					light.light_color = Color("e4dcd4")
+					light.light_energy = 1.25
 				light.omni_range = 10
 				light.omni_attenuation = 1.2
 				light.shadow_enabled = false

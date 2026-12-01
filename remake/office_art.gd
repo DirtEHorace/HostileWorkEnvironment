@@ -13,6 +13,8 @@ static var _surfaces := {}
 
 
 static func _stock(kind: String, name: String, material: String, color: Color) -> String:
+	if name.begins_with("Pedestal") and kind == "desk":
+		return "wood"
 	if name in ["Backrest", "UpholsteredSeat", "UpperLoft", "LowerLoft", "Cushion", "Piping", "Arm"] or kind == "couch" and name == "Back":
 		return "cloth"
 	if name in ["LeafCluster", "LeafTip"]:
@@ -34,13 +36,13 @@ const INLAYS := {
 	"chair/SeatPan": ["down", "socket"], "chair/Backrest": ["back", "weave"],
 	"chair/UpholsteredSeat": ["up", "weave"], "chair/ArmPad": ["down", "socket"],
 	"keyboard/Case": ["down", "service"], "keyboard/KeyWell": ["up", "socket"],
-	"monitor/Glass": ["front", "terminal"], "monitor/BottomRail": ["front", "crt"],
+	"monitor/Glass": ["front", "terminal"],
 	"monitor/RearTube": ["front", "socket"], "monitor/PowerButton": ["front", "power"],
 	"cushion/CareLabel": ["up", "tag"], "cushion/LowerLoft": ["down", "weave"],
 	"extinguisher/InstructionLabel": ["front", "fire"],
 	"copier/PanelDisplay": ["up", "lcd"], "copier/PaperDrawer": ["front", "drawer"],
 	"copier/ScannerLid": ["down", "socket"], "toilet/TankLid": ["down", "wash"],
-	"desk/Drawer": ["front", "drawer"], "desk/Panel": ["back", "inventory"],
+	"desk/Panel": ["back", "inventory"],
 	"table/Top": ["down", "inventory"], "cabinet/DoorPanel": ["front", "records"],
 	"couch/Frame": ["up", "weave"], "couch/Cushion": ["down", "tag"],
 	"bin/Slat": ["front", "mesh"], "whiteboard/Board": ["front", "planner"],
