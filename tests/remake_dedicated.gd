@@ -120,6 +120,7 @@ func server() -> void:
 	var chair_tilt := false
 	var active_round := -1
 	var rolling := false
+	var sprint_speed := 0.0
 	while Time.get_ticks_msec() < deadline:
 		await physics_frame
 		check(not game.actors.has(1), "actor 1 is never reserved")
@@ -150,13 +151,34 @@ func server() -> void:
 				if not FileAccess.file_exists(release + ".begin"):
 					continue
 				full_at = Time.get_ticks_msec()
+				# An open runway isolates an actual sprinting client from arena obstacles.
+				var floor_body := StaticBody3D.new()
+				var collision := CollisionShape3D.new()
+				var shape := BoxShape3D.new()
+				shape.size = Vector3(40, 1, 40)
+				collision.shape = shape
+				floor_body.add_child(collision)
+				game.add_child(floor_body)
+				floor_body.position = Vector3(0, 49.5, 0)
+				var runner = game.actors[joined.back()]
+				runner.reset_at(Vector3(0, 50.1, 8))
+				game._give_starter(runner)
 			check(roster() == stable_roster, "names and slots persist through lifecycle")
+			if Time.get_ticks_msec() - full_at < 1800:
+				var id: int = joined.back()
+				var yaw := (Time.get_ticks_msec() - full_at) * 0.0005
+				game.commands[id] = {"move": Vector2.UP, "sprint": true, "yaw": yaw}
+				game.command_times[id] = game._now()
+				if game.held_bodies.has(id):
+					var v: Vector3 = game.actors[id].velocity
+					sprint_speed = maxf(sprint_speed, Vector2(v.x, v.z).length())
 			if exercised:
 				var motion: Dictionary = game.pickups[chair_id].capture_physics()
 				chair_motion = chair_motion or motion.v.length() > 0.3
 				chair_tilt = chair_tilt or motion.t.basis.y.normalized().dot(Vector3.UP) < 0.98
 			if not exercised and Time.get_ticks_msec() - full_at >= 2000:
 				exercised = true
+				check(sprint_speed > 6.0, "runner reaches sprint speed carrying articulated chair: %.2f" % sprint_speed)
 				var chair: RigidBody3D = game.pickups[chair_id]
 				check(chair.holder_id == 0 and not chair.dynamic_drop, "impulse selects unheld original chair")
 				chair.sleeping = false
@@ -291,9 +313,18 @@ func client() -> void:
 	var complete_frames := 0
 	var last_arrival := Time.get_ticks_msec()
 	var worst_gap := 0
+	var grip_samples := 0
 	var end := Time.get_ticks_msec() + 10000
 	while Time.get_ticks_msec() < end:
 		await physics_frame
+		if id == humans().back() and Time.get_ticks_msec() < end - 8200:
+			game.local_yaw += 0.008
+			var runner: RumbleActor = game.actors[id]
+			var held := runner._rig.held_pickup
+			if is_instance_valid(held) and held.local_grip and runner.camera.global_position.y > 50.0 and Vector2(runner.velocity.x, runner.velocity.z).length() > 5.0:
+				var pose := held.grip_pose(runner.camera.global_position - Vector3.UP * 0.33, runner.aim_yaw, runner.aim_pitch)
+				check(held.global_position.distance_to(pose.origin) < 0.08, "chair tracks sprinting, turning client's camera")
+				grip_samples += 1
 		if game.last_snapshot == observed_frame:
 			continue
 		observed_frame = game.last_snapshot
@@ -318,6 +349,8 @@ func client() -> void:
 			saw_revive = true
 			check(victim.motor_enabled and victim.get_instance_id() == victim_instance, "respawn reuses actor and restores motors")
 	check(game.last_snapshot > initial_frame + 10, "snapshots continue during ten-second observation")
+	if id == humans().back():
+		check(grip_samples >= 5, "observed moving local grip over network")
 	check(saw_ko and saw_revive and saw_counter, "client lifecycle KO=%s revive=%s counter=%s" % [saw_ko, saw_revive, saw_counter])
 	check(saw_motion and saw_tilt, "selected chair snapshot motion=%s tilt=%s" % [saw_motion, saw_tilt])
 	check(game.roof.door_index >= 0 and game.roof._door.visible, "Server-selected door replicated")

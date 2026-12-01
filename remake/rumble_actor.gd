@@ -399,6 +399,11 @@ func _process(delta: float) -> void:
 	# A replica's head has already been smoothed against network updates.
 	_camera_position = eye if not simulation_enabled else _camera_position.lerp(eye, 1.0 - exp(-delta * 16.0))
 	camera.global_position = _camera_position
+	# Move the local replica with the final rendered eye, not last tick's pelvis.
+	var held := _rig.held_pickup
+	if is_local and not simulation_enabled and is_instance_valid(held) and held.holder_id == actor_id:
+		held.local_grip = true
+		held.drive_hold(held.grip_pose(_camera_position - Vector3.UP * 0.33, aim_yaw, aim_pitch), collision_rids())
 	# Feedback never modifies authoritative aim, and settles to the exact aim pose.
 	camera.rotation = Vector3(aim_pitch, 0.0, sin(_impact * 15.0) * _impact * 0.025 * motion)
 	camera.fov = lerpf(camera.fov, clampf(_base_fov + maxf(speed - WALK_SPEED, 0.0) * 1.1 * motion, 60.0, 120.0), 1.0 - exp(-delta * 8.0))

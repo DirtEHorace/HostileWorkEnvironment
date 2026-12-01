@@ -90,6 +90,11 @@ func _run() -> void:
 	held.begin_hold(2, exclusions)
 	check(held.visible and held.freeze, "held body remains visible without free momentum")
 	check(partial in held.get_collision_exceptions(), "holder RID collision exclusion")
+	var parts := held.remaining_parts.duplicate()
+	parts.remove_at(0)
+	held.set_parts(parts)
+	for member: RigidBody3D in [held] + held._bodies.values():
+		check(member in partial.get_collision_exceptions() and partial in member.get_collision_exceptions(), "rebuilt assembly and holder ignore each other")
 	var target := Transform3D(Basis(Vector3.UP, 0.7), Vector3(22.5, 1, 0))
 	for i in range(120):
 		held.drive_hold(target, exclusions)
@@ -97,6 +102,8 @@ func _run() -> void:
 	check(held.position.x < wall.position.x, "wall blocks held body")
 	held.end_hold()
 	check(held.holder_id == 0 and partial not in held.get_collision_exceptions(), "release removes exceptions")
+	for member: RigidBody3D in [held] + held._bodies.values():
+		check(member not in partial.get_collision_exceptions(), "release restores holder-side contacts")
 	held.reset_home(Transform3D(Basis.IDENTITY, Vector3(25, 1, 0)), Catalog.component_ids("chair"))
 	held.begin_hold(2, [])
 	var hover := held.global_transform

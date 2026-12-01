@@ -44,7 +44,12 @@ var _bodies: Dictionary = {}
 var _joints: Dictionary = {}
 var _exclusions: Array[RID] = []
 var _target: Dictionary = {}
-var local_grip := false
+var local_grip := false:
+	set(value):
+		if local_grip != value:
+			local_grip = value
+			physics_interpolation_mode = PHYSICS_INTERPOLATION_MODE_OFF if value else PHYSICS_INTERPOLATION_MODE_INHERIT
+			reset_physics_interpolation()
 var _replica_settled := false
 var _highlighted := false
 var _selection_material: StandardMaterial3D
@@ -107,6 +112,8 @@ func _refresh_geometry() -> void:
 		joint.free()
 	_joints.clear()
 	for body: RigidBody3D in _bodies.values():
+		_set_holder_exceptions(body, false)
+		remove_collision_exception_with(body)
 		body.free()
 	_bodies.clear()
 	for shape in _shapes:
@@ -147,8 +154,7 @@ func _refresh_geometry() -> void:
 			_set_mass(body, PackedStringArray([id]), factor)
 			body.add_collision_exception_with(self)
 			add_collision_exception_with(body)
-			for rid in _exclusions:
-				PhysicsServer3D.body_add_collision_exception(body.get_rid(), rid)
+			_set_holder_exceptions(body, true)
 			_bodies[id] = body
 			parent = body
 		parent.add_child(Catalog.make_component_model(kind, id, false))
@@ -218,6 +224,16 @@ func _apply_availability() -> void:
 	_apply_highlight()
 
 
+func _set_holder_exceptions(body: RigidBody3D, enabled: bool) -> void:
+	for limb in _exclusions:
+		if enabled:
+			PhysicsServer3D.body_add_collision_exception(body.get_rid(), limb)
+			PhysicsServer3D.body_add_collision_exception(limb, body.get_rid())
+		else:
+			PhysicsServer3D.body_remove_collision_exception(body.get_rid(), limb)
+			PhysicsServer3D.body_remove_collision_exception(limb, body.get_rid())
+
+
 func begin_hold(new_holder_id: int, exclusions: Array[RID]) -> void:
 	end_hold()
 	if not available or remaining_parts.is_empty() or new_holder_id == 0:
@@ -225,8 +241,7 @@ func begin_hold(new_holder_id: int, exclusions: Array[RID]) -> void:
 	holder_id = new_holder_id
 	_exclusions = exclusions.duplicate()
 	for body: RigidBody3D in [self] + _bodies.values():
-		for rid in _exclusions:
-			PhysicsServer3D.body_add_collision_exception(body.get_rid(), rid)
+		_set_holder_exceptions(body, true)
 		body.sleeping = false
 		body.linear_velocity = Vector3.ZERO
 		body.angular_velocity = Vector3.ZERO
@@ -235,9 +250,7 @@ func begin_hold(new_holder_id: int, exclusions: Array[RID]) -> void:
 
 func end_hold() -> void:
 	for body: RigidBody3D in [self] + _bodies.values():
-		for rid in _exclusions:
-			if rid.is_valid():
-				PhysicsServer3D.body_remove_collision_exception(body.get_rid(), rid)
+		_set_holder_exceptions(body, false)
 	_exclusions.clear()
 	var released := holder_id != 0
 	holder_id = 0
@@ -253,6 +266,15 @@ func collision_rids() -> Array[RID]:
 	for body: RigidBody3D in _bodies.values():
 		result.append(body.get_rid())
 	return result
+
+
+func grip_pose(anchor: Vector3, yaw: float, pitch: float) -> Transform3D:
+	var bounds := Catalog.assembly_bounds(kind, remaining_parts)
+	var facing := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, clampf(pitch, -0.6, 0.6))
+	var basis := facing * Basis(Vector3.UP, PI - 0.3)
+	var reach := clampf(bounds.size.z * 0.5 + 0.9, 1.0, 1.9)
+	var center := anchor - facing.z * reach + facing.x * 0.3
+	return Transform3D(basis, center - basis * bounds.get_center())
 
 
 func drive_hold(target: Transform3D, holder_rids: Array[RID]) -> void:

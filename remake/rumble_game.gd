@@ -619,12 +619,6 @@ func _physics_process(delta: float) -> void:
 		if actors.has(local_id):
 			var actor: RumbleActor = actors[local_id]
 			actor.simulate(delta, {} if phase == "results" else input)
-			var held: RumblePickup = actor._rig.held_pickup
-			if is_instance_valid(held) and held.holder_id == local_id:
-				held.local_grip = true
-				var pose := _hold_pose(actor, held)
-				pose.origin += actor._view_lead
-				held.drive_hold(pose, actor.collision_rids())
 		input_clock += delta
 		if input_clock >= 1.0 / 30.0:
 			input_clock = 0.0
@@ -813,12 +807,7 @@ func _actor_for(collider: Object) -> RumbleActor:
 
 
 func _hold_pose(actor: RumbleActor, prop: RumblePickup) -> Transform3D:
-	var bounds := Catalog.assembly_bounds(prop.kind, prop.remaining_parts)
-	var facing := Basis(Vector3.UP, actor.aim_yaw) * Basis(Vector3.RIGHT, clampf(actor.aim_pitch, -0.6, 0.6))
-	var basis := facing * Basis(Vector3.UP, PI - 0.3)
-	var reach := clampf(bounds.size.z * 0.5 + 0.9, 1.0, 1.9)
-	var center := actor.position + Vector3.UP * 1.2 - facing.z * reach + facing.x * 0.3
-	return Transform3D(basis, center - basis * bounds.get_center())
+	return prop.grip_pose(actor.global_position + Vector3.UP * 1.2, actor.aim_yaw, actor.aim_pitch)
 
 
 func _new_pickup(kind: String, parts: PackedStringArray, pose: Transform3D) -> RumblePickup:
@@ -1668,9 +1657,10 @@ func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
 			if prop.pickup_id not in drop_ids:
 				_remove_drop(prop.pickup_id)
 	for actor: RumbleActor in actors.values():
+		var previous := actor._rig.held_pickup
 		actor._rig.held_pickup = pickups.get(int(held_bodies.get(actor.actor_id, -1)))
-		if actor.is_local and actor._rig.held_pickup:
-			actor._rig.held_pickup.local_grip = true
+		if actor.is_local and is_instance_valid(previous) and previous != actor._rig.held_pickup:
+			previous.local_grip = false
 
 
 func _apply_supplies(items: Array, frame: int, snap: bool) -> void:
