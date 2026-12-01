@@ -728,10 +728,7 @@ func _can_reach_pickup(actor: RumbleActor, prop: RumblePickup) -> bool:
 
 
 func _pickup_rids(prop: RumblePickup) -> Array[RID]:
-	var result: Array[RID] = [prop.get_rid()]
-	for body: RigidBody3D in prop._bodies.values():
-		result.append(body.get_rid())
-	return result
+	return prop.collision_rids()
 
 
 func _pickup_for(collider: Object) -> RumblePickup:
@@ -799,6 +796,7 @@ func _give_starter(actor: RumbleActor) -> void:
 func _take_hold(actor: RumbleActor, prop: RumblePickup) -> void:
 	_release_hold(actor.actor_id)
 	prop.begin_hold(actor.actor_id, actor.collision_rids())
+	actor._rig.held_pickup = prop
 	held_bodies[actor.actor_id] = prop.pickup_id
 	pickup_returns.erase(prop.pickup_id)
 	actor.set_meta("physical_hold", true)
@@ -818,6 +816,7 @@ func _release_hold(id: int) -> void:
 			drop_expirations[prop.pickup_id] = _now() + 60.0
 	var actor: RumbleActor = actors.get(id)
 	if actor:
+		actor._rig.held_pickup = null
 		actor.set_meta("physical_hold", false)
 		actor.set_weapon("")
 
@@ -833,7 +832,7 @@ func _drive_holds(delta: float) -> void:
 			_release_hold(id)
 			_action_notice(id, "Grip lost. The object was caught on the office.")
 			continue
-		var force := prop.drive_hold(_hold_pose(actor, prop), delta)
+		var force := prop.drive_hold(_hold_pose(actor, prop), delta, actor.velocity)
 		prop.set_component_highlight(prop.remaining_parts[0], charge_starts.has(id))
 		# Equal-direction reaction is limited so a stuck cabinet cannot launch its holder.
 		actor._rig.bodies[0].apply_central_force((-Vector3(force.x, 0.0, force.z) * 0.12).limit_length(180.0))
@@ -1444,3 +1443,5 @@ func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
 		if prop.dynamic_drop:
 			if prop.pickup_id not in drop_ids:
 				_remove_drop(prop.pickup_id)
+	for actor: RumbleActor in actors.values():
+		actor._rig.held_pickup = pickups.get(int(held_bodies.get(actor.actor_id, -1)))

@@ -6,6 +6,7 @@ var bodies: Array[RigidBody3D] = []
 var rest: Array[Vector3] = []
 var targets: Array = []
 var grounded := false
+var held_pickup: RumblePickup
 var stagger := 0.0
 var phase := 0.0
 var jump_lock := 0.0
@@ -84,6 +85,13 @@ func set_authoritative(value: bool) -> void:
 		body.sleeping = false
 
 
+func movement_exclusions() -> Array[RID]:
+	var result := collision_rids()
+	if is_instance_valid(held_pickup):
+		result.append_array(held_pickup.collision_rids())
+	return result
+
+
 func teleport(feet: Vector3, yaw: float) -> void:
 	var facing := Basis(Vector3.UP, yaw)
 	for i: int in bodies.size():
@@ -104,10 +112,11 @@ func step(delta: float, wish: Vector3, yaw: float, jump: bool, motors: bool, bra
 	var pelvis := bodies[0]
 	var space := get_world_3d().direct_space_state
 	var ground_y := -INF
+	var excluded := movement_exclusions()
 	# Forward support anticipates steps, but cannot teleport over walls or gaps.
 	for offset: Vector3 in [Vector3.ZERO, wish.normalized() * 0.42]:
 		var start := pelvis.global_position + offset + Vector3.UP * 0.25
-		var query := PhysicsRayQueryParameters3D.create(start, start + Vector3.DOWN * 1.55, 1 | 4 | 8, collision_rids())
+		var query := PhysicsRayQueryParameters3D.create(start, start + Vector3.DOWN * 1.55, 1 | 4 | 8, excluded)
 		var hit := space.intersect_ray(query)
 		if not hit.is_empty() and Vector3(hit.normal).y > 0.62:
 			ground_y = maxf(ground_y, hit.position.y)

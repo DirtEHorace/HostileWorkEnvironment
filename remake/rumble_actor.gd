@@ -176,7 +176,7 @@ func test_motion(motion: Vector3) -> bool:
 	query.transform = Transform3D(Basis.IDENTITY, global_position + Vector3.UP * 0.86)
 	query.motion = motion
 	query.collision_mask = 1 | 2 | 4 | 8
-	query.exclude = collision_rids()
+	query.exclude = _rig.movement_exclusions()
 	return get_world_3d().direct_space_state.cast_motion(query)[0] < 1.0
 
 

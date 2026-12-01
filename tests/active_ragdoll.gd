@@ -113,6 +113,19 @@ func run() -> void:
 	replica.simulate(1.0 / 60.0, {"move": Vector2.ONE, "jump": true})
 	await frames(20)
 	check(replica.capture_physics()[0][0].is_equal_approx(frozen[0][0]), "client input cannot simulate gameplay")
+	var platform := RumblePickup.new()
+	platform.kind = "keyboard"
+	platform.simulation_enabled = false
+	platform.position = Vector3(0, 4, -55)
+	root.add_child(platform)
+	replica.set_pose(platform.position + Vector3.UP * 0.1, 0, 0)
+	replica._rig.held_pickup = platform
+	await frames(2)
+	check(not replica.is_on_floor(), "own held item cannot provide midair support")
+	replica._rig.held_pickup = null
+	await frames(2)
+	check(replica.is_on_floor(), "released item is valid support again")
+	platform.queue_free()
 	replica.queue_free()
 	actor.queue_free()
 	await process_frame

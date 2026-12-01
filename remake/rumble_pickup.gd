@@ -240,7 +240,14 @@ func end_hold() -> void:
 	set_component_highlight("", false)
 
 
-func drive_hold(target: Transform3D, delta: float) -> Vector3:
+func collision_rids() -> Array[RID]:
+	var result: Array[RID] = [get_rid()]
+	for body: RigidBody3D in _bodies.values():
+		result.append(body.get_rid())
+	return result
+
+
+func drive_hold(target: Transform3D, delta: float, target_velocity := Vector3.ZERO) -> Vector3:
 	if not simulation_enabled or freeze or holder_id == 0 or delta <= 0.0:
 		return Vector3.ZERO
 	sleeping = false
@@ -252,7 +259,7 @@ func drive_hold(target: Transform3D, delta: float) -> Vector3:
 	var assembly_mass := mass
 	for body: RigidBody3D in _bodies.values():
 		assembly_mass += body.mass
-	var force := (assembly_mass * (error * 42.0 - linear_velocity * 13.0 - gravity)).limit_length(HOLD_MAX_FORCE)
+	var force := (assembly_mass * (error * 42.0 + (target_velocity - linear_velocity) * 13.0 - gravity)).limit_length(HOLD_MAX_FORCE)
 	apply_central_force(force)
 	var rotation_error := (target.basis.orthonormalized() * global_basis.orthonormalized().inverse()).get_rotation_quaternion()
 	if rotation_error.w < 0.0:

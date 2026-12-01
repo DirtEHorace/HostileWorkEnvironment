@@ -107,6 +107,12 @@ func _run() -> void:
 		held.drive_hold(hover, 1.0 / 60.0)
 		await ticks(1)
 	check(held.global_position.distance_to(hover.origin) < 0.2, "hold compensates gravity")
+	var sprint := Vector3.RIGHT * RumbleActor.RUN_SPEED
+	for i in range(90):
+		await physics_frame
+		hover.origin += sprint / Engine.physics_ticks_per_second
+		held.drive_hold(hover, 1.0 / Engine.physics_ticks_per_second, sprint)
+	check(absf(held.position.x - hover.origin.x) < 0.4, "chair keeps pace with a sprinting grip")
 	held.end_hold()
 	var client := prop("copier", Vector3(30, 4, 0), false)
 	await ticks(30)
