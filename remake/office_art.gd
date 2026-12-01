@@ -7,12 +7,20 @@ const KEYS := preload("res://assets/office/keys.png")
 const TILES := ["plastic", "wood", "cloth", "brushed", "glaze", "screen", "rubber",
 	"service", "crt", "inventory", "records", "fridge", "coffee", "soap", "fire",
 	"cooler", "phone", "wash", "tag", "terminal", "lcd", "mesh", "speaker",
-	"louvers", "weave", "leaf", "planner", "drawer", "socket", "rings", "dial", "power", "shade"]
+	"louvers", "weave", "leaf", "planner", "drawer", "socket", "rings", "dial", "power", "shade",
+	"powder", "twill", "porcelain", "desk_edge", "chair_plate"]
 static var _pieces := {}
 static var _surfaces := {}
 
 
 static func _stock(kind: String, name: String, material: String, color: Color) -> String:
+	if kind in ["couch", "cushion"] and material == "fabric":
+		return "twill"
+	if material == "ceramic" and kind in ["sink", "toilet"]:
+		return "porcelain"
+	if kind in ["cabinet", "bin", "copier", "extinguisher", "microwave", "fridge"] and name in [
+		"Back", "Side", "Bottom", "Top", "DoorPanel", "PressureTank", "Shoulder", "Rim", "Slat", "Lid"]:
+		return "powder"
 	if name.begins_with("Pedestal") and kind == "desk":
 		return "wood"
 	if name in ["Backrest", "UpholsteredSeat", "UpperLoft", "LowerLoft", "Cushion", "Piping", "Arm"] or kind == "couch" and name == "Back":
@@ -33,24 +41,23 @@ static func _stock(kind: String, name: String, material: String, color: Color) -
 ## Face artwork belongs to the named submesh, never to the assembled object.
 ## Directions: up=top, down=underside, front=-Z, back=+Z.
 const INLAYS := {
-	"chair/SeatPan": ["down", "socket"], "chair/Backrest": ["back", "weave"],
+	"chair/SeatPan": ["down", "chair_plate"], "chair/Backrest": ["back", "weave"],
 	"chair/UpholsteredSeat": ["up", "weave"], "chair/ArmPad": ["down", "socket"],
-	"keyboard/Case": ["down", "service"], "keyboard/KeyWell": ["up", "socket"],
+	"keyboard/KeyWell": ["up", "socket"],
 	"monitor/Glass": ["front", "terminal"],
 	"monitor/RearTube": ["front", "socket"], "monitor/PowerButton": ["front", "power"],
 	"cushion/CareLabel": ["up", "tag"], "cushion/LowerLoft": ["down", "weave"],
 	"extinguisher/InstructionLabel": ["front", "fire"],
 	"copier/PanelDisplay": ["up", "lcd"], "copier/PaperDrawer": ["front", "drawer"],
 	"copier/ScannerLid": ["down", "socket"], "toilet/TankLid": ["down", "wash"],
-	"desk/Panel": ["back", "inventory"],
-	"table/Top": ["down", "inventory"], "cabinet/DoorPanel": ["front", "records"],
+	"desk/EdgeBand": ["front", "desk_edge"],
+	"cabinet/DoorPanel": ["front", "records"],
 	"couch/Frame": ["up", "weave"], "couch/Cushion": ["down", "tag"],
 	"bin/Slat": ["front", "mesh"], "whiteboard/Board": ["front", "planner"],
-	"water_cooler/Vent": ["front", "louvers"], "water_cooler/Body": ["back", "cooler"],
-	"coffee_machine/Reservoir": ["front", "coffee"], "microwave/Window": ["front", "mesh"],
-	"microwave/Timer": ["front", "lcd"], "fridge/DoorPanel": ["front", "fridge"],
+	"water_cooler/Vent": ["front", "louvers"], "microwave/Window": ["front", "mesh"],
+	"microwave/Timer": ["front", "lcd"],
 	"sink/TapDeck": ["down", "wash"], "dispenser/Label": ["front", "soap"],
-	"phone/Base": ["down", "phone"], "phone/Earpiece": ["down", "speaker"],
+	"phone/Earpiece": ["down", "speaker"],
 	"phone/Mouthpiece": ["down", "speaker"], "server_rack/DriveBay": ["front", "louvers"],
 }
 
@@ -85,7 +92,7 @@ static func finish(kind: String, id: String, material: String, d: Dictionary, in
 		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
 		mat.albedo_color = tint
 		mat.vertex_color_use_as_albedo = true
-		mat.roughness = 0.45 if stock in ["glaze", "brushed"] else 0.91
+		mat.roughness = 0.45 if stock in ["glaze", "brushed", "porcelain"] else 0.91
 		mat.metallic = 0.32 if stock == "brushed" else 0.0
 		_surfaces[mat_key] = mat
 	var mesh: ArrayMesh
@@ -158,7 +165,7 @@ static func _drawer(size: Vector3, stock: String, face: Array) -> ArrayMesh:
 ## capped even at mount points. CRT housing narrows toward its rear ventilation end.
 static func _case_mesh(size: Vector3, stock: String, inlay: Array, key_pos: Vector2i, tube: bool) -> ArrayMesh:
 	var h := size * 0.5
-	var soft := stock == "cloth"
+	var soft := stock in ["cloth", "twill"]
 	var bevel := minf(h[h.min_axis_index()] * (0.46 if soft else 0.22), 0.055 if soft else 0.018)
 	var corner := minf(minf(h.x, h.z) * 0.32, bevel * 2.8)
 	var rings: Array = []

@@ -9,10 +9,10 @@ signal settings_changed
 
 const SETTINGS_PATH := "user://session_settings.cfg"
 const DEFAULT_SERVER_ADDRESS := "108.61.215.215"
-const PAPER := Color("f4ecd9")
-const INK := Color("173c43")
-const ORANGE := Color("bb431d")
-const RULE := Color("c9c3af")
+const PAPER := Color("ece7d8")
+const INK := Color("302628")
+const ORANGE := Color("763f48")
+const RULE := Color("b4ac98")
 const CONTROL_DEFAULTS := {
 	"move_forward": ["axis", JOY_AXIS_LEFT_Y, -1.0],
 	"move_back": ["axis", JOY_AXIS_LEFT_Y, 1.0],
@@ -69,6 +69,7 @@ var _resume: Button
 var _leave: Button
 var _lobby_button: Button
 var _back: Button
+var _first_setting: HSlider
 var _status: Label
 var _save_timer: Timer
 var _previous_focus: Control
@@ -398,12 +399,10 @@ func _build_ui() -> void:
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content.add_theme_constant_override("separation", 14)
 	scroll.add_child(content)
-	var title := _label(content, "PERSONNEL SERVICES", 26)
-	title.add_theme_color_override("font_color", ORANGE)
-	_label(content, "Local preferences / session controls", 16)
 	_home = VBoxContainer.new()
 	_home.add_theme_constant_override("separation", 12)
 	content.add_child(_home)
+	_label(_home, "Game menu", 28)
 	_resume = _button(_home, "BACK TO LOBBY", close_menu)
 	_button(_home, "SETTINGS", _show_settings.bind(true))
 	_leave = _button(_home, "LEAVE SESSION", _request_leave)
@@ -413,6 +412,7 @@ func _build_ui() -> void:
 	_settings = VBoxContainer.new()
 	_settings.add_theme_constant_override("separation", 10)
 	content.add_child(_settings)
+	_label(_settings, "Settings", 28)
 	_slider("Mouse sensitivity", "mouse_sensitivity", 0.0001)
 	_slider("Field of view", "fov", 1.0)
 	_slider("Master volume", "master_volume", 0.01)
@@ -466,6 +466,8 @@ func _build_ui() -> void:
 func _slider(caption: String, key: String, step: float) -> void:
 	var value_label := _label(_settings, "", 16)
 	var slider := HSlider.new()
+	if not _first_setting:
+		_first_setting = slider
 	var bounds: Array = NUMERIC_SETTINGS[key]
 	slider.min_value = float(bounds[0])
 	slider.max_value = float(bounds[1])
@@ -517,7 +519,7 @@ func _show_settings(enabled: bool) -> void:
 	_home.visible = not enabled
 	_settings.visible = enabled
 	if enabled:
-		(_settings.get_child(1) as Control).grab_focus()
+		_first_setting.grab_focus()
 	else:
 		_resume.grab_focus()
 

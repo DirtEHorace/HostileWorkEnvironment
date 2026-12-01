@@ -5,6 +5,8 @@ extends Node3D
 const WeaponCatalog = preload("res://remake/weapon_catalog.gd")
 const WALK_SPEED := 5.2
 const RUN_SPEED := 8.2
+const VIEW_LEAD_SECONDS := 0.075
+const MAX_VIEW_LEAD := 0.4
 const ActiveRagdoll = preload("res://remake/active_ragdoll.gd")
 
 var actor_id: int = 0
@@ -43,6 +45,7 @@ var _simulation_explicit := false
 var _rig: ActiveRagdoll
 var _motor_input: Dictionary = {}
 var _camera_position := Vector3.ZERO
+var _view_lead := Vector3.ZERO
 
 var _avatar: Node3D
 var _head: Node3D
@@ -89,12 +92,18 @@ func _ready() -> void:
 		camera.make_current()
 	_view = Node3D.new()
 	camera.add_child(_view)
-	var shirt := _material(Color.from_hsv(fposmod(float(actor_id) * 0.173, 1.0), 0.43, 0.76))
+	var shirt := _shirt_material()
 	var skin := _material(Color(0.82, 0.59, 0.40))
 	for side: float in [-1.0, 1.0]:
-		var sleeve := _rounded(_view, Vector3(0.24 + side * 0.14, -0.36, -0.61), Vector3(0.095, 0.105, 0.40), shirt)
-		sleeve.rotation = Vector3(-0.35, side * 0.18, -side * 0.12)
-		_rounded(_view, Vector3(0.24 + side * 0.13, -0.30, -0.79), Vector3(0.08, 0.085, 0.10), skin)
+		var wrist := Vector3(side*0.23, -0.305, -0.61)
+		var elbow := Vector3(side*0.39, -0.52, -0.16)
+		var axis := (wrist-elbow).normalized()
+		_sleeve(elbow, wrist, 0.084, 0.057, shirt)
+		_sleeve(wrist-axis*0.015, wrist+axis*0.026, 0.061, 0.060, _material(shirt.albedo_color.lightened(0.2)))
+		var palm := wrist + axis*0.066
+		var hand := _rounded(_view, palm, Vector3(0.102,0.082,0.14), skin)
+		hand.rotation.x = 0.22
+		_rounded(_view, palm+Vector3(-side*0.040,0.017,-0.026), Vector3(0.051,0.046,0.077), skin)
 	_view_carry = Node3D.new()
 	_view_carry.position = Vector3(0.24, -0.18, -0.84)
 	_view.add_child(_view_carry)
@@ -115,17 +124,26 @@ func simulate(delta: float, input: Dictionary) -> void:
 		camera.rotation.x = aim_pitch
 	if simulation_enabled:
 		_motor_input = input.duplicate()
+	elif is_local:
+		# Preview horizontal input only. The replicated rig still owns the
+		# head position, vertical motion, hits and interactions on the server.
+		_view_lead = (_wish_velocity(input) * VIEW_LEAD_SECONDS).limit_length(MAX_VIEW_LEAD)
+		if piloting or not motor_enabled or health <= 0.0 or (not _view_lead.is_zero_approx() and test_motion(_view_lead)):
+			_view_lead = Vector3.ZERO
+
+
+func _wish_velocity(input: Dictionary) -> Vector3:
+	var move: Vector2 = input.get("move", Vector2.ZERO)
+	move = move.limit_length()
+	var wish := Basis(Vector3.UP, aim_yaw) * Vector3(move.x, 0, move.y)
+	wish *= RUN_SPEED if bool(input.get("sprint", false)) else WALK_SPEED
+	return wish * 0.45 if bool(input.get("slide", false)) else wish
 
 
 func _physics_process(delta: float) -> void:
 	if simulation_enabled:
-		var move: Vector2 = _motor_input.get("move", Vector2.ZERO)
-		move = move.limit_length()
-		var wish := Basis(Vector3.UP, aim_yaw) * Vector3(move.x, 0, move.y)
-		wish *= RUN_SPEED if bool(_motor_input.get("sprint", false)) else WALK_SPEED
+		var wish := _wish_velocity(_motor_input)
 		var brace := bool(_motor_input.get("slide", false))
-		if brace:
-			wish *= 0.45
 		var jump: bool = _motor_input.get("jump", false)
 		_rig.step(delta, wish, aim_yaw, jump and not _jump_held, not piloting and motor_enabled and health > 0.0 and dead_until <= Time.get_ticks_msec() * 0.001, brace)
 		_jump_held = jump
@@ -177,6 +195,7 @@ func apply_physics(states: Array, snap: bool = false) -> void:
 		_rig.receive(states, snap)
 		if snap:
 			_sync_root()
+			_view_lead = Vector3.ZERO
 			_camera_position = _rig.bodies[2].global_position + Vector3.UP * 0.05
 			camera.global_position = _camera_position
 
@@ -374,7 +393,10 @@ func _process(delta: float) -> void:
 	var shove := action if _action == "shove" else 0.0
 	var countering := counter_until > Time.get_ticks_msec() * 0.001 or (_action == "counter" and _action_left > 0.0)
 	var motion := 0.0 if _reduced_motion else 1.0
-	_camera_position = _camera_position.lerp(_rig.bodies[2].global_position + Vector3.UP * 0.05, 1.0 - exp(-delta * 16.0))
+	var eye := _rig.bodies[2].global_position + Vector3.UP * 0.05
+	if is_local and not simulation_enabled and motor_enabled and health > 0.0:
+		eye += _view_lead
+	_camera_position = _camera_position.lerp(eye, 1.0 - exp(-delta * 16.0))
 	camera.global_position = _camera_position
 	# Feedback never modifies authoritative aim, and settles to the exact aim pose.
 	camera.rotation = Vector3(aim_pitch, 0.0, sin(_impact * 15.0) * _impact * 0.025 * motion)
@@ -431,12 +453,12 @@ func _update_settings() -> void:
 func _build_avatar() -> void:
 	_avatar = Node3D.new()
 	add_child(_avatar)
-	var shirt := _material(Color.from_hsv(fposmod(float(actor_id) * 0.173, 1.0), 0.43, 0.76))
+	var shirt := _shirt_material()
 	var pants := _material(Color(0.10, 0.14, 0.21))
 	var skin := _material(Color(0.82, 0.59, 0.40))
 	var dark := _material(Color(0.035, 0.045, 0.055))
 	var white := _material(Color(0.95, 0.94, 0.84))
-	var accent := _material(Color(1.0, 0.53, 0.19))
+	var accent := _material(Color("78464d"))
 	_rounded(_avatar, Vector3(0, 1.02, 0), Vector3(0.58, 0.62, 0.34), shirt)
 	_rounded(_avatar, Vector3(0, 0.71, 0), Vector3(0.46, 0.19, 0.30), pants)
 	_rounded(_avatar, Vector3(0, 1.05, -0.185), Vector3(0.075, 0.33, 0.035), accent)
@@ -515,6 +537,32 @@ func _bind_physical_art() -> void:
 		shin.position.y = -0.49
 		for child: Node in leg.get_children():
 			child.reparent(_rig.bodies[7 + i * 2 + (1 if child.position.y < -0.3 else 0)], true)
+
+
+func _sleeve(start: Vector3, end: Vector3, lower: float, upper: float, cloth: Material) -> void:
+	var mesh := CylinderMesh.new()
+	mesh.radial_segments = 8
+	mesh.rings = 0
+	mesh.bottom_radius = lower
+	mesh.top_radius = upper
+	mesh.height = start.distance_to(end)
+	var piece := MeshInstance3D.new()
+	piece.mesh = mesh
+	piece.material_override = cloth
+	piece.transform = Transform3D(Basis(Quaternion(Vector3.UP, (end-start).normalized())), (start+end)*0.5)
+	_view.add_child(piece)
+
+
+func _shirt_material() -> StandardMaterial3D:
+	var colors := [Color("8795a5"), Color("b6ada0"), Color("8b7985"), Color("8d9885"),
+		Color("b59a85"), Color("6d7c90"), Color("9c8e71"), Color("818e8b")]
+	var shirt := _material(colors[posmod(actor_id, colors.size())])
+	var region := WeaponCatalog.OfficeArt._region("twill")
+	shirt.albedo_texture = WeaponCatalog.OfficeArt.SURFACES
+	shirt.uv1_scale = Vector3(region.size.x, region.size.y, 1)
+	shirt.uv1_offset = Vector3(region.position.x, region.position.y, 0)
+	shirt.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+	return shirt
 
 
 func _material(color: Color) -> StandardMaterial3D:

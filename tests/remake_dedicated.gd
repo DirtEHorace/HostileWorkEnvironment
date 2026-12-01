@@ -102,7 +102,7 @@ func _run() -> void:
 func server() -> void:
 	await process_frame
 	check(game.dedicated and game.multiplayer.is_server(), "dedicated authority")
-	check(game.actors.is_empty() and game.phase == "waiting" and game.remaining == 0.0, "empty server waits without bots or timer")
+	check(game.actors.is_empty() and game.phase == "setup" and game.round_number == 1, "server starts one round before any joins")
 	check(game.ui == null and game.menu == null, "dedicated skips UI")
 	check_match_rules()
 	physics_checks(true)
@@ -118,6 +118,8 @@ func server() -> void:
 	var stable_roster := ""
 	var chair_motion := false
 	var chair_tilt := false
+	var active_round := -1
+	var rolling := false
 	while Time.get_ticks_msec() < deadline:
 		await physics_frame
 		check(not game.actors.has(1), "actor 1 is never reserved")
@@ -126,9 +128,19 @@ func server() -> void:
 			check(game.pending_peers.is_empty(), "rejected peer removed from pending registrations")
 			rejected_clean = true
 			print("REJECTION CLEAN")
+		if rejected_clean and active_round < 0 and humans().size() == 1 and game.phase == "running":
+			active_round = game.round_number
+			game.actors[humans()[0]].score = 7
+			game.remaining = 90.0
+			game.active_round_play = 120.0
+			game.roof.step(0.0)
+			game.roof.breached.append(0)
+			game.arena.set_breaches(game.roof.breached)
+			print("ACTIVE ROUND")
 		if not full and humans().size() == expected:
 			full = true
 			joined = humans()
+			check(game.round_number == active_round and game.phase == "running" and game.remaining <= 90, "late join preserves running round")
 			stable_roster = roster()
 			check(game.actors.size() == maxi(5, expected), "real clients replace filler bots")
 			check(game.brains.size() == maxi(0, 5 - expected), "replaced bot brains removed")
@@ -152,10 +164,6 @@ func server() -> void:
 				var victim = game.actors[joined[0]]
 				game.phase = "running"
 				game.remaining = 60.0
-				game.active_round_play = 120.0
-				game.roof.step(0.0)
-				game.roof.breached.append(0)
-				game.arena.set_breaches(game.roof.breached)
 				game.roof.health = 0.0
 				victim.reset_at(Vector3(5, 0.1, 9))
 				victim.protected_until = 0.0
@@ -172,11 +180,16 @@ func server() -> void:
 				revived = true
 				check(game.actors[joined[0]].health > 0.0 and game.actors[joined[0]].motor_enabled, "server respawn restores health and motors")
 				print("LIFECYCLE CLEAN")
+			if revived and not rolling and FileAccess.file_exists(release):
+				rolling = true
+				game.remaining = 0.0
+			if rolling and game.phase == "results":
+				game.remaining = 0.0
 		if full and humans().is_empty():
 			check(exercised and revived, "physics lifecycle completed before disconnect")
 			check(chair_motion and chair_tilt, "server selected chair captures velocity and tilted rotation")
 			check(rejected_clean, "wrong-version disconnect observed")
-			check(game.actors.is_empty() and game.brains.is_empty() and game.phase == "waiting" and game.remaining == 0.0, "last departure resets match")
+			check(game.actors.is_empty() and game.brains.is_empty() and game.round_number == active_round + 1 and game.remaining > 0.0, "empty server keeps the shared next round")
 			check(game.pending_peers.is_empty(), "no pending peers after disconnects")
 			for id in joined:
 				check(id in departed, "real peer disconnect observed")
@@ -188,18 +201,19 @@ func server() -> void:
 
 
 func check_match_rules() -> void:
-	game._process(300.0)
-	check(game.round_number == 0 and game.remaining == 0, "empty server does not advance")
+	var before: float = game.remaining
+	game._process(0.25)
+	check(game.remaining == before - 0.25, "clock advances without players")
 	for id in range(2, 8):
 		game._add_human(id, "Employee %d" % id)
 		check(game.actors.size() == maxi(5, id - 1) and game.brains.size() == maxi(0, 6 - id), "balance on each join")
 		if id == 2:
 			game._process(1.0)
-		check(game.phase == "setup" and game.remaining == 4, "joining does not restart setup")
+		check(game.phase == "setup" and game.remaining == before - 1.25, "joining does not restart setup")
 		for actor in game.actors.values():
 			check(game.arena.in_break_room(actor.position), "setup stages every actor")
 	check(game.arena.break_door.visible and game.arena.break_door.collision_layer == 1, "setup door blocks exit")
-	game._process(4.0)
+	game._process(game.remaining)
 	check(game.phase == "running" and game.remaining == game.match_duration - 5.0, "setup consumes regulation time")
 	check(not game.arena.break_door.visible and game.arena.break_door.collision_layer == 0, "round opens exit")
 	var target = game.actors[2]
@@ -212,7 +226,7 @@ func check_match_rules() -> void:
 		game._peer_left(id)
 		var count := id - 2
 		check(game.brains.size() == (maxi(0, 5 - count) if count else 0), "balance on each departure")
-	check(game.actors.is_empty() and game.phase == "waiting" and game.arena.break_door.visible, "reset for next actual network join")
+	check(game.actors.is_empty() and game.phase == "running" and not game.arena.break_door.visible, "empty arena stays in same running round")
 
 
 func bad_version() -> void:
@@ -243,6 +257,13 @@ func client() -> void:
 	if game.connecting or humans().size() != expected:
 		return
 	var id: int = game.multiplayer.get_unique_id()
+	var active_round: int = game.round_number
+	check(game.phase == "running" and game.remaining > 0 and game.remaining <= 90 and game.standings()[0].score == 7, "clients share active clock and existing leader's score")
+	if "--late" in OS.get_cmdline_user_args():
+		check(not game.arena.in_break_room(game.actors[id].position), "late client starts on the arena floor")
+		check(game.roof.door_index >= 0 and game.roof._door.visible, "late client sees the already revealed door")
+		check(not game.arena.exterior_panels[0].visible and game.arena.exterior_panels[0].collision_layer == 0,
+			"late client receives the existing breach")
 	check(id > 1 and game.actors.has(id) and not game.actors.has(1), "own actor exists, no dedicated Player1")
 	check(game.actors.size() == maxi(5, expected), "balanced replicated roster")
 	print("ROSTER " + roster())
@@ -305,5 +326,10 @@ func client() -> void:
 	while not FileAccess.file_exists(release) and Time.get_ticks_msec() < deadline:
 		await physics_frame
 	check(FileAccess.file_exists(release), "all clients finish observation before any disconnect")
+	while game.round_number == active_round and Time.get_ticks_msec() < deadline:
+		await physics_frame
+	check(game.round_number == active_round + 1 and game.phase == "setup", "client enters shared next round")
+	for human in humans():
+		check(game.arena.in_break_room(game.actors[human].position), "connected human staged in break room")
 	game.leave_session()
 	check(game.actors.is_empty() and game.remote_targets.is_empty() and game.snapshot_parts.is_empty(), "client leave clears replicated state")

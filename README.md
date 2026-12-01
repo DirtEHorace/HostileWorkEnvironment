@@ -6,12 +6,13 @@ This is an implemented, playable remake under development, not a final commercia
 
 ### Office furnishing art
 
-The ground-floor **02 / Accounts** workstation is the reference bay for the
-darker office treatment. Compare the [intact bay](docs/office-art/accounts-intact.png)
+Both floors use the ground-floor **02 / Accounts** workstation as their visual reference.
+[Tour the cubicles, conference room, café, washroom, lounge, and Design office](docs/office-art/arena-tour.jpg).
+Compare the [intact reference bay](docs/office-art/accounts-intact.png)
 with [both desk drawers removed](docs/office-art/accounts-dismantled.png) from
 the same player-height camera. Reproduce the pair using `tests/room_capture.gd -- --accounts`.
 
-[View the 23-model catalog](docs/office-art/catalog.png). Each model uses original
+[View the 23-model catalog](docs/office-art/furnishings.png). Each model uses original
 pixel textures and individually capped parts. The same component geometry is
 used on the floor, in hand, and in flight. Collision and removal order come from
 `remake/weapon_catalog.gd`; `remake/office_art.gd` builds the shared render meshes.
@@ -29,7 +30,12 @@ and Pillow. `tools/office_gallery.gd` renders the catalog from the playable mode
 
 ## Run
 
-Select **Join Online Server** to connect to the public server. To join a different dedicated server, use `--join` as shown below.
+Select **Join game** on the [title screen](docs/office-art/title-screen.jpg) to connect to the public server. To join a different dedicated server, use `--join` as shown below.
+
+In a match, the equipment diagram shows the actual pieces still attached. The
+peach-colored piece goes next: [holding the desk](docs/office-art/desk-held.jpg)
+and [after throwing its drawer](docs/office-art/desk-throw.jpg). Hold the standings
+binding (Tab by default) for scores and a reminder of your controls.
 
 Open the project in Godot 4.7.1 and run the project, or launch from the repository root:
 
@@ -44,7 +50,7 @@ godot --path . res://remake/Rumble.tscn -- --join=127.0.0.1 --port=7777
 godot --headless --path . res://remake/Rumble.tscn -- --dedicated-server --port=7777
 ```
 
-A dedicated server accepts up to eight humans and waits empty until the first one joins. Bots fill the roster to five: two humans get three bots; five or more humans get none. When the last human leaves, the round ends immediately and the server waits for a fresh match.
+A dedicated server runs one shared match for up to eight humans. Its clock keeps moving even when nobody is connected. While humans are present, bots fill the roster to five: two humans get three bots; five or more humans get none.
 
 Server and clients must use the same remake build. Allow the selected UDP port through the server firewall and forward it on the router for inbound internet connections. Replace `127.0.0.1` with the server's reachable address when joining from another machine. There is no matchmaking, relay, or automatic NAT traversal. The remake reads `--port` but does not implement the legacy `--bind` argument.
 
@@ -59,7 +65,7 @@ On the host, use `readlink /opt/hwe/current` to see the deployed revision, `jour
 
 ## Play
 
-- The four-minute clock starts with the first human. During the first five seconds, everyone stages in the locked break room. The door then opens onto the main floor. Players inside the break room remain immune to damage; late arrivals spawn on the main floor. After the twelve-second recap, the next match begins.
+- Each four-minute round starts with everyone in the locked break room for five seconds. The door then opens onto the main floor. Players inside the break room remain immune to damage; late arrivals spawn on the main floor with the current score and clock. After the twelve-second recap, everyone stages together again.
 - One KO earns one point. A positive tied lead at time expiry triggers up to thirty seconds of overtime: take the outright lead to win. A remaining tie is a draw.
 - Players are always physical: eleven rigid bodies and ten limited joints form a force-driven active ragdoll. A KO disables its motors for three seconds, then resets the same bodies, not a separate corpse.
 - Every throw detaches the next authored piece at its actual physical source pose with inherited point velocity. Tap or charge for up to 0.9 seconds; either spends exactly one piece. Full-size rigid-body projectiles tumble, bounce, and remain as recoverable, disarmed debris when resting, with a 25-second lifetime.
@@ -69,7 +75,7 @@ On the host, use `readlink /opt/hwe/current` to see the deployed revision, `jour
 
 ### Roof Access
 
-Two minutes after the break room opens, look for a white glowing **Roof Access** door and matching **Helicopter Key** inside. The door can appear on walls, cubicles, floors, ceilings, or stairs. Interact to enter the stairwell. While carrying the key, you can throw it for one 1.5-damage hit and recover it, but can't drop it or grab something else.
+After two minutes of combat with players in the round, look for a white glowing **Roof Access** door and matching **Helicopter Key** inside. The door can appear on walls, cubicles, floors, ceilings, or stairs. Interact to enter the stairwell. While carrying the key, you can throw it for one 1.5-damage hit and recover it, but can't drop it or grab something else.
 
 Bring the key to the locked roof helicopter and interact to board. Aim and attack from its fixed hover to fire missiles that can one-shot opponents and breach exterior walls. Thrown props damage the helicopter; the **Cuck Chair** that appears outside when the door first opens destroys it in one throw. An airborne crash scatters a rotor blade, landing skid, and cowling panel that players can grab and throw. The helicopter stays destroyed until the next round.
 
@@ -138,7 +144,7 @@ Loose furnishings use compound rigid-body collision; toilet lids, fridge doors, 
 
 The limits are 64 flying/debris pieces and 32 runtime pickup assemblies, including held starters and space reserved for roof objectives and crash wreckage. The initial scene has 285 original assemblies plus one physical starter per actor. Ordinary runtime pickups expire only when unheld, sleeping, and past their 60-second deadline. Originals restock only when unavailable, at a clear home pose; blocked returns retry after two seconds. Global restocks skip existing active assemblies rather than repairing them.
 
-Protocol 6 keeps rigid-body simulation, roof objectives, and breaches on the server. Clients interpolate frozen replicas, including orientations, with replicated velocities, sleep, and articulated-body state. Local aim is immediate, but movement waits for server state. Full compressed snapshots target 20 Hz, bounded to 262144 decoded bytes and 64 fragments of 960 bytes, following a reliable initial baseline. Each frame is all-or-nothing; bandwidth, loss, jitter, and WAN behavior still need testing.
+Protocol 6 keeps rigid-body simulation, roof objectives, and breaches on the server. Clients interpolate frozen replicas, including orientations, with replicated velocities, sleep, and articulated-body state. Local aim is immediate and the camera previews movement; the server decides movement, collisions, and hits. Full compressed snapshots target 20 Hz, bounded to 262144 decoded bytes and 64 fragments of 960 bytes, following a reliable initial baseline. Each frame is all-or-nothing; bandwidth, loss, jitter, and WAN behavior still need testing.
 
 Active-ragdoll balance/locomotion, furniture mass and joint tuning, and fast rotating/thin-body CCD and contact-query edge cases remain risks. There is no rollback, lag compensation, replay, progression, matchmaking, or relay. Bot skill is randomized, not user-selected.
 

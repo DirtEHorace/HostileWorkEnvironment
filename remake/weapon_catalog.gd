@@ -10,11 +10,11 @@ const KINDS := ["chair", "keyboard", "monitor", "cushion", "extinguisher", "copi
 const OBJECTIVE_ITEMS := ["helicopter_key", "cuck_chair"]
 const OBJECTIVE_GLOW := Color.WHITE
 const OBJECTIVE_GLOW_ENERGY := 3.5
-const DARK := Color("273438")
+const DARK := Color("323330")
 const STEEL := Color("7e9294")
-const PAPER := Color("f4efdb")
-const AMBER := Color("e8ad50")
-const GLASS := Color("214e56")
+const PAPER := Color("dad6c9")
+const AMBER := Color("be9459")
+const GLASS := Color("425154")
 const OfficeArt = preload("res://remake/office_art.gd")
 static var _recipes: Dictionary = {}
 static var _meshes: Dictionary = {}
@@ -125,7 +125,7 @@ static func _physics_component(kind: String, id: String) -> Array[Dictionary]:
 		"DarkInterior", "Water", "DriveBay", "ActivityLED", "EdgeBand", "Piping", "Soil",
 		"ShadeInterior", "Switch", "Bullet", "ActionItem", "TapRecess", "Vent", "WaterLevel",
 		"Window", "Timer", "Button", "Interior", "Drain", "Label", "CrossHorizontal", "CrossVertical",
-		"MessageLED", "CordCoil"]
+		"MessageLED", "CordCoil", "DrawerRunner"]
 	for descriptor in geometry:
 		if descriptor.name in ignored:
 			continue
@@ -433,7 +433,7 @@ static func _build_recipe(kind: String) -> Dictionary:
 			parts.append(_part("tube", "CRT Tube Housing", "glass", 9.0, body))
 		"cushion":
 			title = "Mandatory Comfort"
-			paint = Color("ce7850")
+			paint = Color("7d6765")
 			material = "fabric"
 			var piping: Array = []
 			for side in [-1.0, 1.0]:
@@ -449,7 +449,7 @@ static func _build_recipe(kind: String) -> Dictionary:
 			parts.append(_part("lower_loft", "Lower Cushion", "fabric", 0.5, [_b("LowerLoft", Vector3(0, 0.055, 0), Vector3(0.54, 0.11, 0.46), paint)]))
 		"extinguisher":
 			title = "Incident Response"
-			paint = Color("b93e39")
+			paint = Color("943f36")
 			material = "metal"
 			var hose: Array = []
 			var points := [Vector3(0, 0.67, 0.03), Vector3(0.15, 0.64, 0.03), Vector3(0.20, 0.49, 0.03), Vector3(0.20, 0.23, 0.03), Vector3(0.15, 0.19, 0.03)]
@@ -473,7 +473,7 @@ static func _build_recipe(kind: String) -> Dictionary:
 			parts.append(_part("tank", "Pressurized Tank", "metal", 6.0, tank, "rocket"))
 		"copier":
 			title = "Bureaucracy XL"
-			paint = Color("a4b5b0")
+			paint = Color("a8a597")
 			var lid := [_b("ScannerLid", Vector3(-0.04, 0.89, 0.02), Vector3(0.68, 0.06, 0.62), PAPER),
 				_b("Feeder", Vector3(-0.08, 0.955, 0.10), Vector3(0.43, 0.07, 0.32), paint)]
 			for i in range(4):
@@ -518,7 +518,7 @@ static func _build_recipe(kind: String) -> Dictionary:
 		"desk", "table":
 			var desk := kind == "desk"
 			title = "Deadline Desk" if desk else "Consensus Table"
-			paint = Color("864a32") if desk else Color("b58c60")
+			paint = Color("864a32") if desk else Color("74503b")
 			material = "wood"
 			var width := 1.50 if desk else 2.10
 			var depth := 0.75 if desk else 1.0
@@ -530,6 +530,8 @@ static func _build_recipe(kind: String) -> Dictionary:
 				var carcass := [_b("Panel", Vector3(0, 0.47, 0.29), Vector3(1.30, 0.40, 0.035), paint)]
 				for dx in [0.252, 0.708]:
 					carcass.append(_b("PedestalSide", Vector3(dx, 0.39, -0.035), Vector3(0.030, 0.66, 0.63), paint.darkened(0.16)))
+					for h in [0.38, 0.57]:
+						carcass.append(_b("DrawerRunner", Vector3(dx+signf(0.48-dx)*0.019,h,-0.035),Vector3(0.009,0.018,0.53), STEEL))
 				carcass.append(_b("PedestalFloor", Vector3(0.48, 0.08, -0.035), Vector3(0.45, 0.04, 0.63), paint.darkened(0.28)))
 				parts.append(_part("modesty_panel", "Desk Carcass", "wood", 4.0, carcass))
 			var supports := _legs(width - 0.18, depth - 0.18, 0.71, 0.055, STEEL)
@@ -543,7 +545,7 @@ static func _build_recipe(kind: String) -> Dictionary:
 			var fridge := kind == "fridge"
 			var server := kind == "server_rack"
 			title = "Breakroom Cold Storage" if fridge else ("Uptime Liability" if server else "Records Cabinet")
-			paint = Color("d4d7c9") if fridge else (DARK if server else Color("a4b5b0"))
+			paint = Color("bebbaa") if fridge else (DARK if server else Color("838578"))
 			material = "metal"
 			var width := 0.72 if fridge else 0.80
 			var depth := 0.72 if fridge else 0.65
@@ -569,12 +571,12 @@ static func _build_recipe(kind: String) -> Dictionary:
 			parts.append(_part("body", "Rack Frame" if server else "Storage Body", "metal", 25.0, _shell(Vector3(0, height / 2, 0), Vector3(width, height, depth), paint)))
 		"couch":
 			title = "Performance Lounge"
-			paint = Color("ce7850")
+			paint = Color("695761")
 			material = "fabric"
 			for i in range(3):
 				parts.append(_part("cushion_%d" % i, "Seat Cushion", "fabric", 1.8, [
 					_b("Cushion", Vector3((i - 1) * 0.52, 0.43, -0.04), Vector3(0.50, 0.18, 0.57), paint),
-					_b("Piping", Vector3((i - 1) * 0.52, 0.43, -0.331), Vector3(0.49, 0.018, 0.012), PAPER)]))
+					_b("Piping", Vector3((i - 1) * 0.52, 0.43, -0.331), Vector3(0.49, 0.018, 0.012), paint.darkened(0.2))]))
 			for side in [-1.0, 1.0]:
 				parts.append(_part("left_arm" if side < 0 else "right_arm", "Sofa Arm", "fabric", 4.0, [_b("Arm", Vector3(side * 0.88, 0.47, 0), Vector3(0.22, 0.46, 0.80), paint)]))
 			parts.append(_part("back", "Sofa Back", "fabric", 9.0, [_b("Back", Vector3(0, 0.65, 0.32), Vector3(1.55, 0.52, 0.20), paint)]))
@@ -583,7 +585,7 @@ static func _build_recipe(kind: String) -> Dictionary:
 			parts.append(_part("frame", "Sofa Frame and Feet", "wood", 16.0, body))
 		"plant":
 			title = "Growth Initiative"
-			paint = Color("648662")
+			paint = Color("616e4f")
 			material = "wood"
 			for i in range(3):
 				var angle := i * TAU / 3.0
@@ -598,7 +600,7 @@ static func _build_recipe(kind: String) -> Dictionary:
 				_torus("PotRim", Vector3(0, 0.32, 0), Vector3(0.44, 0.055, 0.44), Color("b57856"))]))
 		"bin":
 			title = "Suggestion Box"
-			paint = Color("648682")
+			paint = Color("72766a")
 			material = "metal"
 			parts.append(_part("lid", "Bin Lid", "metal", 1.0, [
 				_c("Lid", Vector3(0, 0.57, 0), 0.235, 0.035, paint),
@@ -612,7 +614,7 @@ static func _build_recipe(kind: String) -> Dictionary:
 			parts.append(_part("basket", "Waste Basket", "metal", 2.5, body))
 		"lamp":
 			title = "Overtime Light"
-			paint = Color("dfcfa9")
+			paint = Color("b2a386")
 			material = "metal"
 			parts.append(_part("shade", "Lamp Shade", "metal", 0.7, [
 				_c("Shade", Vector3(0, 1.35, 0), 0.28, 0.30, paint, 0.12),
@@ -647,8 +649,8 @@ static func _build_recipe(kind: String) -> Dictionary:
 			title = "Office Gossip"
 			paint = Color("bbbba9")
 			parts.append(_part("bottle", "Water Bottle", "plastic", 10.0, [
-				_c("Bottle", Vector3(0, 1.18, 0), 0.20, 0.39, Color("58a5aa")),
-				_c("Shoulder", Vector3(0, 0.955, 0), 0.065, 0.06, Color("58a5aa"), 0.20),
+				_c("Bottle", Vector3(0, 1.18, 0), 0.20, 0.39, Color("647c91")),
+				_c("Shoulder", Vector3(0, 0.955, 0), 0.065, 0.06, Color("647c91"), 0.20),
 				_c("Neck", Vector3(0, 0.90, 0), 0.065, 0.05, GLASS)]))
 			for i in range(2):
 				parts.append(_part("tap_%d" % i, "Water Tap", "plastic", 0.15, [
@@ -660,7 +662,7 @@ static func _build_recipe(kind: String) -> Dictionary:
 				_b("Vent", Vector3(0, 0.22, -0.22), Vector3(0.30, 0.16, 0.012), STEEL)]))
 		"coffee_machine":
 			title = "Productivity Drip"
-			paint = Color("b93e39")
+			paint = Color("6b5347")
 			parts.append(_part("carafe", "Coffee Carafe", "glass", 1.0, [
 				_c("Coffee", Vector3(-0.04, 0.17, -0.045), 0.10, 0.18, GLASS),
 				_c("Lid", Vector3(-0.04, 0.275, -0.045), 0.105, 0.03, DARK),
@@ -725,7 +727,7 @@ static func _build_recipe(kind: String) -> Dictionary:
 				_b("CrossVertical", Vector3(0, 0.17, -0.080), Vector3(0.022, 0.08, 0.004), Color("367c80"))]))
 		"phone":
 			title = "Unscheduled Call"
-			paint = Color("dfcfa9")
+			paint = Color("aba79b")
 			parts.append(_part("handset", "Telephone Handset", "plastic", 0.4, [
 				_b("Grip", Vector3(0, 0.155, 0.055), Vector3(0.27, 0.045, 0.055), DARK),
 				_b("Earpiece", Vector3(-0.14, 0.135, 0.055), Vector3(0.075, 0.065, 0.095), DARK),

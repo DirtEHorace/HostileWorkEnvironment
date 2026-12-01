@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="684" height="206" viewBox="0 0 684 206">
+  <title>Hostile Work Environment</title>
+  <!-- Two lines of narrow, individually drawn sign lettering. -->
+  <defs>
+    <path id="h" d="M4 0v44m0-23h17M21 0v44"/>
+    <path id="o" d="M5 4l3-2h10l4 4v32l-4 4H8l-4-4V5z"/>
+    <path id="s" d="M22 5l-4-3H8L4 6v11l16 10v11l-4 4H7l-4-3"/>
+    <path id="t" d="M1 3h24M13 3v41"/>
+    <path id="i" d="M5 0v44"/>
+    <path id="l" d="M4 0v41h17"/>
+    <path id="e" d="M23 3H4v38h19M4 21h15"/>
+    <path id="w" d="M3 0l4 43h4l5-23 4 23h4l5-43"/>
+    <path id="r" d="M4 44V3h13l5 4v11l-5 5H5m9 0 10 20"/>
+    <path id="k" d="M4 0v44m18-43L5 23l18 20"/>
+    <path id="n" d="M4 44V1l17 41V0"/>
+    <path id="v" d="M2 0l10 43h3L25 0"/>
+    <path id="m" d="M4 44V1l12 24L27 1v43"/>
+  </defs>
+  <g fill="none" stroke="#f1eada" stroke-width="5.8" stroke-linejoin="bevel">
+    <g transform="translate(9 4) scale(2.42 2.12) skewX(-3)">
+      <use xlink:href="#h"/><use xlink:href="#o" x="29"/><use xlink:href="#s" x="58"/>
+      <use xlink:href="#t" x="86"/><use xlink:href="#i" x="116"/><use xlink:href="#l" x="131"/>
+      <use xlink:href="#e" x="157"/>
+    </g>
+    <g transform="translate(465 32) rotate(-4) scale(1.54 1.45)" stroke="#e3a482">
+      <use xlink:href="#w"/><use xlink:href="#o" x="35"/><use xlink:href="#r" x="64"/><use xlink:href="#k" x="94"/>
+    </g>
+    <g transform="translate(7 112) scale(2.2 1.97) skewX(-3)">
+      <use xlink:href="#e"/><use xlink:href="#n" x="28"/><use xlink:href="#v" x="57"/>
+      <use xlink:href="#i" x="88"/><use xlink:href="#r" x="102"/><use xlink:href="#o" x="131"/>
+      <use xlink:href="#n" x="160"/><use xlink:href="#m" x="189"/><use xlink:href="#e" x="223"/>
+      <use xlink:href="#n" x="251"/><use xlink:href="#t" x="279"/>
+    </g>
+  </g>
+</svg>

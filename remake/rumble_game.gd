@@ -37,6 +37,7 @@ var menu: SessionMenu
 var audio: GameAudio
 var effects: RumbleEffects
 var lobby_camera: Camera3D
+var lobby_caster: Node3D
 var phase := "lobby":
 	set(value):
 		if phase == value:
@@ -113,11 +114,23 @@ func _ready() -> void:
 		arena.track_pickup(prop)
 	pickup_serial = arena.pickup_spawns.size()
 	lobby_camera = Camera3D.new()
-	lobby_camera.position = Vector3(-7.5, 2.6, 15.5)
+	lobby_camera.position = Vector3(-7.8, 1.32, -12.65)
+	lobby_camera.fov = 47
 	add_child(lobby_camera)
-	lobby_camera.look_at(Vector3(1.0, 1.2, 8.0))
+	lobby_camera.look_at(Vector3(-6.88, 0.77, -15.14))
 	lobby_camera.make_current()
 	if not dedicated:
+		# Silent title vignette: an orphaned caster rocks on the carpet. The
+		# mesh belongs to the lobby only and never becomes networked debris.
+		var base := Catalog.make_component_model("chair", "base", false)
+		var wheel := base.get_node("Caster") as MeshInstance3D
+		base.remove_child(wheel)
+		base.free()
+		lobby_caster = Node3D.new()
+		add_child(lobby_caster)
+		lobby_caster.position = Vector3(-7.03, 0.073, -14.18)
+		lobby_caster.add_child(wheel)
+		wheel.position = Vector3.ZERO
 		ui = Interface.new()
 		add_child(ui)
 		menu = preload("res://scripts/ui/session_menu.gd").new()
@@ -129,7 +142,7 @@ func _ready() -> void:
 		ui.join_requested.connect(join_game)
 		ui.leave_requested.connect(leave_session)
 		ui.settings_requested.connect(menu.open_menu.bind(true))
-		ui.show_lobby("A promotion is not guaranteed. Property damage is.")
+		ui.show_lobby()
 	multiplayer.peer_connected.connect(_peer_connected)
 	multiplayer.peer_disconnected.connect(_peer_left)
 	multiplayer.connected_to_server.connect(func() -> void: register_employee.rpc_id(1, PROTOCOL, _nickname()))
@@ -186,7 +199,7 @@ func _start_dedicated_server() -> void:
 		get_tree().quit(1)
 		return
 	multiplayer.multiplayer_peer = peer
-	phase = "waiting"
+	_begin_round()
 	print("Dedicated server ready on UDP %d" % listen_port)
 
 
@@ -205,7 +218,7 @@ func join_game(address: String = SessionMenu.DEFAULT_SERVER_ADDRESS) -> void:
 	ui.set_connecting(true)
 
 
-func leave_session(message: String = "Clocked out. Ready for another round?") -> void:
+func leave_session(message: String = "") -> void:
 	roof.reset()
 	for id: int in held_bodies.keys():
 		_release_hold(id)
@@ -239,6 +252,8 @@ func leave_session(message: String = "Clocked out. Ready for another round?") ->
 	audio.set_ambience(false)
 	audio.stop_all()
 	lobby_camera.make_current()
+	if lobby_caster:
+		lobby_caster.show()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	if menu:
 		menu.set_match_active(false)
@@ -256,6 +271,7 @@ func _enter_match() -> void:
 	if dedicated:
 		return
 	ui.show_match()
+	lobby_caster.hide()
 	menu.set_match_active(true)
 	if DisplayServer.get_name() != "headless" and not menu.is_open:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -301,11 +317,8 @@ func _peer_left(id: int) -> void:
 
 
 func _add_human(id: int, nickname: String) -> void:
-	var first := phase == "waiting"
 	_spawn_actor(id, nickname, false)
 	_balance_roster()
-	if first:
-		_begin_round()
 
 
 func _balance_roster() -> void:
@@ -320,10 +333,6 @@ func _balance_roster() -> void:
 			_remove_actor(id)
 		elif index < needed and not actors.has(id):
 			_spawn_actor(id, BOT_NAMES[index], true)
-	if humans == 0:
-		phase = "waiting"
-		remaining = 0.0
-		_reset_round_world()
 
 
 func _remove_actor(id: int) -> void:
@@ -352,7 +361,7 @@ func _spawn_actor(id: int, nickname: String, bot: bool) -> RumbleActor:
 	actors[id] = actor
 	actor.reset_at(_safe_spawn(id))
 	actor.protected_until = _now() + 2.0
-	if multiplayer.is_server() and phase not in ["lobby", "waiting"]:
+	if multiplayer.is_server() and phase != "lobby":
 		_give_starter(actor)
 	if bot:
 		brains[id] = Bot.new()
@@ -537,7 +546,7 @@ func input_command(command: Dictionary) -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if phase in ["lobby", "waiting"]:
+	if phase == "lobby":
 		return
 	var local_id := multiplayer.get_unique_id()
 	var input := {"move": Vector2.ZERO, "yaw": local_yaw, "pitch": local_pitch}
@@ -589,8 +598,8 @@ func _physics_process(delta: float) -> void:
 			if not multiplayer.get_peers().is_empty():
 				_send_snapshot()
 	else:
-		if actors.has(local_id) and phase != "results":
-			actors[local_id].simulate(delta, input)
+		if actors.has(local_id):
+			actors[local_id].simulate(delta, {} if phase == "results" else input)
 		input_clock += delta
 		if input_clock >= 1.0 / 30.0:
 			input_clock = 0.0
@@ -1145,15 +1154,15 @@ func _process(delta: float) -> void:
 	if connecting and _now() > connection_deadline:
 		leave_session("Connection timed out. Please try again.")
 	if phase == "lobby":
+		if lobby_caster and menu and not menu.reduced_motion:
+			lobby_caster.rotation.y = sin(Time.get_ticks_msec()*0.0013)*0.32
 		return
 	if multiplayer.is_server():
 		for id: int in pending_peers.keys():
 			if _now() > float(pending_peers[id]):
 				pending_peers.erase(id)
 				(multiplayer.multiplayer_peer as ENetMultiplayerPeer).disconnect_peer(id)
-		if phase == "waiting":
-			return
-		if phase in ["running", "overtime"]:
+		if phase in ["running", "overtime"] and not actors.is_empty():
 			active_round_play += delta
 		remaining -= delta
 		if remaining <= 0.0:
@@ -1295,7 +1304,14 @@ func _update_local_ui(delta: float) -> void:
 	elif phase == "overtime":
 		event = "OVERTIME / TAKE THE OUTRIGHT LEAD"
 	var next_part := str(Catalog.component(actor.weapon_kind, actor.remaining_parts[0]).title) if not actor.remaining_parts.is_empty() else ""
-	ui.update_hud({"health": actor.health, "score": actor.score, "time": clock, "phase": phase, "room": arena.room_name(actor.position), "weapon": Catalog.spec(actor.weapon_kind).title if not actor.weapon_kind.is_empty() else "EMPTY HANDED", "ammo": actor.ammo, "next_part": next_part, "charge": charge, "counter_ready": _now() >= float(counter_ready.get(actor.actor_id, 0.0)), "protected": actor.protected_until > _now() or arena.in_break_room(actor.position), "brace": _input_active() and Input.is_action_pressed("slide"), "prompt": prompt, "event": event, "alive": actor.health > 0.0})
+	ui.update_hud({"kind": actor.weapon_kind, "parts": actor.remaining_parts,
+		"health": actor.health, "score": actor.score, "time": clock, "phase": phase, "room": arena.room_name(actor.position), "weapon": actor.weapon_kind.replace("_", " ") if not actor.weapon_kind.is_empty() else "Bare hands", "ammo": actor.ammo, "next_part": next_part, "charge": charge, "counter_ready": _now() >= float(counter_ready.get(actor.actor_id, 0.0)), "protected": actor.protected_until > _now() or arena.in_break_room(actor.position), "brace": _input_active() and Input.is_action_pressed("slide"), "prompt": prompt, "event": event, "alive": actor.health > 0.0})
+	if not roof_action.is_empty():
+		ui.place_prompt(get_viewport().get_visible_rect().size * Vector2(0.5, 0.6))
+	elif hovered_piece or hovered:
+		var target := hovered_piece.global_position if hovered_piece else hovered.interaction_point()
+		if not actor.camera.is_position_behind(target):
+			ui.place_prompt(actor.camera.unproject_position(target))
 	ui.set_scoreboard(standings(), Input.is_action_pressed("scoreboard") and not menu.is_open)
 	var speed := Vector2(actor.velocity.x, actor.velocity.z).length()
 	if speed > 1.0 and actor.is_on_floor() and actor.health > 0.0:
