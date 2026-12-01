@@ -55,6 +55,16 @@ func _run() -> void:
 		var angle := [Vector3(-7.75, 1.62, -12.35), Vector3(-6.36, 0.82, -15.07)]
 		views = {"accounts-intact": angle, "accounts-dismantled": angle}
 		camera.fov = 55
+	if "--grounds" in OS.get_cmdline_user_args():
+		var roof := preload("res://remake/roof_access.gd").new()
+		roof.arena = arena
+		world.add_child(roof)
+		camera.fov = 63
+		views = {
+			"reception-out": [Vector3(9.2,-1.1,25.9),Vector3(9.8,-1.4,31.5)],
+			"courtyard": [Vector3(-1.4,-1.08,39.7),Vector3(7.8,-0.65,27.3)],
+			"helipad": [Vector3(-12.8,8.78,-3.9),Vector3(-19,8.05,2)],
+		}
 	if "--departments" in OS.get_cmdline_user_args():
 		views.clear()
 		var titles := ["strategy", "design", "sales", "synergy"]

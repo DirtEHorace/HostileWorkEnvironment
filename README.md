@@ -65,11 +65,11 @@ On the host, use `readlink /opt/hwe/current` to see the deployed revision, `jour
 
 ## Play
 
-- Each four-minute round starts with everyone in the locked break room for five seconds. The door then opens onto the main floor. Players inside the break room remain immune to damage; late arrivals spawn on the main floor with the current score and clock. After the twelve-second recap, everyone stages together again.
+- Each four-minute round starts with everyone in the locked break room for 30 seconds. The door then opens onto the main floor. Players inside the break room remain immune to damage; late arrivals spawn on the main floor with the current score and clock. After the twelve-second recap, everyone stages together again.
 - One KO earns one point. A positive tied lead at time expiry triggers up to thirty seconds of overtime: take the outright lead to win. A remaining tie is a draw.
 - Players are always physical: eleven rigid bodies and ten limited joints form a force-driven active ragdoll. A KO disables its motors for three seconds, then resets the same bodies, not a separate corpse.
 - Every throw detaches the next authored piece at its actual physical source pose with inherited point velocity. Tap or charge for up to 0.9 seconds; either spends exactly one piece. Full-size rigid-body projectiles tumble, bounce, and remain as recoverable, disarmed debris when resting, with a 25-second lifetime.
-- Grab office furnishings and landscaping from 285 authored assemblies. All start under live gravity and can sleep. A force-limited spring and angular PD motor hold the actual world body, not a scaled substitute; dropping releases it in place, and swapping releases the old assembly before holding the validated target.
+- Grab office furnishings and landscaping from 285 authored assemblies. Held items follow your grip without momentum and stop at obstacles. Dropping releases the same object in place under gravity; swapping releases it before taking the new item.
 - Counter incoming pieces or shove nearby rivals. Physically heavy pieces can be braced against rather than reflected, regardless of charge.
 - Scoreboards show score, deaths, and successful counters. Supplies replenish during the match.
 

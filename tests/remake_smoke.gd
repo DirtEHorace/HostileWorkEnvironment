@@ -260,5 +260,6 @@ func network_client() -> void:
 
 func bots() -> void:
 	preload("res://tests/match_fixture.gd").stage(game)
+	game.remaining = 5.0
 	await wait_real(17.0)
 	check(game.actors.size() == 5 and game.projectile_serial >= 5, "filler bots leave setup and engage")

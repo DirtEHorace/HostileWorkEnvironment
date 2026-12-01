@@ -396,7 +396,8 @@ func _process(delta: float) -> void:
 	var eye := _rig.bodies[2].global_position + Vector3.UP * 0.05
 	if is_local and not simulation_enabled and motor_enabled and health > 0.0:
 		eye += _view_lead
-	_camera_position = _camera_position.lerp(eye, 1.0 - exp(-delta * 16.0))
+	# A replica's head has already been smoothed against network updates.
+	_camera_position = eye if not simulation_enabled else _camera_position.lerp(eye, 1.0 - exp(-delta * 16.0))
 	camera.global_position = _camera_position
 	# Feedback never modifies authoritative aim, and settles to the exact aim pose.
 	camera.rotation = Vector3(aim_pitch, 0.0, sin(_impact * 15.0) * _impact * 0.025 * motion)

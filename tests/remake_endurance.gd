@@ -44,7 +44,7 @@ func _run() -> void:
 		push_error("ENDURANCE: game script failed to compile")
 		quit(1)
 		return
-	game.match_duration = 20.0
+	game.match_duration = game.SETUP_SECONDS + 15.0
 	preload("res://tests/match_fixture.gd").stage(game)
 	# Exercise the full eight-rig simulation budget.
 	for index in range(4, 7):
@@ -74,6 +74,8 @@ func _run() -> void:
 	var previous_phase: String = game.phase
 	while Time.get_ticks_msec() * 0.001 - started < MAX_SECONDS and restarts < 3:
 		await process_frame
+		if game.phase == "setup":
+			game.remaining = minf(game.remaining, 5.0)
 		var elapsed := Time.get_ticks_msec() * 0.001 - started
 		var new_round: bool = game.round_number != previous_round
 		if new_round:

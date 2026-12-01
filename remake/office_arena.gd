@@ -24,6 +24,7 @@ const TILE_FLOOR: Color = Color("92938a")
 const TILE_WALL: Color = Color("bdbbb0")
 const CEILING := Color("b9b5a9")
 const Catalog = preload("res://remake/weapon_catalog.gd")
+const Yard = preload("res://remake/grounds_finishes.gd")
 # Unique batch keys for the finishes in the ground-floor Accounts bay.
 const BAY_CARPET := Color("#756969")
 const BAY_PAPER := Color("#704248")
@@ -116,6 +117,8 @@ func _flush_art() -> void:
 		var mesh: BoxMesh = BoxMesh.new()
 		mesh.size = Vector3.ONE
 		mesh.material = material
+		if color in Yard.MAPS:
+			mesh.material = Yard.material(color, true)
 		if color in BAY_FINISHES:
 			# World-space UVs keep fibres and wallpaper at the same scale on
 			# differently sized instances in this MultiMesh batch.
@@ -276,6 +279,7 @@ func _build_shell() -> void:
 	for segment in [Vector3(-18.75, 12.5, 0), Vector3(0, 19, 0), Vector3(18.75, 12.5, 0)]:
 		_box(Vector3(segment.x, 3.48, 12.25), Vector3(segment.y, 0.24, 8.5), FLOOR, true)
 	_box(Vector3(0, ROOF_Y - 0.09, 0), Vector3(50, 0.18, 36), CEILING, true)
+	_box(Vector3(0, ROOF_Y + 0.004, 0), Vector3(50, 0.008, 36), Yard.FELT)
 	for y in [0.0, SECOND_FLOOR_Y]:
 		_facade(Vector3(-25, y, -18), Vector3(25, y, -18))
 		if y == 0.0:
@@ -319,15 +323,39 @@ func _facade(a: Vector3, b: Vector3) -> void:
 		collision.shape = shape
 		collision.position.y = 1.8
 		panel.add_child(collision)
-		for section in [[1.8, size, CREAM], [0.52, Vector3(size.x + 0.02, 1.04, size.z + 0.02), PETROL],
+		for section in [[1.8, size, BAY_PAPER], [0.52, Vector3(size.x + 0.02, 1.04, size.z + 0.02), BAY_WOOD],
 				[1.07, Vector3(size.x + 0.035, 0.06, size.z + 0.035), WOOD]]:
 			var part := MeshInstance3D.new()
 			var mesh := BoxMesh.new()
 			mesh.size = section[1]
 			mesh.material = _plain_material(section[2])
+			if section[2] in BAY_FINISHES:
+				mesh.material.albedo_color = Color.WHITE
+				mesh.material.albedo_texture = BAY_FINISHES[section[2]]
+				mesh.material.uv1_triplanar = true
+				mesh.material.uv1_world_triplanar = true
+				mesh.material.uv1_scale = Vector3.ONE * 1.8
 			part.mesh = mesh
 			part.position.y = section[0]
 			panel.add_child(part)
+		# Exterior skin is owned by this breachable panel, not the static batch.
+		var outward := Vector3(signf(a.x),0,0) if size.x < size.z else Vector3(0,0,signf(a.z))
+		var run := Vector3(outward.z,0,outward.x).abs()
+		var span := maxf(size.x, size.z)
+		_facade_trim(panel, outward*0.12+Vector3.UP*1.8, run*(span-0.035)+outward.abs()*0.035+Vector3.UP*3.55, Yard.CAST)
+		_facade_trim(panel, outward*0.15+Vector3.UP*2.17, run*(span*0.81)+outward.abs()*0.04+Vector3.UP*1.34, INK)
+		for side in [-1,1]:
+			_facade_trim(panel, outward*0.18+run*span*0.194*side+Vector3.UP*2.19, run*(span*0.37)+outward.abs()*0.018+Vector3.UP*1.18, Yard.GLASS)
+
+
+func _facade_trim(panel: Node3D, at: Vector3, size: Vector3, finish: Color) -> void:
+	var shape := BoxMesh.new()
+	shape.size = size
+	shape.material = Yard.material(finish, true)
+	var art := MeshInstance3D.new()
+	art.mesh = shape
+	art.position = at
+	panel.add_child(art)
 
 
 func set_breaches(breached: PackedInt32Array) -> void:
@@ -340,23 +368,48 @@ func set_breaches(breached: PackedInt32Array) -> void:
 
 func _build_grounds() -> void:
 	var y := GROUNDS_Y
-	_box(Vector3(0, y - 0.2, 0), Vector3(86, 0.4, 88), Color("79906c"), true)
+	_box(Vector3(0, y - 0.2, 0), Vector3(86, 0.4, 88), Yard.LAWN, true)
+	for slab in range(6):
+		_box(Vector3(10.25, y+0.009, 30.9+slab*1.8), Vector3(3.88,0.018,1.77), Yard.CAST)
+	for slab in range(4):
+		_box(Vector3(8.1-slab*1.7, y+0.009, 32.65), Vector3(1.67,0.018,1.65), Yard.CAST)
+	# Distant office park silhouettes are visual only.
+	for side in [-1,1]:
+		for i in range(8):
+			var x := -118.0+i*32
+			var h: float = 6.5+((i*7+side+8)%13)
+			var z: float = side*(93.0+(i%3)*10)
+			var width := 15.0+(i%4)*2
+			_box(Vector3(x,y+h/2,z),Vector3(width,h,12),Color("82847c"))
+			for floor_index in range(1,int(h/3.0)):
+				_box(Vector3(x,y+floor_index*3,z-side*6.03),Vector3(width-1.3,0.77,0.06),Color("666f6c"))
+			_box(Vector3(z,y+h/2,x),Vector3(12,h,width),Color("929087"))
 	for side in [-1.0, 1.0]:
 		_box(Vector3(25 * side, y * 0.5, 0), Vector3(0.24, -y, 36), INK, true)
 		_box(Vector3(0, y * 0.5, 18 * side), Vector3(50, -y, 0.24), INK, true)
 		_box(Vector3(GROUNDS_LIMIT.x * side, 10, 0), Vector3(0.22, 26, 86), Color.TRANSPARENT, true)
 		_box(Vector3(0, 10, GROUNDS_LIMIT.y * side), Vector3(84, 26, 0.22), Color.TRANSPARENT, true)
 		for height in [0.23, 1.12]:
-			_box(Vector3(GROUNDS_LIMIT.x * side, y + height, 0), Vector3(0.23, 0.13, 86), INK)
-			_box(Vector3(0, y + height, GROUNDS_LIMIT.y * side), Vector3(84, 0.13, 0.23), INK)
+			_box(Vector3(GROUNDS_LIMIT.x * side, y + height, 0), Vector3(0.23, 0.13, 86), Yard.BOARD)
+			_box(Vector3(0, y + height, GROUNDS_LIMIT.y * side), Vector3(84, 0.13, 0.23), Yard.BOARD)
 		for at in range(-40, 41, 4):
 			_box(Vector3(GROUNDS_LIMIT.x * side, y + 0.72, at), Vector3(0.24, 1.48, 0.22), PETROL)
 			_box(Vector3(at, y + 0.72, GROUNDS_LIMIT.y * side), Vector3(0.22, 1.48, 0.24), PETROL)
 	for site: Vector3 in CHAIR_SITES:
 		var tree := site + Vector3(-1.9, 0, 0.8)
-		_box(tree + Vector3.UP * 1.65, Vector3(0.58, 3.3, 0.58), Color("795a43"), true)
-		for offset: Vector3 in [Vector3(0, 3.6, 0), Vector3(-0.78, 3.18, 0.5), Vector3(0.72, 3.38, -0.32)]:
-			_landscape_cylinder(tree + offset, 1.12, 1.85, Color("486c50"), 6)
+		_box(tree + Vector3.UP * 1.65, Vector3(0.58, 3.3, 0.58), Yard.BOARD, true)
+		for i in 7:
+			var crown := SphereMesh.new()
+			crown.radial_segments = 7
+			crown.rings = 3
+			crown.material = Yard.material(Yard.LEAVES)
+			var art := MeshInstance3D.new()
+			art.mesh = crown
+			var a := i*2.4 + tree.z
+			art.position = tree + Vector3(cos(a)*0.9, 2.85+i*0.23, sin(a)*0.85)
+			art.scale = Vector3(2.35,1.72,2.21)
+			art.rotation.y = a
+			add_child(art)
 	for at: Vector3 in [Vector3(-34, y, 1), Vector3(31, y, 8), Vector3(19, y, 33)]:
 		_pickup("shrub", at)
 	for at: Vector3 in [Vector3(-38, y, 7), Vector3(37, y, 20)]:
@@ -364,11 +417,23 @@ func _build_grounds() -> void:
 	for at: Vector3 in [Vector3(-0.9, y, 34), Vector3(5.8, y, 35.7), Vector3(-32, y, -5)]:
 		_pickup("garden_rock", at)
 	var fountain := Vector3(2.2, y, 34.5)
-	_landscape_cylinder(fountain + Vector3.UP * 0.28, 2.35, 0.56, Color("bdc4bd"), 16, true)
-	_landscape_cylinder(fountain + Vector3.UP * 0.57, 2.16, 0.03, Color("61b3bc"), 16)
+	_landscape_cylinder(fountain + Vector3.UP * 0.28, 2.35, 0.56, Yard.CAST, 24, true)
+	_landscape_cylinder(fountain + Vector3.UP * 0.57, 2.16, 0.03, Color("465b59"), 32)
+	for r in [0.81,1.07,1.49]:
+		var ripple := TorusMesh.new()
+		ripple.inner_radius = r
+		ripple.outer_radius = r+0.026
+		ripple.rings = 40
+		ripple.ring_segments = 4
+		ripple.material = Yard.material(Color("718581"))
+		var art := MeshInstance3D.new()
+		art.mesh = ripple
+		art.position = fountain+Vector3.UP*0.59
+		art.scale.y = 0.24
+		add_child(art)
 	_landscape_cylinder(fountain + Vector3.UP * 0.77, 0.3, 0.42, CREAM, 12)
 	_landscape_cylinder(fountain + Vector3.UP * 1.06, 0.63, 0.16, CREAM, 12)
-	_landscape_cylinder(fountain + Vector3.UP * 1.29, 0.06, 0.42, Color("b5e7e8"), 8)
+	_landscape_cylinder(fountain + Vector3.UP * 1.29, 0.045, 0.42, Color("99aba5"), 8)
 	_build_main_entrance()
 
 
@@ -378,7 +443,7 @@ func _landscape_cylinder(at: Vector3, radius: float, height: float, color: Color
 	mesh.top_radius = radius * (0.78 if sides == 6 else 1.0)
 	mesh.bottom_radius = radius
 	mesh.radial_segments = sides
-	mesh.material = _plain_material(color)
+	mesh.material = Yard.material(color)
 	var art := MeshInstance3D.new()
 	art.mesh = mesh
 	art.position = at
@@ -403,7 +468,19 @@ func _build_main_entrance() -> void:
 		_wall(Vector3(x, y, 18), Vector3(x, y, 30), 5.75)
 	_wall(Vector3(5.25, y, 30), Vector3(8.3, y, 30), 5.75)
 	_wall(Vector3(12.2, y, 30), Vector3(15.25, y, 30), 5.75)
-	_box(Vector3(10.25, 1.82, 30), Vector3(3.9, 2.46, 0.25), PETROL, true)
+	_box(Vector3(10.25, 1.82, 30), Vector3(3.9, 2.46, 0.25), Yard.ENAMEL, true)
+	_box(Vector3(10.25, 1.16, 30.62), Vector3(5.2, 0.12, 1.35), Yard.ZINC)
+	for x in [8.22,12.28]:
+		_box(Vector3(x,y+1.58,30.16),Vector3(0.12,3.16,0.15),INK)
+	for x in [6.77,13.73]:
+		_box(Vector3(x,0.17,30.14),Vector3(3.01,5.66,0.05), Yard.CAST)
+		_box(Vector3(x,-0.52,30.19),Vector3(2.35,1.66,0.07), INK)
+		for dx in [-0.57,0.57]:
+			_box(Vector3(x+dx,-0.48,30.235),Vector3(1.07,1.44,0.03), Yard.GLASS)
+	for x in [5.12,15.38]:
+		_box(Vector3(x,0.17,24),Vector3(0.05,5.66,12.2),Yard.CAST)
+		for z in [20,24,28]:
+			_box(Vector3(x+signf(x-10.25)*0.03,-0.52,z),Vector3(0.05,1.62,3.1),Yard.GLASS)
 	_label("MAIN ENTRANCE", Vector3(10.25, 1.8, 30.16), 54, CREAM)
 	_label("RECEPTION  /  L1 ↑", Vector3(10.25, 1.2, 29.84), 32, CREAM, PI)
 	_box(Vector3(12.9, y + 0.56, 25.2), Vector3(2.8, 1.12, 0.85), ORANGE, true)
@@ -433,8 +510,12 @@ func _stair_flight(start: Vector3, end: Vector3, width: float) -> void:
 		size = Vector3(size.z, size.y, size.x)
 	for index in steps:
 		var at := start.lerp(end, (float(index) + 0.5) / float(steps))
-		_box(at - Vector3.UP * 0.11, size, PETROL)
-		_box(at - Vector3.UP * 0.018, Vector3(size.x * 0.98, 0.018, size.z * 0.98), MINT)
+		_box(at - Vector3.UP * 0.11, size, Yard.CAST)
+		var edge := size
+		edge.y = 0.016
+		edge.x = 0.035 if absf(along.x) > 0 else size.x*0.98
+		edge.z = 0.035 if absf(along.z) > 0 else size.z*0.98
+		_box(at-Vector3.UP*0.018-along.normalized()*along.length()/steps*0.42, edge, Yard.MARK)
 
 
 func _build_roof_stairwell() -> void:
@@ -446,6 +527,16 @@ func _build_roof_stairwell() -> void:
 		var start := Vector3(x + 4.6, y, z)
 		var end := Vector3(start.x + 8.0, lerpf(GROUNDS_Y, ROOF_Y, float(flight + 1) / 3.0), z)
 		_stair_flight(start, end, 3.6)
+		for side in [-1,1]:
+			# Handrail follows the continuous flight; its mounts remain visual.
+			var rail := BoxMesh.new()
+			rail.size = Vector3(start.distance_to(end),0.045,0.045)
+			rail.material = Yard.material(Yard.ZINC)
+			var art := MeshInstance3D.new()
+			art.mesh = rail
+			art.position = (start+end)*0.5+Vector3(0,0.9,1.67*side)
+			art.rotation.z = atan2(end.y-start.y,end.x-start.x)
+			add_child(art)
 		_box(end + Vector3(2.3, -0.1, 0), Vector3(4.6, 0.2, 3.6), FLOOR, true)
 		for side in [-1.0, 1.0]:
 			var wall_height := end.y - start.y + 3.3
@@ -461,10 +552,12 @@ func _build_roof_stairwell() -> void:
 	_box(Vector3(17.1, ROOF_Y - 0.1, -19), Vector3(4.6, 0.2, 3.6), PETROL, true)
 	for x_edge in [14.8, 19.4]:
 		_box(Vector3(x_edge, ROOF_Y + 0.6, -19), Vector3(0.12, 1.2, 3.6), INK, true)
-	_box(Vector3(-19, ROOF_Y + 0.018, 2), Vector3(8, 0.035, 8), INK)
+	_box(Vector3(-19, ROOF_Y + 0.018, 2), Vector3(8, 0.035, 8), Yard.CAST)
 	for side in [-1.0, 1.0]:
-		_box(Vector3(-19 + side * 0.75, ROOF_Y + 0.039, 2), Vector3(0.22, 0.01, 2.8), CREAM)
-	_box(Vector3(-19, ROOF_Y + 0.039, 2), Vector3(1.5, 0.01, 0.22), CREAM)
+		_box(Vector3(-19 + side * 0.75, ROOF_Y + 0.039, 2), Vector3(0.22, 0.01, 2.8), Yard.MARK)
+		_box(Vector3(-19 + side*3.67, ROOF_Y+0.04, 2),Vector3(0.12,0.01,7.46), Yard.MARK)
+		_box(Vector3(-19, ROOF_Y+0.04, 2+side*3.67),Vector3(7.22,0.01,0.12), Yard.MARK)
+	_box(Vector3(-19, ROOF_Y + 0.039, 2), Vector3(1.5, 0.01, 0.22), Yard.MARK)
 
 
 func _build_objective_sites() -> void:
@@ -832,8 +925,17 @@ func _build_stairs() -> void:
 func _build_lighting() -> void:
 	var world: WorldEnvironment = WorldEnvironment.new()
 	var environment: Environment = Environment.new()
-	environment.background_mode = Environment.BG_COLOR
-	environment.background_color = Color("c4d4d4")
+	environment.background_mode = Environment.BG_SKY
+	var sky := Sky.new()
+	var haze := ProceduralSkyMaterial.new()
+	haze.sky_top_color = Color("75858e")
+	haze.sky_horizon_color = Color("c6bfb0")
+	haze.ground_horizon_color = haze.sky_horizon_color
+	haze.ground_bottom_color = Color("88877f")
+	haze.sun_angle_max = 0
+	sky.sky_material = haze
+	environment.sky = sky
+	environment.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	environment.ambient_light_color = Color("f3eee2")
 	environment.ambient_light_energy = 0.38

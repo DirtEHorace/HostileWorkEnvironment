@@ -2,8 +2,6 @@ class_name RumblePickup
 extends RigidBody3D
 
 const Catalog = preload("res://remake/weapon_catalog.gd")
-const HOLD_MAX_FORCE := 2400.0
-const HOLD_MAX_TORQUE := 650.0
 
 var pickup_id: int = 0
 var kind: String = "chair"
@@ -26,6 +24,7 @@ var holder_id: int = 0:
 	set(value):
 		if holder_id != value:
 			holder_id = value
+			local_grip = false
 			if is_node_ready():
 				_apply_highlight()
 var simulation_enabled: bool = true:
@@ -45,6 +44,8 @@ var _bodies: Dictionary = {}
 var _joints: Dictionary = {}
 var _exclusions: Array[RID] = []
 var _target: Dictionary = {}
+var local_grip := false
+var _replica_settled := false
 var _highlighted := false
 var _selection_material: StandardMaterial3D
 var _highlighted_component := ""
@@ -199,7 +200,7 @@ func set_available(value: bool) -> void:
 func _apply_availability() -> void:
 	var usable := available and not remaining_parts.is_empty()
 	visible = usable
-	freeze = not usable or not simulation_enabled
+	freeze = not usable or not simulation_enabled or holder_id != 0
 	collision_layer = 4 if usable else 0
 	collision_mask = 15 if usable else 0
 	for shape in _shapes:
@@ -227,6 +228,8 @@ func begin_hold(new_holder_id: int, exclusions: Array[RID]) -> void:
 		for rid in _exclusions:
 			PhysicsServer3D.body_add_collision_exception(body.get_rid(), rid)
 		body.sleeping = false
+		body.linear_velocity = Vector3.ZERO
+		body.angular_velocity = Vector3.ZERO
 	_apply_availability()
 
 
@@ -236,7 +239,12 @@ func end_hold() -> void:
 			if rid.is_valid():
 				PhysicsServer3D.body_remove_collision_exception(body.get_rid(), rid)
 	_exclusions.clear()
+	var released := holder_id != 0
 	holder_id = 0
+	if released and available and not remaining_parts.is_empty() and simulation_enabled:
+		for body: RigidBody3D in [self] + _bodies.values():
+			body.freeze = false
+			body.sleeping = false
 	set_component_highlight("", false)
 
 
@@ -247,28 +255,40 @@ func collision_rids() -> Array[RID]:
 	return result
 
 
-func drive_hold(target: Transform3D, delta: float, target_velocity := Vector3.ZERO) -> Vector3:
-	if not simulation_enabled or freeze or holder_id == 0 or delta <= 0.0:
-		return Vector3.ZERO
-	sleeping = false
-	var error := (target * center_of_mass - global_transform * center_of_mass).limit_length(4.0)
-	var gravity := Vector3.DOWN * float(ProjectSettings.get_setting("physics/3d/default_gravity", 9.8))
-	var state := PhysicsServer3D.body_get_direct_state(get_rid())
-	if state != null:
-		gravity = state.total_gravity
-	var assembly_mass := mass
+func drive_hold(target: Transform3D, holder_rids: Array[RID]) -> void:
+	if holder_id == 0 or not freeze or not available:
+		return
+	var start := global_transform
+	if start.is_equal_approx(target):
+		return
+	var assembly := [self] + _bodies.values()
+	var query := PhysicsTestMotionParameters3D.new()
+	var exclusions := collision_rids()
+	exclusions.append_array(holder_rids)
+	query.exclude_bodies = exclusions
+	var hit := PhysicsTestMotionResult3D.new()
+	# Sweep the root and each articulated member; move the assembly only as
+	# far as its first contact. The held pose has no velocity to integrate.
+	var fraction := 1.0
+	var motion := target.origin - start.origin
+	for body: RigidBody3D in assembly:
+		query.from = body.global_transform
+		query.motion = motion * fraction
+		if PhysicsServer3D.body_test_motion(body.get_rid(), query, hit):
+			fraction *= hit.get_collision_safe_fraction()
+	target.origin = start.origin + motion * fraction
+	var change := target * start.affine_inverse()
+	query.motion = Vector3.ZERO
+	query.recovery_as_collision = true
+	for body: RigidBody3D in assembly:
+		query.from = change * body.global_transform
+		if PhysicsServer3D.body_test_motion(body.get_rid(), query):
+			target.basis = start.basis
+			change = target * start.affine_inverse()
+			break
 	for body: RigidBody3D in _bodies.values():
-		assembly_mass += body.mass
-	var force := (assembly_mass * (error * 42.0 + (target_velocity - linear_velocity) * 13.0 - gravity)).limit_length(HOLD_MAX_FORCE)
-	apply_central_force(force)
-	var rotation_error := (target.basis.orthonormalized() * global_basis.orthonormalized().inverse()).get_rotation_quaternion()
-	if rotation_error.w < 0.0:
-		rotation_error = -rotation_error
-	var angular_acceleration := (rotation_error.get_axis() * rotation_error.get_angle() * 35.0 - angular_velocity * 12.0).limit_length(100.0)
-	var inverse_inertia := get_inverse_inertia_tensor()
-	if absf(inverse_inertia.determinant()) > 0.000001:
-		apply_torque((inverse_inertia.inverse() * angular_acceleration).limit_length(HOLD_MAX_TORQUE))
-	return force
+		body.global_transform = change * body.global_transform
+	global_transform = target
 
 
 func reset_home(pose: Transform3D, full_parts: PackedStringArray) -> void:
@@ -315,6 +335,7 @@ func apply_physics(state: Dictionary, snap: bool = false) -> void:
 	if simulation_enabled:
 		return
 	_target = state
+	_replica_settled = false
 	if snap:
 		_write_state(self, state)
 		for id in _bodies:
@@ -349,9 +370,10 @@ func _physics_process(delta: float) -> void:
 			sleeping = false
 			for body: RigidBody3D in _bodies.values():
 				body.sleeping = false
-	if simulation_enabled or _target.is_empty():
+	if simulation_enabled or _target.is_empty() or local_grip or _replica_settled:
 		return
 	var weight := 1.0 - exp(-18.0 * delta)
+	_replica_settled = global_transform.is_equal_approx(_target.t)
 	global_transform = global_transform.interpolate_with(_target.get("t", global_transform), weight)
 	linear_velocity = _target.get("v", Vector3.ZERO)
 	angular_velocity = _target.get("w", Vector3.ZERO)
@@ -359,6 +381,7 @@ func _physics_process(delta: float) -> void:
 	for id in _bodies:
 		var body: RigidBody3D = _bodies[id]
 		var state: Dictionary = _target.get("joints", {}).get(id, {})
+		_replica_settled = _replica_settled and body.global_transform.is_equal_approx(state.get("t", global_transform))
 		body.global_transform = body.global_transform.interpolate_with(state.get("t", global_transform), weight)
 		body.linear_velocity = state.get("v", Vector3.ZERO)
 		body.angular_velocity = state.get("w", Vector3.ZERO)

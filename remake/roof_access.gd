@@ -2,6 +2,7 @@ extends Node3D
 ## Round-local roof objectives, vehicle, and authoritative missile flight.
 
 const Catalog = preload("res://remake/weapon_catalog.gd")
+const Yard = preload("res://remake/grounds_finishes.gd")
 const REVEAL_SECONDS := 120.0
 const HELICOPTER_HEALTH := 150.0
 const HELICOPTER_LAYER := 16
@@ -335,14 +336,16 @@ func _process(delta: float) -> void:
 func _make_door(title: String) -> Node3D:
 	var door := Node3D.new()
 	add_child(door)
-	var tone := Color("20363f")
+	var tone := Yard.ENAMEL
 	var white := Catalog.OBJECTIVE_GLOW
 	var glow := Catalog.OBJECTIVE_GLOW_ENERGY
 	_model_box(door, Vector3(0, 0, 0), Vector3(1.16, 2.13, 0.065), tone)
-	_model_box(door, Vector3(0, 0.09, 0.039), Vector3(0.95, 1.68, 0.02), Color("385967"))
+	_model_box(door, Vector3(0, 0.09, 0.039), Vector3(0.95, 1.68, 0.02), Color("625c51"))
+	_model_box(door, Vector3(0,-0.78,0.061), Vector3(1.04,0.29,0.018), Yard.ZINC)
 	for side in [-1.0, 1.0]:
-		_model_box(door, Vector3(side * 0.60, 0, 0.055), Vector3(0.09, 2.23, 0.10), white, glow)
-		_model_box(door, Vector3(0, side * 1.09, 0.055), Vector3(1.20, 0.09, 0.10), white, glow)
+		_model_box(door, Vector3(side * 0.60, 0, 0.055), Vector3(0.09, 2.23, 0.10), Yard.ZINC)
+		_model_box(door, Vector3(0, side * 1.09, 0.055), Vector3(1.20, 0.09, 0.10), Yard.ZINC)
+		_model_box(door, Vector3(side*0.60,0.97,0.113),Vector3(0.053,0.19,0.014),white,glow)
 	_model_box(door, Vector3(0.37, -0.16, 0.075), Vector3(0.19, 0.055, 0.045), white, glow)
 	_model_box(door, Vector3(0, 1.25, 0.006), Vector3(1.55, 0.30, 0.08), tone)
 	var label := Label3D.new()
@@ -360,13 +363,19 @@ func _build_helicopter() -> void:
 	_helicopter.name = "Helicopter"
 	_helicopter.collision_mask = 0
 	add_child(_helicopter)
-	var body_color := Color("e98a49")
-	var dark := Color("243c45")
-	var canopy := Color("315b6a")
-	_model_box(_helicopter, Vector3(0, 0.97, 0), Vector3(2.0, 1.12, 3.3), body_color)
-	_model_box(_helicopter, Vector3(0, 1.13, -1.72), Vector3(1.80, 1.06, 0.86), canopy)
+	var body_color := Yard.ENAMEL
+	var dark := Color("353735")
+	var canopy := Yard.GLASS
+	_fairing([Vector4(-2.17,0.64,0.67,0.97),Vector4(-1.32,1.0,0.43,1.61),
+		Vector4(0.88,1.0,0.41,1.58),Vector4(1.66,0.52,0.61,1.36)], body_color)
+	_fairing([Vector4(-2.19,0.62,0.88,0.98),Vector4(-1.33,0.87,1.09,1.625)], canopy)
 	for side in [-1.0, 1.0]:
+		_model_box(_helicopter, Vector3(side*1.008,0.81,0), Vector3(0.025,0.09,3.16),Yard.MARK)
+		_model_box(_helicopter, Vector3(side*1.016,1.05,0.31), Vector3(0.032,0.041,0.18),Yard.ZINC)
+		for vent in 6:
+			_model_box(_helicopter,Vector3(side*1.009,1.28,0.62+vent*0.14),Vector3(0.025,0.24,0.047),dark)
 		_model_box(_helicopter, Vector3(side * 1.011, 1.24, -0.78), Vector3(0.035, 0.59, 1.30), canopy)
+		_model_box(_helicopter, Vector3(side*1.035,1.23,-0.73),Vector3(0.018,0.61,0.063),dark)
 		_model_box(_helicopter, Vector3(side * 0.95, 0.16, -0.05), Vector3(0.2, 0.20, 3.95), dark)
 		_model_box(_helicopter, Vector3(side * 0.78, 0.35, 0.64), Vector3(0.14, 0.50, 0.16), dark)
 		_model_box(_helicopter, Vector3(side * 0.78, 0.35, -1.0), Vector3(0.14, 0.50, 0.16), dark)
@@ -389,12 +398,40 @@ func _build_helicopter() -> void:
 		_helicopter.add_child(collision)
 
 
+## Cross sections: z, half-width, sill, crown. Connect clockwise faces so
+## the canopy slopes into the roof and the rear narrows around the boom.
+func _fairing(sections: Array, finish: Color) -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var prev := PackedVector3Array()
+	for i in sections.size():
+		var s: Vector4 = sections[i]
+		var ring := PackedVector3Array([Vector3(-s.y,s.z,s.x), Vector3(s.y,s.z,s.x),
+			Vector3(s.y,s.w,s.x),Vector3(-s.y,s.w,s.x)])
+		if i == 0 or i == sections.size()-1:
+			for k in ([0,1,2,0,2,3] if i == 0 else [0,2,1,0,3,2]):
+				st.set_smooth_group(-1)
+				st.add_vertex(ring[k])
+		if i > 0:
+			for j in 4:
+				var n := (j+1)%4
+				for p in [prev[j],ring[j],ring[n],prev[j],ring[n],prev[n]]:
+					st.set_smooth_group(-1)
+					st.add_vertex(p)
+		prev = ring
+	st.generate_normals()
+	var art := MeshInstance3D.new()
+	art.mesh = st.commit()
+	art.material_override = Yard.material(finish)
+	_helicopter.add_child(art)
+
+
 func _model_box(parent: Node3D, at: Vector3, size: Vector3, color: Color, glow := 0.0) -> void:
 	var mesh := BoxMesh.new()
 	mesh.size = size
-	var material := StandardMaterial3D.new()
-	material.albedo_color = color
+	var material := Yard.material(color)
 	if glow > 0.0:
+		material = material.duplicate()
 		material.emission_enabled = true
 		material.emission = color
 		material.emission_energy_multiplier = glow
