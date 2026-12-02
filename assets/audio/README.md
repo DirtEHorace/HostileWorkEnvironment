@@ -5,6 +5,7 @@ The audio in this directory includes CC0 sound effects and a public-domain field
 Sources:
 
 - `foley/saw_rev.ogg`: original synthesized chainsaw motor burst.
+- `foley/blower.ogg`: original synthesized fan whine and filtered air noise.
 
 - `foley/rpg_launch.ogg`: a single launch from [RPG qual at Yavoriv CTC BROLL](https://www.dvidshub.net/video/522778/rpg-qual-yavoriv-ctc-broll), Anthony Jones, U.S. Army, May 4, 2017. [Public-domain source record](https://commons.wikimedia.org/wiki/File:RPG_qual_at_Yavoriv_CTC_BROLL.ogv). Excerpt at 1:30.695, trimmed to 0.74 seconds, high-passed and faded to mono Ogg.
 

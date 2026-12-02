@@ -48,6 +48,34 @@ func counter(at: Vector3) -> void:
 	burst(at, Color("69aaa4"), 1.3)
 
 
+func wind(at: Vector3, direction: Vector3) -> void:
+	var menu := get_tree().get_first_node_in_group("session_menu")
+	if DisplayServer.get_name() == "headless" or (menu and menu.get("reduced_motion")):
+		return
+	var windlines := CPUParticles3D.new()
+	windlines.one_shot = true
+	windlines.amount = 14
+	windlines.lifetime = 0.32
+	windlines.explosiveness = 0.6
+	windlines.direction = direction
+	windlines.spread = 14
+	windlines.initial_velocity_min = 12
+	windlines.initial_velocity_max = 21
+	windlines.gravity = Vector3.ZERO
+	windlines.particle_flag_align_y = true
+	var streak := BoxMesh.new()
+	streak.size = Vector3(0.025, 0.38, 0.025)
+	var mist := StandardMaterial3D.new()
+	mist.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mist.albedo_color = Color("e1eddc60")
+	streak.material = mist
+	windlines.mesh = streak
+	add_child(windlines)
+	windlines.global_position = at
+	windlines.finished.connect(windlines.queue_free)
+	windlines.restart()
+
+
 func blood_burst(at: Vector3) -> void:
 	var menu := get_tree().get_first_node_in_group("session_menu")
 	var reduced := menu != null and bool(menu.get("reduced_motion"))

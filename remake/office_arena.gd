@@ -7,6 +7,7 @@ const SECOND_FLOOR_Y: float = 3.6
 const ROOF_Y := 7.16
 const GROUNDS_Y := -2.7
 const SAW_SITE := Vector3(7, GROUNDS_Y + 0.20, 32)
+const BLOWER_SITE := Vector3(5.2, GROUNDS_Y + 0.2, 32)
 var yard_trees: Array[StaticBody3D] = []
 var felled_mask := 0
 const GROUNDS_LIMIT := Vector2(42, 43)

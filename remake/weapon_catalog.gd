@@ -6,7 +6,7 @@ extends RefCounted
 const KINDS := ["chair", "keyboard", "monitor", "cushion", "extinguisher", "copier",
 	"toilet", "desk", "table", "cabinet", "couch", "plant", "bin", "lamp", "whiteboard",
 	"water_cooler", "coffee_machine", "microwave", "fridge", "sink", "dispenser", "phone", "server_rack",
-	"shrub", "fence_board", "garden_rock", "helicopter_key", "cuck_chair", "helicopter_wreck", "rpg", "chainsaw", "felled_tree"]
+	"shrub", "fence_board", "garden_rock", "helicopter_key", "cuck_chair", "helicopter_wreck", "rpg", "chainsaw", "felled_tree", "leaf_blower"]
 const FULL_CHARGE_SECONDS := 0.5
 const OBJECTIVE_ITEMS := ["helicopter_key", "cuck_chair"]
 const OBJECTIVE_GLOW := Color.WHITE
@@ -128,6 +128,8 @@ static func _physics_component(kind: String, id: String) -> Array[Dictionary]:
 		"Window", "Timer", "Button", "Interior", "Drain", "Label", "CrossHorizontal", "CrossVertical",
 		"MessageLED", "CordCoil", "DrawerRunner"]
 	for descriptor in geometry:
+		if kind in ["leaf_blower", "chainsaw"] and descriptor.name in ["HoseRib", "Vent", "Stripe", "Tooth", "Bolt", "Lead", "Cap", "Badge"]:
+			continue
 		if descriptor.name in ignored:
 			continue
 		if kind == "copier" and id == "chassis" and descriptor.name in ["Top", "Bottom"]:
@@ -342,6 +344,42 @@ static func _build_recipe(kind: String) -> Dictionary:
 				_b("Backrest", Vector3(0, 0.75, 0.28), Vector3(0.58, 0.55, 0.11), OBJECTIVE_GLOW),
 				_b("BackCushion", Vector3(0, 0.77, 0.21), Vector3(0.48, 0.38, 0.08), Color("924a58"))])
 			parts.append(_part("whole_chair", title, material, 6.0, frame))
+		"leaf_blower":
+			title = "Leaf Blower: Forced Relocation"
+			paint = Color("ff681a")
+			material = "plastic"
+			var pack := [
+				_b("Skid", Vector3(0, 0.033, -0.18), Vector3(0.37, 0.065, 0.44), DARK),
+				_b("FuelTank", Vector3(0.018, 0.14, -0.20), Vector3(0.36, 0.18, 0.42), Color("efe9dc")),
+				_c("Cap", Vector3(0, 0.215, -0.417), 0.055, 0.048, DARK, -1, Vector3(-0.8,0,0)),
+				_s("FanScroll", Vector3(-0.02, 0.39, -0.14), Vector3(0.36, 0.46, 0.55), paint),
+				_b("EngineCover", Vector3(0.11, 0.39, -0.235), Vector3(0.22, 0.31, 0.35), paint),
+				_b("BackPad", Vector3(-0.199, 0.33, -0.21), Vector3(0.055, 0.52, 0.39), DARK),
+				_b("Starter", Vector3(0.222, 0.34, -0.30), Vector3(0.035, 0.14, 0.13), DARK),
+				_b("Grip", Vector3(0, 0.694, -0.19), Vector3(0.075, 0.055, 0.25), DARK),
+				_rod("GripMount", Vector3(0,0.54,-0.34), Vector3(0,0.69,-0.29), 0.034, DARK),
+				_rod("GripMount", Vector3(0,0.57,-0.04), Vector3(0,0.69,-0.09), 0.034, DARK)]
+			var elbow := Vector3(0.065, 0.19, 0.17)
+			var hose := Vector3(0.18, 0.13, 0.28)
+			var wand := Vector3(0.22, 0.15, 0.66)
+			pack.append(_rod("OrangeOutlet", Vector3(0,0.34,0.05), elbow, 0.088, paint))
+			pack.append(_rod("Elbow", elbow, hose, 0.075, DARK))
+			pack.append(_rod("FlexHose", hose, wand, 0.058, DARK))
+			for i in 12:
+				var p := hose.lerp(wand, i / 12.0)
+				pack.append(_rod("HoseRib", p, p + (wand-hose).normalized()*0.012, 0.069, Color("45474a")))
+			pack.append(_c("Nozzle", Vector3(0.22,0.15,0.88), 0.059, 0.47, DARK, 0.043, Vector3(PI/2,0,0)))
+			pack.append(_rod("Throttle", Vector3(0.22,0.13,0.72), Vector3(0.22,0.29,0.68), 0.03, DARK))
+			pack.append(_b("Switch", Vector3(0.22,0.275,0.706), Vector3(0.035,0.031,0.016), paint))
+			for i in 6:
+				pack.append(_b("Vent", Vector3(0.224,0.44,-0.30+i*0.038), Vector3(0.008,0.07,0.014), DARK))
+			pack.append(_b("Badge", Vector3(0.202,0.133,-0.23), Vector3(0.006,0.057,0.105), DARK))
+			pack.append(_b("Switch", Vector3(0.22,0.271,0.648), Vector3(0.034,0.04,0.025), Color("ab391d")))
+			pack.append(_rod("Lead", Vector3(0.13,0.17,0.20), Vector3(0.24,0.064,0.70), 0.006, DARK))
+			pack.append(_rod("Lead", Vector3(0.24,0.064,0.70), Vector3(0.22,0.24,0.69), 0.006, DARK))
+			for z: float in [-0.36,-0.24]:
+				pack.append(_s("Bolt", Vector3(0.239,0.389,z), Vector3(0.009,0.014,0.014), STEEL))
+			parts.append(_part("turbine", "Hold attack to blow", material, 3.1, pack))
 		"chainsaw":
 			title = "Groundskeeping Chainsaw"
 			paint = Color("df6329")
@@ -349,12 +387,26 @@ static func _build_recipe(kind: String) -> Dictionary:
 			var saw := [
 				_b("Engine", Vector3(0, 0.18, -0.19), Vector3(0.27, 0.27, 0.36), paint),
 				_b("Chain", Vector3(0, 0.17, 0.32), Vector3(0.055, 0.15, 0.74), DARK),
-				_b("GuideBar", Vector3(0, 0.17, 0.32), Vector3(0.061, 0.106, 0.70), STEEL),
-				_b("Handle", Vector3(0, 0.38, -0.19), Vector3(0.08, 0.055, 0.32), DARK)]
+				_b("GuideBar", Vector3(0, 0.17, 0.34), Vector3(0.061, 0.124, 0.72), Color("dcdfd8")),
+				_s("ChainNose", Vector3(0,0.17,0.68), Vector3(0.054,0.15,0.15), DARK),
+				_s("BarNose", Vector3(0,0.17,0.68), Vector3(0.062,0.124,0.12), Color("dcdfd8")),
+				_s("ClutchCover", Vector3(0.1,0.17,-0.20), Vector3(0.16,0.26,0.40), paint),
+				_rod("TopHandle", Vector3(0,0.37,-0.35), Vector3(0,0.416,-0.052), 0.035, DARK),
+				_b("HandGuard", Vector3(0,0.374,0.012), Vector3(0.23,0.18,0.033), DARK, Vector3(-0.20,0,0)),
+				_b("GuardLabel", Vector3(0,0.403,0.033), Vector3(0.106,0.048,0.008), AMBER),
+				_rod("WrapHandle", Vector3(0.157,0.13,-0.33), Vector3(0.157,0.32,-0.32), 0.024, DARK),
+				_rod("WrapHandle", Vector3(0.157,0.32,-0.32), Vector3(0,0.382,-0.34), 0.024, DARK)]
+			for i in 5:
+				saw.append(_b("Vent", Vector3(0.154,0.23,-0.31+i*0.026), Vector3(0.025,0.043,0.012), DARK, Vector3(-0.32,0,0)))
+			for side in [-1.0,1.0]:
+				saw.append(_b("Stripe", Vector3(0.031*side,0.17,0.53), Vector3(0.003,0.109,0.054), paint, Vector3(-0.38,0,0)))
+				saw.append(_b("Badge", Vector3(0.18*side,0.173,-0.20), Vector3(0.008,0.052,0.10), DARK))
+				for z: float in [-0.065,-0.012]:
+					saw.append(_s("Bolt", Vector3(0.137*side,0.18,z), Vector3(0.018,0.026,0.026), STEEL))
 			for z: float in [-0.32, -0.06]:
 				saw.append(_b("Mount", Vector3(0, 0.33, z), Vector3(0.06, 0.10, 0.055), DARK))
-			for i in 10:
-				saw.append(_b("Tooth", Vector3(0, 0.17, 0.03 + i * 0.065), Vector3(0.06, 0.166, 0.023), STEEL, Vector3(-0.15, 0, 0)))
+			for i in 19:
+				saw.append(_b("Tooth", Vector3(0, 0.17, 0.025 + i * 0.036), Vector3(0.054, 0.158, 0.013), DARK, Vector3(-0.1, 0, 0)))
 			parts.append(_part("motor_saw", "Hold attack to saw", material, 4.8, saw))
 		"felled_tree":
 			title = "Branch Manager"

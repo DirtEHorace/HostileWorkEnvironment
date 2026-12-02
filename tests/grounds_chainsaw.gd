@@ -30,7 +30,7 @@ func run() -> void:
 	game._drive_holds()
 	await physics_frame
 	await physics_frame
-	game.perform_action(1, "saw")
+	game.perform_action(1, "power_tool")
 	check(not tree.visible and tree.collision_layer == 0 and game._snapshot().trees == 1, "cut removes only the struck tree")
 	var logs: Array = game.pickups.values().filter(func(p): return p.kind == "felled_tree")
 	check(logs.size() == 1 and actor.weapon_kind == "chainsaw", "cut releases a single physical tree without spending saw")
@@ -42,9 +42,9 @@ func run() -> void:
 	game.attack_ready.clear()
 	await physics_frame
 	await physics_frame
-	game.perform_action(1, "saw")
+	game.perform_action(1, "power_tool")
 	var hp := victim.health
-	game.perform_action(1, "saw")
+	game.perform_action(1, "power_tool")
 	check(hp < 100 and victim.health == hp, "saw hurts employees and respects contact cooldown")
 	if logs.size() == 1:
 		var log: RumblePickup = logs[0]

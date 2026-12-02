@@ -24,6 +24,9 @@ var phase := 0.0
 var jump_lock := 0.0
 var in_jump := false
 var total_mass := 0.0
+var gust_owner := 0
+var gust_time := 0.0
+var gust_motion := Vector3.ZERO
 var scattered := false
 
 
@@ -135,6 +138,7 @@ func movement_exclusions() -> Array[RID]:
 
 
 func teleport(feet: Vector3, yaw: float) -> void:
+	clear_gust()
 	var facing := Basis(Vector3.UP, yaw)
 	for i: int in bodies.size():
 		bodies[i].global_transform = Transform3D(facing, feet + facing * rest[i])
@@ -151,6 +155,56 @@ func teleport(feet: Vector3, yaw: float) -> void:
 	jump_lock = 0.0
 	in_jump = false
 	grounded = false
+
+
+func clear_gust() -> void:
+	if gust_time > 0.0:
+		for body in bodies:
+			body.max_contacts_reported = 0
+	gust_time = 0.0
+	gust_owner = 0
+
+
+func launch_gust(owner: int, direction: Vector3, speed: float) -> void:
+	var kick := direction * clampf(speed - bodies[0].linear_velocity.dot(direction), 0, speed)
+	if kick.length() < 0.5:
+		return
+	gust_owner = owner
+	gust_time = 0.95
+	stagger = maxf(stagger, gust_time)
+	gust_motion = bodies[0].linear_velocity + kick
+	for body in bodies:
+		body.max_contacts_reported = 6
+		body.apply_central_impulse(body.mass * kick)
+
+
+## Sample actual contact normals against pre-solver motion. A floor sliding
+## under a horizontally blown employee isn't a head-on crash.
+func gust_contact(delta: float) -> Dictionary:
+	if gust_time <= delta:
+		clear_gust()
+		return {}
+	gust_time -= delta
+	var impact := {}
+	var hardest := 4.0
+	for body in bodies:
+		var state := PhysicsServer3D.body_get_direct_state(body.get_rid())
+		if not state:
+			continue
+		for i in state.get_contact_count():
+			var obstacle := state.get_contact_collider_object(i) as CollisionObject3D
+			if not obstacle or not (obstacle.collision_layer & (1 | 4)) or (held_pickup and (obstacle == held_pickup or held_pickup.is_ancestor_of(obstacle))):
+				continue
+			var normal := state.get_contact_local_normal(i)
+			var closing := -gust_motion.dot(normal)
+			if closing > hardest:
+				hardest = closing
+				impact = {"obstacle": obstacle, "point": state.get_contact_local_position(i), "speed": closing, "owner": gust_owner, "motion": gust_motion}
+	if impact.is_empty():
+		gust_motion = bodies[0].linear_velocity
+	else:
+		clear_gust()
+	return impact
 
 
 func step(delta: float, wish: Vector3, yaw: float, jump: bool, motors: bool, brace: bool = false, riding: bool = false) -> void:
