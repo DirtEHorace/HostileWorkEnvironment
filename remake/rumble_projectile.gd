@@ -82,9 +82,61 @@ func _ready() -> void:
 	set_meta("owner_id", owner_id)
 	armed = armed
 	simulation_enabled = simulation_enabled
+	if is_office_rocket():
+		gravity_scale = 0.0
+		linear_damp_mode = DAMP_MODE_REPLACE
+		linear_damp = 0.0
+		if DisplayServer.get_name() != "headless":
+			_start_memo_trail()
 	_throw_origin = global_position
 	_previous_velocity = linear_velocity
 	sleeping_state_changed.connect(_sleep_changed)
+
+
+func is_office_rocket() -> bool:
+	return kind == "rpg" and component_id == "memo"
+
+
+func _start_memo_trail() -> void:
+	var smoke := CPUParticles3D.new()
+	smoke.local_coords = false
+	smoke.amount = 44
+	smoke.lifetime = 0.85
+	smoke.gravity = Vector3.UP * 0.8
+	smoke.spread = 180
+	smoke.initial_velocity_max = 0.6
+	smoke.scale_amount_min = 0.7
+	smoke.scale_amount_max = 1.4
+	smoke.color_ramp = Gradient.new()
+	smoke.color_ramp.offsets = PackedFloat32Array([0, 0.15, 1])
+	smoke.color_ramp.colors = PackedColorArray([Color("ffbd4b"), Color("aaa59d"), Color("ccc8bc00")])
+	var puff := SphereMesh.new()
+	puff.radius = 0.18
+	puff.height = 0.36
+	puff.radial_segments = 6
+	puff.rings = 3
+	var paint := StandardMaterial3D.new()
+	paint.vertex_color_use_as_albedo = true
+	paint.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	puff.material = paint
+	smoke.mesh = puff
+	smoke.position.z = 0.2
+	add_child(smoke)
+	var whistle := AudioStreamPlayer3D.new()
+	var wave := AudioStreamWAV.new()
+	wave.mix_rate = 22050
+	wave.format = AudioStreamWAV.FORMAT_8_BITS
+	var samples := PackedByteArray()
+	samples.resize(22050)
+	for i in samples.size():
+		var t := i / 22050.0
+		samples[i] = roundi(128 + 75 * sin(TAU * (1150 * t - 375 * t * t)) * minf(t * 30, 1) * (1 - t))
+	wave.data = samples
+	whistle.stream = wave
+	whistle.bus = &"SFX"
+	whistle.volume_db = -10
+	add_child(whistle)
+	whistle.play()
 
 
 func _sleep_changed() -> void:

@@ -6,7 +6,7 @@ extends RefCounted
 const KINDS := ["chair", "keyboard", "monitor", "cushion", "extinguisher", "copier",
 	"toilet", "desk", "table", "cabinet", "couch", "plant", "bin", "lamp", "whiteboard",
 	"water_cooler", "coffee_machine", "microwave", "fridge", "sink", "dispenser", "phone", "server_rack",
-	"shrub", "fence_board", "garden_rock", "helicopter_key", "cuck_chair", "helicopter_wreck"]
+	"shrub", "fence_board", "garden_rock", "helicopter_key", "cuck_chair", "helicopter_wreck", "rpg"]
 const FULL_CHARGE_SECONDS := 0.5
 const OBJECTIVE_ITEMS := ["helicopter_key", "cuck_chair"]
 const OBJECTIVE_GLOW := Color.WHITE
@@ -448,6 +448,17 @@ static func _build_recipe(kind: String) -> Dictionary:
 					upper.append(_c("Tuft", Vector3(x, 0.22, z), 0.018, 0.004, AMBER))
 			parts.append(_part("upper_loft", "Tufted Upper Loft", "fabric", 0.4, upper))
 			parts.append(_part("lower_loft", "Lower Cushion", "fabric", 0.5, [_b("LowerLoft", Vector3(0, 0.055, 0), Vector3(0.54, 0.11, 0.46), paint)]))
+		"rpg":
+			title = "RPG: Rapid Performance Grader"
+			paint = Color("eaaa35")
+			material = "metal"
+			parts.append(_part("memo", "Urgent Memo", material, 1.8, [
+				_c("RedPencil", Vector3(0, 0.23, -0.45), 0.12, 0.26, Color("d54a37"), -1, Vector3(-PI/2, 0, 0)),
+				_c("PencilTip", Vector3(0, 0.23, -0.65), 0.12, 0.18, PAPER, 0.01, Vector3(-PI/2, 0, 0))]))
+			parts.append(_part("tube", "Issue Resolved (empty tube)", material, 3.2, [
+				_c("MailTube", Vector3(0, 0.23, 0.08), 0.119, 0.76, paint, -1, Vector3(PI/2, 0, 0)),
+				_c("EndCap", Vector3(0, 0.23, 0.46), 0.14, 0.05, DARK, -1, Vector3(PI/2, 0, 0)),
+				_b("StampHandle", Vector3(0, 0.09, 0.12), Vector3(0.09, 0.18, 0.12), DARK)]))
 		"extinguisher":
 			title = "Incident Response"
 			paint = Color("943f36")
@@ -768,7 +779,9 @@ static func _finish(title: String, color: Color, material: String, parts: Array)
 			"recovery": clampf(0.14 + sqrt(mass) * 0.085, 0.16, 0.65),
 			"material": part.material, "throw_scale": 1.0,
 			"heavy": mass >= 5.0 or extent >= 0.85, "special": part.special, "mass": mass}
-		if title == "Helicopter Key":
+		if part.id == "memo":
+			data.speed = 12.0
+		elif title == "Helicopter Key":
 			data.damage = 1.5
 		elif title == "Cuck Chair":
 			data.damage = 100.0

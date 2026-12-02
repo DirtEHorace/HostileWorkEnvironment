@@ -165,6 +165,14 @@ func _refresh_geometry() -> void:
 			_bodies[id] = body
 			parent = body
 		parent.add_child(Catalog.make_component_model(kind, id, false))
+		if kind == "rpg" and id == "tube":
+			var stamp := Label3D.new()
+			stamp.text = "FOR INTERNAL USE ONLY" if "memo" in remaining_parts else "ISSUE RESOLVED"
+			stamp.font_size = 32
+			stamp.pixel_size = 0.0014
+			stamp.position = Vector3(0.121, 0.23, 0.08)
+			stamp.rotation.y = PI / 2
+			parent.add_child(stamp)
 	for descriptor: Dictionary in Catalog.physics_shapes(kind, remaining_parts):
 		var shape := CollisionShape3D.new()
 		shape.shape = descriptor.shape

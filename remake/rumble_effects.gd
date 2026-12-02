@@ -46,3 +46,24 @@ func burst(at: Vector3, color: Color, strength: float = 1.0) -> void:
 
 func counter(at: Vector3) -> void:
 	burst(at, Color("69aaa4"), 1.3)
+
+
+func memo_blast(at: Vector3) -> void:
+	burst(at, Color("ffa331"), 2.0)
+	var menu := get_tree().get_first_node_in_group("session_menu")
+	if menu and (menu.get("reduced_motion") or menu.get("reduced_flashes")):
+		return
+	var cloud := MeshInstance3D.new()
+	cloud.mesh = SphereMesh.new()
+	cloud.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var paint := StandardMaterial3D.new()
+	paint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	paint.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	paint.albedo_color = Color("ffbb49c0")
+	cloud.material_override = paint
+	add_child(cloud)
+	cloud.global_position = at
+	var tween := cloud.create_tween().set_parallel(true)
+	tween.tween_property(cloud, "scale", Vector3(5.5, 4, 5.5), 0.3).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tween.tween_property(paint, "albedo_color", Color("9a7a6500"), 0.4)
+	tween.chain().tween_callback(cloud.queue_free)

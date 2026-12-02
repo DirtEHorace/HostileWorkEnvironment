@@ -11,7 +11,9 @@ This document describes the current `res://remake/Rumble.tscn` implementation, n
 5. Counter an incoming projectile or shove at close range, then score KOs and rearm.
 6. Respawn after a KO, review the standings, and continue into the next round automatically.
 
-The 29 catalog kinds are authored component assemblies. Each successful throw removes exactly the next component in recipe order from the physical assembly. A component may contain several meshes, such as a chair arm plus its support. Remaining component IDs, not an independent ammo counter, define inventory, geometry, collision, and replicated state. The actor/pickup `ammo` name is a getter-only alias for `remaining_parts.size()`. Fired pieces remain physical debris and can be recovered once disarmed.
+The 30 catalog kinds are authored component assemblies. Each successful throw removes exactly the next component in recipe order from the physical assembly. A component may contain several meshes, such as a chair arm plus its support. Remaining component IDs, not an independent ammo counter, define inventory, geometry, collision, and replicated state. The actor/pickup `ammo` name is a getter-only alias for `remaining_parts.size()`. Ordinary fired pieces remain physical debris and can be recovered once disarmed.
+
+One **RPG (Rapid Performance Grader)** appears at a random indoor arena spawn each round. Pick it up normally and tap attack to deliver its single Urgent Memo: a whistling, smoke-trailing rocket that crosses 12 metres in one second. Its first impact consumes it, scatters loose furniture components and knocks back exposed employees within 5.5 metres. Walls block the blast. The next attack throws the empty **Issue Resolved** tube.
 
 ## Physical Players
 
@@ -57,7 +59,7 @@ Every successful throw consumes exactly one next component. Charge is continuous
 
 Physical heavy is independent of charge: a piece is heavy at mass >= 5 kg or authored longest extent >= 0.85 m. A charged small piece remains reflectable; an uncharged heavy piece remains heavy. Throws create full-size compound `RigidBody3D` components at the exact source position/orientation, with inherited point velocity (including the source's angular contribution) plus launch velocity and authored launch spin. They use gravity, CCD, contact reporting, rotation, impact bounce, and a 25-second lifetime, not manually advanced box-sweep projectiles. Sleep or at least 0.5 seconds below 2 m/s disarms them; waking does not automatically rearm them.
 
-Only the recipe's `rocket` piece, currently the extinguisher tank, gains powered flight and a one-time impact burst at charge >= 0.8 (0.4 seconds held). Thrust applies below 24 m/s. The burst affects other actors within 3.5 metres with line-of-sight checks and damage falling from 28 toward zero at the edge; it excludes that contact's direct victim. Other components arc under gravity without a burst. Direct hits deduplicate by actor ID across all limbs for each arming; reflection changes ownership and resets that hit history. Ordinary physical collisions do not imply health damage: armed projectile contacts/bursts and explicit shoves drive authoritative combat damage.
+Unlike the RPG, the extinguisher tank needs charge >= 0.8 (0.4 seconds held) for powered flight and a one-time impact burst. Thrust applies below 24 m/s. The burst affects other actors within 3.5 metres with line-of-sight checks and damage falling from 28 toward zero at the edge; it excludes that contact's direct victim. Ordinary thrown components arc under gravity without a burst. Direct hits deduplicate by actor ID across all limbs for each arming; reflection changes ownership and resets that hit history. Ordinary physical collisions do not imply health damage: armed projectile contacts/bursts and explicit shoves drive authoritative combat damage.
 
 ### Lockers And Alt Abilities
 
@@ -113,7 +115,7 @@ Players can jump off the roof to fight on bounded grounds and walk back into the
 
 ## Authority And Network
 
-ENet direct-IP sessions use UDP 7777 by default. All eight slots are available to remote players; the dedicated server has no player of its own. Registration checks protocol **14** and times out unregistered connections after twelve seconds. A reliable initial baseline includes actor rigs, held-body IDs, component inventories, projectiles, original/runtime furniture, Segway position and rider, roof access, gunship flight, and exterior breaches. A server disconnect returns clients to the lobby.
+ENet direct-IP sessions use UDP 7777 by default. All eight slots are available to remote players; the dedicated server has no player of its own. Registration checks protocol **15** and times out unregistered connections after twelve seconds. A reliable initial baseline includes actor rigs, held-body IDs, component inventories, projectiles, original/runtime furniture, Segway position and rider, roof access, gunship flight, and exterior breaches. A server disconnect returns clients to the lobby.
 
 The server owns all rigid-body simulation, bot decisions, charge timing, holds, contacts, damage, scoring, respawns, phases, and restocks. Clients submit bounded movement/aim commands at approximately 30 Hz and reliable action requests. After the reliable join baseline, player and combat snapshots target 20 Hz on unreliable channel 3 (DEFLATE, 262144-byte decoded budget, up to 64 fragments of 960 bytes). Authored furniture travels in independent compressed batches; clients discard stale updates per item. Losing a furniture batch no longer delays player movement.
 

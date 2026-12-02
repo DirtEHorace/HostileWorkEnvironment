@@ -12,7 +12,7 @@ const Effects = preload("res://remake/rumble_effects.gd")
 const RoofAccess = preload("res://remake/roof_access.gd")
 const Minion = preload("res://remake/rumble_minion.gd")
 const LoadoutRules = preload("res://remake/loadouts.gd")
-const PROTOCOL := 14
+const PROTOCOL := 15
 const Segway = preload("res://remake/segway.gd")
 var segway := Segway.new()
 const GRAPPLE_REACH := 1.5
@@ -504,6 +504,8 @@ func _begin_round() -> void:
 	phase = "setup"
 	remaining = SETUP_SECONDS
 	_reset_round_world()
+	var location: Vector3 = arena.spawn_points.pick_random()
+	_new_pickup("rpg", Catalog.component_ids("rpg"), Transform3D(Basis.IDENTITY, location + Vector3.UP * 0.2))
 	for actor: RumbleActor in actors.values():
 		actor.score = 0
 		actor.deaths = 0
@@ -870,7 +872,7 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 				return
 			var component_id := prop.remaining_parts[0]
 			var spec := Catalog.component(actor.weapon_kind, component_id)
-			var charge := 0.0 if prop.kind == "helicopter_key" else clampf(elapsed / Catalog.FULL_CHARGE_SECONDS, 0.0, 1.0)
+			var charge := 0.0 if prop.kind == "helicopter_key" or component_id == "memo" else clampf(elapsed / Catalog.FULL_CHARGE_SECONDS, 0.0, 1.0)
 			var direction := actor.get_aim_direction()
 			var source := prop.component_world_transform(component_id)
 			var release := Transform3D(source.basis, source * spec.bounds.get_center())
@@ -884,6 +886,9 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 			var target: Vector3 = aim_hit.get("position", aim_origin + direction * 75.0)
 			direction = (target - release.origin).normalized()
 			var inherited := prop.component_velocity(component_id)
+			if component_id == "memo":
+				release.basis = Basis.looking_at(direction, Vector3.RIGHT if absf(direction.y) > 0.99 else Vector3.UP)
+				inherited = Vector3.ZERO
 			var remaining_parts := prop.remaining_parts.slice(1)
 			prop.set_parts(remaining_parts)
 			if actor.weapon_kind == MINION_KIND and uses_alt(id, MINION_KIND) and minions.size() < MAX_MINIONS:
@@ -1153,7 +1158,7 @@ func _make_body_room() -> bool:
 		return true
 	for id: int in drop_expirations.keys():
 		var prop: RumblePickup = pickups.get(id)
-		if prop and prop.kind not in Catalog.OBJECTIVE_ITEMS and prop.holder_id == 0 and prop.sleeping:
+		if prop and not _loaded_rpg(prop) and prop.kind not in Catalog.OBJECTIVE_ITEMS and prop.holder_id == 0 and prop.sleeping:
 			var nearby := false
 			for actor: RumbleActor in actors.values():
 				nearby = nearby or actor.position.distance_to(prop.position) < 5.0
@@ -1275,18 +1280,22 @@ func _clear_drops() -> void:
 		get_tree().process_frame.disconnect(_expire_drops)
 
 
+func _loaded_rpg(prop: RumblePickup) -> bool:
+	return prop.kind == "rpg" and "memo" in prop.remaining_parts
+
+
 func _expire_drops() -> void:
 	if not multiplayer.is_server():
 		return
 	for id: int in drop_expirations.keys():
 		var prop: RumblePickup = pickups.get(id)
-		if prop and (prop.holder_id != 0 or prop.kind in Catalog.OBJECTIVE_ITEMS):
+		if prop and (prop.holder_id != 0 or prop.kind in Catalog.OBJECTIVE_ITEMS or _loaded_rpg(prop)):
 			continue
 		if not prop or not prop.available or (_now() >= float(drop_expirations[id]) and prop.sleeping):
 			_remove_drop(id)
 
 
-func _break_piece(prop: RumblePickup, id: String) -> void:
+func _break_piece(prop: RumblePickup, id: String, scatter := Vector3.ZERO) -> void:
 	var descriptor := Catalog.component(prop.kind, id)
 	var source := prop.component_world_transform(id)
 	var pose := Transform3D(source.basis, source * descriptor.bounds.get_center())
@@ -1297,7 +1306,7 @@ func _break_piece(prop: RumblePickup, id: String) -> void:
 	var holder := prop.holder_id
 	prop.set_parts(parts)
 	projectile_serial += 1
-	var piece := _spawn_shot(projectile_serial, 0, prop.kind, id, 0.0, pose, motion)
+	var piece := _spawn_shot(projectile_serial, 0, prop.kind, id, 0.0, pose, motion + scatter)
 	piece.angular_velocity = angular
 	piece.armed = false
 	if parts.is_empty():
@@ -1336,7 +1345,8 @@ func _spawn_shot(serial: int, owner: int, kind: String, component_id: String, ch
 		if actor:
 			exclusions = actor.collision_rids()
 		shot.arm(owner, exclusions)
-		shot.angular_velocity = Vector3(2.0, 1.0, -1.5) / maxf(1.0, sqrt(shot.mass))
+		if component_id != "memo":
+			shot.angular_velocity = Vector3(2.0, 1.0, -1.5) / maxf(1.0, sqrt(shot.mass))
 	projectiles[serial] = shot
 	return shot
 
@@ -1421,6 +1431,10 @@ func _clear_minions() -> void:
 func _shot_contact(shot: RumbleProjectile, collider: Object, at: Vector3, _normal: Vector3) -> void:
 	if phase not in ["running", "overtime"] or not is_instance_valid(shot) or not shot.armed:
 		return
+	if shot.is_office_rocket():
+		roof.hit_helicopter(shot, collider)
+		_detonate_memo(shot, at + _normal * 0.08)
+		return
 	if roof.hit_helicopter(shot, collider):
 		shot.armed = false
 		return
@@ -1479,11 +1493,39 @@ func _shot_contact(shot: RumbleProjectile, collider: Object, at: Vector3, _norma
 		return
 	if not target:
 		_part_impact(shot, collider, supply, at, _normal)
-	if supply and supply.available and supply.kind not in Catalog.OBJECTIVE_ITEMS and projectiles.size() < 64:
+	if supply and supply.available and not _loaded_rpg(supply) and supply.kind not in Catalog.OBJECTIVE_ITEMS and projectiles.size() < 64:
 		var momentum := shot.mass * shot.impact_velocity.length()
 		var part := supply.break_candidate(momentum)
 		if not part.is_empty() and momentum > 45.0:
 			_break_piece(supply, part)
+
+
+func _detonate_memo(shot: RumbleProjectile, at: Vector3) -> void:
+	_remove_shot(shot)
+	const RADIUS := 5.5
+	for actor: RumbleActor in actors.values():
+		var center := actor.position + Vector3.UP
+		var force := 1.0 - at.distance_to(center) / RADIUS
+		if force > 0 and _line_clear(at, center):
+			_damage(actor, shot.owner_id, 95.0 * force, (at.direction_to(center) + Vector3.UP * 0.4) * 20.0 * force, "rpg")
+	for bot: Minion in minions.values():
+		if bot.position.distance_to(at) < RADIUS and _line_clear(at, bot.position + Vector3.UP * 0.3):
+			_destroy_minion(bot, shot.owner_id)
+	for prop: RumblePickup in pickups.values():
+		if not prop.available or prop.holder_id != 0 or prop.kind in Catalog.OBJECTIVE_ITEMS or prop.kind == "rpg":
+			continue
+		var center := prop.global_transform * prop.center_of_mass
+		var force := 1.0 - at.distance_to(center) / RADIUS
+		if force <= 0 or not _line_clear(at, center):
+			continue
+		var outward := at.direction_to(center) * 9.0 + Vector3.UP * 3.0
+		for part in prop.remaining_parts.slice(0, ceili(3 * force)):
+			if projectiles.size() >= 64:
+				break
+			_break_piece(prop, part, (outward + Vector3.RIGHT.rotated(Vector3.UP, randf() * TAU) * 2.0) * force)
+		if prop.available:
+			prop.apply_central_impulse(outward * prop.mass * force)
+	_broadcast("combat_event", ["memo_delivered", shot.owner_id, 0, at, "rpg"])
 
 
 func _part_impact(shot: RumbleProjectile, collider: Object, supply: RumblePickup, at: Vector3, normal: Vector3) -> void:
@@ -1549,6 +1591,11 @@ func combat_event(kind: String, who: int, victim: int, at: Vector3, weapon: Stri
 	if not component_id.is_empty():
 		material = str(Catalog.component(weapon, component_id).get("material", material))
 	match kind:
+		"memo_delivered":
+			effects.memo_blast(at)
+			audio.play_impact("metal", at, 1.0)
+			if who == multiplayer.get_unique_id():
+				ui.notify("MEMO DELIVERED. Reply All has been disabled.", "info")
 		"missile_launch":
 			audio.play_launch(at, "metal", 1.0)
 		"missile_blast":

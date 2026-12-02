@@ -10,7 +10,7 @@ var release := ""
 
 
 func physics_checks(authoritative: bool) -> void:
-	check(game.PROTOCOL == 14, "Protocol 14: shared Segway")
+	check(game.PROTOCOL == 15, "Protocol 15: office RPG")
 	var state: Dictionary = game._snapshot()
 	check(state.frame is int and state.supplies.size() == 293, "frame and 293 non-dynamic supplies")
 	for data: Dictionary in state.actors:
@@ -159,6 +159,12 @@ func server() -> void:
 				floor_body.add_child(collision)
 				game.add_child(floor_body)
 				floor_body.position = Vector3(0, 49.5, 0)
+				# Keep this lane clear of the sprint/grapple fixture. Exercise actual
+				# rocket contact, then observe the server-created desk debris on peers.
+				game._new_pickup("desk", WeaponCatalog.component_ids("desk"), Transform3D(Basis.IDENTITY, Vector3(12, 50.02, -4)))
+				game.projectile_serial += 1
+				game._spawn_shot(game.projectile_serial, joined.front(), "rpg", "memo", 0.0,
+					Transform3D(Basis.IDENTITY, Vector3(12, 50.74, 8)), Vector3.FORWARD * 12.0)
 				var runner = game.actors[joined.back()]
 				runner.reset_at(Vector3(0, 50.1, 8))
 				game._give_starter(runner)
@@ -313,6 +319,7 @@ func client() -> void:
 	check(game.actors.size() == maxi(5, expected), "balanced replicated roster")
 	print("ROSTER " + roster())
 	physics_checks(false)
+	check(game.pickups.values().filter(func(p): return p.kind == "rpg").size() == 1, "one shared RPG on join")
 	var stable_roster := roster()
 	var victim_id: int = humans()[0]
 	var victim = game.actors[victim_id]
@@ -324,6 +331,8 @@ func client() -> void:
 	var saw_motion := false
 	var saw_tilt := false
 	var saw_reveal := false
+	var saw_memo := false
+	var saw_desk_debris := false
 	var requested_grapple := false
 	var punched := false
 	var saw_punch := false
@@ -371,6 +380,9 @@ func client() -> void:
 				check(held.global_position.distance_to(pose.origin) < 0.08, "chair tracks sprinting, turning client's camera")
 				grip_samples += 1
 		saw_reveal = saw_reveal or game.ui._event.text == game.RoofAccess.REVEAL_BANNER
+		for shot: RumbleProjectile in game.projectiles.values():
+			saw_memo = saw_memo or (shot.is_office_rocket() and shot.position.y > 45 and shot.position.z < 5)
+			saw_desk_debris = saw_desk_debris or (shot.kind == "desk" and not shot.armed and shot.position.y > 45)
 		if game.last_snapshot == observed_frame:
 			continue
 		observed_frame = game.last_snapshot
@@ -400,6 +412,7 @@ func client() -> void:
 	check(saw_ko and saw_revive and saw_counter, "client lifecycle KO=%s revive=%s counter=%s" % [saw_ko, saw_revive, saw_counter])
 	check(saw_motion and saw_tilt, "selected chair snapshot motion=%s tilt=%s" % [saw_motion, saw_tilt])
 	check(saw_reveal, "Both clients display the reveal banner during the round")
+	check(saw_memo and saw_desk_debris, "replicated memo flight=%s and blast debris=%s" % [saw_memo, saw_desk_debris])
 	check(saw_punch and saw_release and victim.health == 90, "replicated grapple punch=%s released=%s health=%.1f" % [saw_punch, saw_release, victim.health])
 	check(game.roof.door_index >= 0 and game.roof._door.visible, "Server-selected door replicated")
 	check(game.roof.health == 0.0 and not game.roof.get_node("Helicopter").visible, "Helicopter destruction replicated")
