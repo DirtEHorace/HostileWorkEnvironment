@@ -2,6 +2,12 @@ class_name RumblePickup
 extends RigidBody3D
 
 const Catalog = preload("res://remake/weapon_catalog.gd")
+signal wind_hit(victim: Node, owner_id: int, speed: float, motion: Vector3, point: Vector3)
+
+var wind_owner := 0
+var _wind_left := 0.0
+var _wind_hits := {}
+var _wind_motion := {}
 
 var pickup_id: int = 0
 var kind: String = "chair"
@@ -114,6 +120,7 @@ func _set_mass(body: RigidBody3D, ids: PackedStringArray, factor: float) -> void
 
 
 func _refresh_geometry() -> void:
+	clear_wind()
 	var old_state := capture_physics()
 	for joint: Joint3D in _joints.values():
 		joint.free()
@@ -222,6 +229,8 @@ func _apply_availability() -> void:
 	var usable := available and not remaining_parts.is_empty()
 	visible = usable
 	freeze = not usable or not simulation_enabled or holder_id != 0 or planted
+	if freeze:
+		clear_wind()
 	_update_collision_filters()
 	for shape in _shapes:
 		shape.disabled = not usable
@@ -334,6 +343,7 @@ func drive_hold(target: Transform3D) -> void:
 
 
 func reset_home(pose: Transform3D, full_parts: PackedStringArray) -> void:
+	clear_wind()
 	planted = false
 	planted_by = 0
 	end_hold()
@@ -386,7 +396,60 @@ func apply_physics(state: Dictionary, snap: bool = false) -> void:
 			_write_state(_bodies[id], state.get("joints", {}).get(id, {"t": global_transform}))
 
 
+func clear_wind() -> void:
+	if wind_owner == 0:
+		return
+	for body: RigidBody3D in [self] + _bodies.values():
+		body.max_contacts_reported = 0
+	wind_owner = 0
+	_wind_left = 0
+	_wind_motion.clear()
+	_wind_hits.clear()
+
+
+func blow_loose(owner_id: int, direction: Vector3, speed: float) -> void:
+	if freeze or not simulation_enabled:
+		return
+	var gain := clampf(speed - linear_velocity.dot(direction), 0, speed)
+	if gain < 0.5:
+		return
+	if wind_owner != owner_id:
+		_wind_hits.clear()
+	wind_owner = owner_id
+	_wind_left = 1.5
+	for body: RigidBody3D in [self] + _bodies.values():
+		body.max_contacts_reported = 12
+		body.sleeping = false
+		_wind_motion[body] = body.linear_velocity + direction * gain
+		body.apply_central_impulse(direction * gain * body.mass)
+
+
+func _wind_contacts(delta: float) -> void:
+	_wind_left -= delta
+	if _wind_left <= 0 or sleeping or freeze:
+		clear_wind()
+		return
+	for body: RigidBody3D in [self] + _bodies.values():
+		var state := PhysicsServer3D.body_get_direct_state(body.get_rid())
+		if not state:
+			continue
+		var motion: Vector3 = _wind_motion[body]
+		_wind_motion[body] = body.linear_velocity
+		for i in state.get_contact_count():
+			var collider := state.get_contact_collider_object(i) as Node
+			if not collider or not collider.has_meta("actor"):
+				continue
+			var id := int(collider.get_meta("actor_id"))
+			var speed := -motion.dot(state.get_contact_local_normal(i))
+			if id == wind_owner or _wind_hits.has(id) or speed < 3.0:
+				continue
+			_wind_hits[id] = true
+			wind_hit.emit(collider.get_meta("actor"), wind_owner, speed, motion, state.get_contact_local_position(i))
+
+
 func _physics_process(delta: float) -> void:
+	if wind_owner != 0:
+		_wind_contacts(delta)
 	# Jolt may leave a sleeper suspended when a static support is deleted.
 	# Stagger compound contact probes; never wake an entire resting map at once.
 	if simulation_enabled and sleeping and not freeze and (Engine.get_physics_frames() + get_instance_id()) % 30 == 0:

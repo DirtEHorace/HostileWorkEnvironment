@@ -392,6 +392,9 @@ func _balance_roster() -> void:
 
 
 func _remove_actor(id: int) -> void:
+	for prop: RumblePickup in pickups.values():
+		if prop.wind_owner == id:
+			prop.clear_wind()
 	if segway.rider == id:
 		segway.park(actors)
 	for other: RumbleActor in actors.values():
@@ -1163,23 +1166,63 @@ func _locker_closed() -> void:
 func _blow(actor: RumbleActor, tool: RumblePickup) -> void:
 	var eye := actor.grapple_eye()
 	var aim := actor.get_aim_direction()
+	var exclusions := actor.collision_rids() + tool.collision_rids()
 	_broadcast("combat_event", ["gust", actor.actor_id, 0, eye, "leaf_blower"])
 	for victim: RumbleActor in actors.values():
 		if not _can_damage(victim, actor.actor_id):
 			continue
 		var chest := victim._rig.bodies[1].global_position
-		var offset := chest - eye
-		if offset.length() > GUST_RANGE or aim.dot(offset.normalized()) < 0.87:
-			continue
-		var query := PhysicsRayQueryParameters3D.create(eye, chest, 1 | 4)
-		query.exclude = actor.collision_rids() + tool.collision_rids()
-		if not get_world_3d().direct_space_state.intersect_ray(query).is_empty():
+		if not _gust_reaches(eye, aim, chest, exclusions + victim.collision_rids()):
 			continue
 		_end_grapple(victim.actor_id)
 		if victim.riding:
 			segway.park(actors)
 		var launch := (aim + Vector3.UP * 0.20).normalized()
-		victim._rig.launch_gust(actor.actor_id, launch, lerpf(16, 9, offset.length() / GUST_RANGE))
+		victim._rig.launch_gust(actor.actor_id, launch, lerpf(16, 9, eye.distance_to(chest) / GUST_RANGE))
+	# Give even floor-level props enough lift to clear the carpet.
+	var flow := Vector3(aim.x, maxf(0.20, aim.y + 0.20), aim.z).normalized()
+	for prop: RumblePickup in pickups.values():
+		if prop.freeze or not prop.available or eye.distance_squared_to(prop.position) > (GUST_RANGE + 4.0) ** 2:
+			continue
+		var center := prop.global_transform * prop.center_of_mass
+		if not _gust_reaches(eye, aim, center, exclusions + prop.collision_rids()):
+			continue
+		var mass_kg := Catalog.physics_mass(prop.kind, prop.remaining_parts)
+		var speed := _gust_object_speed(mass_kg, eye.distance_to(center))
+		if not prop.wind_hit.is_connected(_wind_object_hit):
+			prop.wind_hit.connect(_wind_object_hit)
+		prop.blow_loose(actor.actor_id, flow, speed)
+		_settle_supported_props(prop)
+	for piece: RumbleProjectile in projectiles.values():
+		if piece.armed or piece.is_office_rocket() or not _gust_reaches(eye, aim, piece.position, exclusions):
+			continue
+		piece.linear_velocity = flow * _gust_object_speed(piece.mass, eye.distance_to(piece.position))
+		var spec := Catalog.component(piece.kind, piece.component_id)
+		piece.damage = spec.damage
+		piece.knockback = spec.knockback
+		piece.charged = 0.0
+		if piece.has_meta("hot_seat"):
+			piece.remove_meta("hot_seat")
+		piece.arm(actor.actor_id, actor.collision_rids())
+
+
+func _gust_reaches(eye: Vector3, aim: Vector3, point: Vector3, exclusions: Array[RID]) -> bool:
+	var offset := point - eye
+	if offset.length_squared() > GUST_RANGE * GUST_RANGE or aim.dot(offset.normalized()) < 0.87:
+		return false
+	var query := PhysicsRayQueryParameters3D.create(eye, point, 1 | 2 | 4)
+	query.exclude = exclusions
+	return get_world_3d().direct_space_state.intersect_ray(query).is_empty()
+
+
+func _gust_object_speed(mass_kg: float, distance: float) -> float:
+	return clampf(25.0 / (1.0 + 0.20 * sqrt(mass_kg)), 6.0, 22.0) * lerpf(1.0, 0.72, distance / GUST_RANGE)
+
+
+func _wind_object_hit(victim: RumbleActor, owner_id: int, speed: float, motion: Vector3, point: Vector3) -> void:
+	if actors.has(owner_id) and _can_damage(victim, owner_id):
+		_damage(victim, owner_id, clampf(speed * 2.6, 8, 55), motion.normalized() * minf(speed, 10), "leaf_blower", point)
+		_broadcast("combat_event", ["gust_crash", owner_id, victim.actor_id, point, "leaf_blower"])
 
 
 func _check_gust_crash(victim: RumbleActor, delta: float) -> void:
