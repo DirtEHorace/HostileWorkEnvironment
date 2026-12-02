@@ -12,7 +12,9 @@ const Effects = preload("res://remake/rumble_effects.gd")
 const RoofAccess = preload("res://remake/roof_access.gd")
 const Minion = preload("res://remake/rumble_minion.gd")
 const LoadoutRules = preload("res://remake/loadouts.gd")
-const PROTOCOL := 13
+const PROTOCOL := 14
+const Segway = preload("res://remake/segway.gd")
+var segway := Segway.new()
 const GRAPPLE_REACH := 1.5
 const GRAPPLE_BREAK_DISTANCE := 2.1
 ## Throwing a monitor component deploys a walking CRT instead of a projectile.
@@ -111,6 +113,7 @@ func _ready() -> void:
 	arena = Arena.new()
 	arena.name = "Arena"
 	add_child(arena)
+	add_child(segway)
 	roof = RoofAccess.new()
 	roof.game = self
 	roof.arena = arena
@@ -255,6 +258,7 @@ func join_game(address: String = SessionMenu.DEFAULT_SERVER_ADDRESS) -> void:
 
 
 func leave_session(message: String = "") -> void:
+	segway.park(actors, true)
 	roof.reset()
 	for id: int in held_bodies.keys():
 		_release_hold(id)
@@ -382,6 +386,8 @@ func _balance_roster() -> void:
 
 
 func _remove_actor(id: int) -> void:
+	if segway.rider == id:
+		segway.park(actors)
 	_end_grapple(id)
 	if multiplayer.is_server() and roof.pilot == id:
 		roof.dismount(false)
@@ -469,6 +475,7 @@ func _safe_spawn(id: int) -> Vector3:
 
 
 func _reset_round_world() -> void:
+	segway.park(actors, true)
 	local_throw_ready = 0.0
 	buffered_taps.clear()
 	for id: int in actors:
@@ -534,7 +541,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	var actor: RumbleActor = actors.get(multiplayer.get_unique_id())
 	if event.is_action_pressed("interact") and not event.is_echo():
 		local_charge = -1.0
-		if actor and not is_instance_valid(hovered) and _locker_reachable(actor):
+		if actor and (actor.riding or segway.can_board(actor)):
+			_send_action("segway")
+		elif actor and not is_instance_valid(hovered) and _locker_reachable(actor):
 			_open_locker()
 		elif actor and not roof.interaction(actor).is_empty():
 			_send_action("roof_interact")
@@ -549,6 +558,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_released("interact"):
 		_send_action("release_grapple")
 	if event.is_action_pressed("attack") and local_charge < 0.0:
+		if actor and actor.riding:
+			return
 		if actor and roof.pilot == actor.actor_id:
 			_send_action("roof_fire")
 		elif actor and arena.in_break_room(actor.position):
@@ -682,9 +693,12 @@ func _physics_process(delta: float) -> void:
 			if arena.in_break_room(actor.position):
 				_recall_belongings(id)
 			if roof.outside(actor.position):
+				if actor.riding:
+					segway.park(actors, true)
 				_end_grapple(id)
 				_release_hold(id)
 				actor.reset_at(_safe_spawn(id))
+		segway.step(self)
 		roof.step(delta, pilot_command)
 		for actor: RumbleActor in actors.values():
 			if actor.grapple_target != 0:
@@ -751,7 +765,23 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 			return
 		actor.aim_yaw = fposmod(yaw, TAU)
 		actor.aim_pitch = clampf(pitch, -1.45, 1.45)
-	if actor.grapple_holder != 0:
+	if action == "segway":
+		if actor.riding:
+			segway.park(actors)
+			for side in [1.0, -1.0]:
+				var step_off := actor.global_basis.x * float(side) * 0.95
+				if not actor.test_motion(step_off):
+					actor.set_pose(actor.position + step_off, actor.aim_yaw, actor.aim_pitch)
+					break
+		elif segway.can_board(actor) and actor.seated_until <= _now():
+			_release_hold(id)
+			charge_starts.erase(id)
+			buffered_taps.erase(id)
+			actor.set_pose(segway.position + Vector3.UP * Segway.DECK_HEIGHT, actor.aim_yaw, actor.aim_pitch)
+			segway.rider = id
+			actor.riding = true
+		return
+	if actor.riding or actor.grapple_holder != 0:
 		return
 	if actor.grapple_target != 0:
 		if action == "bare_attack" and _now() >= float(attack_ready.get(id, 0.0)):
@@ -1481,6 +1511,8 @@ func _damage(target: RumbleActor, attacker: int, amount: float, impulse: Vector3
 	var lethal := target.health <= 0.0
 	_broadcast("combat_event", ["ko" if lethal else "hit", attacker, target.actor_id, at if at.is_finite() else target.position + Vector3.UP, weapon])
 	if lethal:
+		if target.riding:
+			segway.park(actors)
 		_end_grapple(target.actor_id)
 		target.motor_enabled = false
 		target.deaths += 1
@@ -1513,7 +1545,7 @@ func combat_event(kind: String, who: int, victim: int, at: Vector3, weapon: Stri
 		actor.animate_action(kind)
 	if dedicated:
 		return
-	var material := str(Catalog.spec(weapon).get("material", "plastic")) if weapon not in ["", "shove", "fists"] else "soft"
+	var material := str(Catalog.spec(weapon).get("material", "plastic")) if weapon not in ["", "shove", "fists", "segway"] else "soft"
 	if not component_id.is_empty():
 		material = str(Catalog.component(weapon, component_id).get("material", material))
 	match kind:
@@ -1594,6 +1626,8 @@ func announce(text: String, kind: String = "info") -> void:
 
 
 func _process(delta: float) -> void:
+	if not multiplayer.is_server() and actors.has(segway.rider):
+		segway.follow(actors[segway.rider])
 	if connecting and _now() > connection_deadline:
 		leave_session("Connection timed out. Please try again.")
 	if phase == "lobby":
@@ -1786,9 +1820,12 @@ func _update_local_ui(delta: float) -> void:
 		prompt = "%s  OPEN LOCKER" % interact_key
 	elif is_shielding(actor) and prompt.is_empty():
 		prompt = "%s  PLACE SHIELD" % ui._binding("place_shield", "R")
+	var ride_prompt := phase in ["running", "overtime"] and (actor.riding or segway.can_board(actor))
+	if ride_prompt:
+		prompt = "%s  %s SEGWAY" % [interact_key, "DISMOUNT" if actor.riding else "RIDE"]
 	ui.update_hud({"kind": actor.weapon_kind, "parts": actor.remaining_parts, "pilot_status": pilot_status, "missile_reload": missile_reload,
 		"health": actor.health, "score": actor.score, "time": clock, "phase": phase, "room": arena.room_name(actor.position), "weapon": actor.weapon_kind.replace("_", " ") if not actor.weapon_kind.is_empty() else "Bare hands", "ammo": actor.ammo, "next_part": next_part, "charge": charge, "counter_ready": _now() >= float(counter_ready.get(actor.actor_id, 0.0)), "protected": actor.protected_until > _now() or phase == "setup" or arena.in_break_room(actor.position), "brace": _input_active() and Input.is_action_pressed("slide"), "prompt": prompt, "event": event, "alive": actor.health > 0.0})
-	if not roof_action.is_empty() or grapple_prompt:
+	if ride_prompt or not roof_action.is_empty() or grapple_prompt:
 		ui.place_prompt(get_viewport().get_visible_rect().size * Vector2(0.5, 0.6))
 	elif hovered_piece or hovered:
 		var target := hovered_piece.global_position if hovered_piece else hovered.interaction_point()
@@ -1796,7 +1833,7 @@ func _update_local_ui(delta: float) -> void:
 			ui.place_prompt(actor.camera.unproject_position(target))
 	ui.set_scoreboard(standings(), Input.is_action_pressed("scoreboard") and not menu.is_open)
 	var speed := Vector2(actor.velocity.x, actor.velocity.z).length()
-	if speed > 1.0 and actor.is_on_floor() and actor.health > 0.0:
+	if not actor.riding and speed > 1.0 and actor.is_on_floor() and actor.health > 0.0:
 		footsteps += delta * speed
 		if footsteps >= 2.8:
 			footsteps = 0.0
@@ -1839,7 +1876,7 @@ func _snapshot(incremental: bool = false) -> Dictionary:
 	var bots: Array = []
 	for minion: Minion in minions.values():
 		bots.append(minion.capture_physics())
-	return {"frame": snapshot_serial, "round": round_number, "phase": phase, "time": remaining, "actors": people, "shots": shots, "supplies": supplies, "drops": drops, "minions": bots, "event": event_name, "counters": counter_scores, "roof": roof.capture(now)}
+	return {"frame": snapshot_serial, "round": round_number, "phase": phase, "time": remaining, "actors": people, "shots": shots, "supplies": supplies, "drops": drops, "minions": bots, "event": event_name, "counters": counter_scores, "roof": roof.capture(now), "segway": [segway.rider, segway.transform]}
 
 
 @rpc("authority", "reliable")
@@ -1947,6 +1984,8 @@ func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
 	if new_round:
 		roof.reveal_banner_until = 0.0
 	roof.apply(state.roof, _now())
+	segway.rider = state.segway[0]
+	segway.transform = state.segway[1]
 	held_bodies.clear()
 	var present: Array = []
 	for data: Dictionary in state.actors:
@@ -1961,6 +2000,7 @@ func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
 		actor.set_meta("roof_warp", int(data.roof_warp))
 		actor.simulation_enabled = false
 		actor.set_piloting(roof.pilot == id)
+		actor.riding = segway.rider == id
 		if force_snap or fresh or new_round or revived:
 			if actor.is_local:
 				local_yaw = data.y

@@ -115,7 +115,7 @@ func teleport(feet: Vector3, yaw: float) -> void:
 	grounded = false
 
 
-func step(delta: float, wish: Vector3, yaw: float, jump: bool, motors: bool, brace: bool = false) -> void:
+func step(delta: float, wish: Vector3, yaw: float, jump: bool, motors: bool, brace: bool = false, riding: bool = false) -> void:
 	stagger = maxf(0.0, stagger - delta)
 	jump_lock = maxf(0.0, jump_lock - delta)
 	var pelvis := bodies[0]
@@ -129,13 +129,14 @@ func step(delta: float, wish: Vector3, yaw: float, jump: bool, motors: bool, bra
 		var hit := space.intersect_ray(query)
 		if not hit.is_empty() and Vector3(hit.normal).y > 0.62:
 			ground_y = maxf(ground_y, hit.position.y)
-	grounded = ground_y != -INF and pelvis.global_position.y - ground_y < 1.12 and jump_lock <= 0.0
+	var deck := preload("res://remake/segway.gd").DECK_HEIGHT if riding else 0.0
+	grounded = ground_y != -INF and pelvis.global_position.y - ground_y < 1.12 + deck and jump_lock <= 0.0
 	if not motors:
 		return
 	var strength := (0.35 if brace else 0.18) if stagger > 0.0 else 1.0
 	var support := 0.0
 	if grounded:
-		support = clampf((ground_y + PELVIS_HEIGHT - pelvis.global_position.y) * 110.0 - pelvis.linear_velocity.y * 18.0 + 9.8, 0.0, 85.0)
+		support = clampf((ground_y + deck + PELVIS_HEIGHT - pelvis.global_position.y) * 110.0 - pelvis.linear_velocity.y * 18.0 + 9.8, 0.0, 85.0)
 	if jump and grounded:
 		for body: RigidBody3D in bodies:
 			body.apply_central_impulse(Vector3.UP * body.mass * 7.0)
@@ -150,7 +151,9 @@ func step(delta: float, wish: Vector3, yaw: float, jump: bool, motors: bool, bra
 		var body := bodies[i]
 		body.apply_central_force(body.mass * (acceleration + Vector3.UP * support * strength))
 		var pitch := 0.0
-		if i >= 7:
+		if riding:
+			pitch = -0.85 if i in [3, 4, 5, 6] else 0.0
+		elif i >= 7:
 			pitch = sin(phase + (PI if i >= 9 else 0.0)) * minf(speed / 8.2, 1.0) * 0.65
 		elif i >= 3:
 			pitch = -0.65 if brace else -sin(phase + (PI if i >= 5 else 0.0)) * minf(speed / 8.2, 1.0) * 0.4

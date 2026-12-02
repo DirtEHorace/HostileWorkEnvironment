@@ -142,6 +142,7 @@ func simulate(delta: float, input: Dictionary) -> void:
 
 
 var grapple_target := 0
+var riding := false
 var grapple_holder := 0
 var escape_time := 0.0
 
@@ -168,6 +169,8 @@ func _wish_velocity(input: Dictionary) -> Vector3:
 	var move: Vector2 = input.get("move", Vector2.ZERO)
 	move = move.limit_length()
 	var wish := Basis(Vector3.UP, aim_yaw) * Vector3(move.x, 0, move.y)
+	if riding:
+		return wish * 12.0
 	wish *= RUN_SPEED if bool(input.get("sprint", false)) else WALK_SPEED
 	return wish * 0.45 if grapple_target != 0 or bool(input.get("slide", false)) else wish
 
@@ -177,7 +180,7 @@ func _physics_process(delta: float) -> void:
 		var wish := _wish_velocity(_motor_input)
 		var brace := bool(_motor_input.get("slide", false))
 		var jump: bool = grapple_holder == 0 and grapple_target == 0 and _motor_input.get("jump", false)
-		_rig.step(delta, wish, aim_yaw, jump and not _jump_held, not piloting and motor_enabled and health > 0.0 and dead_until <= Time.get_ticks_msec() * 0.001, brace)
+		_rig.step(delta, wish, aim_yaw, jump and not _jump_held and not riding, not piloting and motor_enabled and health > 0.0 and dead_until <= Time.get_ticks_msec() * 0.001, brace and not riding, riding)
 		_jump_held = jump
 	else:
 		# Replica floor queries serve UI/bots only; no client forces or integration.

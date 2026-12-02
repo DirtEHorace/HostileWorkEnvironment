@@ -10,7 +10,7 @@ var release := ""
 
 
 func physics_checks(authoritative: bool) -> void:
-	check(game.PROTOCOL == 13, "Protocol 13: locker loadouts and alt abilities")
+	check(game.PROTOCOL == 14, "Protocol 14: shared Segway")
 	var state: Dictionary = game._snapshot()
 	check(state.frame is int and state.supplies.size() == 293, "frame and 293 non-dynamic supplies")
 	for data: Dictionary in state.actors:
