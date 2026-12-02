@@ -15,6 +15,7 @@ var stagger := 0.0
 var phase := 0.0
 var jump_lock := 0.0
 var total_mass := 0.0
+var scattered := false
 
 
 func build(actor: Node3D, authoritative: bool) -> void:
@@ -69,6 +70,10 @@ func build(actor: Node3D, authoritative: bool) -> void:
 		for other: RigidBody3D in bodies:
 			if body != other:
 				body.add_collision_exception_with(other)
+	_connect_limbs(actor.global_transform)
+
+
+func _connect_limbs(pose: Transform3D) -> void:
 	var links := [[0, 1, Vector3(0, 0.92, 0)], [1, 2, Vector3(0, 1.32, 0)],
 		[1, 3, Vector3(-0.30, 1.23, 0)], [3, 4, Vector3(-0.35, 0.97, 0)],
 		[1, 5, Vector3(0.30, 1.23, 0)], [5, 6, Vector3(0.35, 0.97, 0)],
@@ -78,11 +83,26 @@ func build(actor: Node3D, authoritative: bool) -> void:
 		var joint := ConeTwistJoint3D.new()
 		joint.top_level = true
 		add_child(joint)
-		joint.global_position = actor.global_transform * link[2]
+		joint.global_transform = Transform3D(pose.basis, pose * link[2])
 		joint.set_param(ConeTwistJoint3D.PARAM_SWING_SPAN, 0.8 if int(link[1]) < 3 else 1.2)
 		joint.set_param(ConeTwistJoint3D.PARAM_TWIST_SPAN, 0.45)
 		joint.node_a = joint.get_path_to(bodies[link[0]])
 		joint.node_b = joint.get_path_to(bodies[link[1]])
+
+
+func scatter(blast_push: Vector3) -> void:
+	if scattered:
+		return
+	scattered = true
+	for joint in get_children():
+		if joint is ConeTwistJoint3D:
+			joint.free()
+	var center := bodies[1].global_position
+	for limb in bodies:
+		var outward := center.direction_to(limb.global_position)
+		var kick := outward * randf_range(4.5, 7.5) + Vector3.UP * randf_range(3, 5) + blast_push.limit_length(4)
+		limb.apply_central_impulse(limb.mass * kick)
+		limb.angular_velocity = Vector3(randf_range(-9, 9), randf_range(-7, 7), randf_range(-9, 9))
 
 
 func collision_rids() -> Array[RID]:
@@ -113,6 +133,9 @@ func teleport(feet: Vector3, yaw: float) -> void:
 		bodies[i].angular_velocity = Vector3.ZERO
 		bodies[i].sleeping = false
 		bodies[i].reset_physics_interpolation()
+	if scattered:
+		_connect_limbs(Transform3D(facing, feet))
+		scattered = false
 	targets.clear()
 	_samples.clear()
 	stagger = 0.0

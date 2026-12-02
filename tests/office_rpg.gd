@@ -53,6 +53,7 @@ func run() -> void:
 		var victim: RumbleActor = game.actors[-1]
 		victim.set_pose(at + Vector3.LEFT - Vector3.UP, 0, 0)
 		victim.protected_until = 0
+		victim.health = 40
 		var behind: RumbleActor = game.actors[-2]
 		behind.set_pose(at + Vector3.RIGHT * 2 - Vector3.UP, 0, 0)
 		behind.protected_until = 0
@@ -60,7 +61,14 @@ func run() -> void:
 		await physics_frame
 		game._shot_contact(shot, wall, at, Vector3.LEFT)
 		check(not shot.armed and not game.projectiles.has(shot.projectile_id), "first impact consumes memo")
-		check(victim.health < 100 and behind.health == 100, "blast damages only exposed employees")
+		check(victim.health == 0 and behind.health == 100, "blast kills only the exposed employee")
+		check(victim._rig.scattered and victim._rig.find_children("*", "ConeTwistJoint3D", false, false).is_empty(), "rocket KO separates the physical limbs")
+		check(game.effects.find_children("*", "CPUParticles3D", false, false).size() == 1, "lethal blast emits one blood spray")
+		for i in 8:
+			await physics_frame
+		check(victim._rig.bodies[4].global_position.distance_to(victim._rig.bodies[6].global_position) > 1.1, "arms fly apart after rocket KO")
+		victim.reset_at(Vector3.ZERO)
+		check(not victim._rig.scattered and victim._rig.find_children("*", "ConeTwistJoint3D", false, false).size() == 10, "respawn reconnects every limb")
 	var old_id := prop.pickup_id
 	game._begin_round()
 	check(not game.pickups.has(old_id) and game.pickups.values().filter(func(p): return p.kind == "rpg").size() == 1, "new round replaces spent launcher")

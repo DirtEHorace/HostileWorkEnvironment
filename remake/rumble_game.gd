@@ -1507,7 +1507,7 @@ func _detonate_memo(shot: RumbleProjectile, at: Vector3) -> void:
 		var center := actor.position + Vector3.UP
 		var force := 1.0 - at.distance_to(center) / RADIUS
 		if force > 0 and _line_clear(at, center):
-			_damage(actor, shot.owner_id, 95.0 * force, (at.direction_to(center) + Vector3.UP * 0.4) * 20.0 * force, "rpg")
+			_damage(actor, shot.owner_id, 95.0 * force, (at.direction_to(center) + Vector3.UP * 0.4) * 20.0 * force, "rpg", center, "memo")
 	for bot: Minion in minions.values():
 		if bot.position.distance_to(at) < RADIUS and _line_clear(at, bot.position + Vector3.UP * 0.3):
 			_destroy_minion(bot, shot.owner_id)
@@ -1545,13 +1545,15 @@ func _can_damage(target: RumbleActor, attacker: int) -> bool:
 		and target.actor_id != attacker and not target.piloting and not arena.in_break_room(target.position)
 
 
-func _damage(target: RumbleActor, attacker: int, amount: float, impulse: Vector3, weapon: String, at: Vector3 = Vector3.INF) -> void:
+func _damage(target: RumbleActor, attacker: int, amount: float, impulse: Vector3, weapon: String, at: Vector3 = Vector3.INF, component: String = "") -> void:
 	if not _can_damage(target, attacker):
 		return
 	target.health = maxf(0.0, target.health - amount)
 	target.apply_impulse(impulse.limit_length(20.0) * 8.0 + Vector3.UP * 12.0, at)
 	var lethal := target.health <= 0.0
-	_broadcast("combat_event", ["ko" if lethal else "hit", attacker, target.actor_id, at if at.is_finite() else target.position + Vector3.UP, weapon])
+	if lethal and weapon == "rpg" and component == "memo":
+		target._rig.scatter(impulse)
+	_broadcast("combat_event", ["ko" if lethal else "hit", attacker, target.actor_id, at if at.is_finite() else target.position + Vector3.UP, weapon, component])
 	if lethal:
 		if target.riding:
 			segway.park(actors)
@@ -1632,6 +1634,8 @@ func combat_event(kind: String, who: int, victim: int, at: Vector3, weapon: Stri
 			if who == multiplayer.get_unique_id():
 				ui.notify("RETURN TO SENDER", "info")
 		"hit", "ko":
+			if kind == "ko" and weapon == "rpg" and component_id == "memo":
+				effects.blood_burst(at)
 			var target: RumbleActor = actors.get(victim)
 			if target:
 				target.impact_feedback(0.6)
