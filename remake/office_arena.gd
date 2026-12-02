@@ -12,6 +12,11 @@ const STAIRWELL_RETURN := Vector3(-22.83, GROUNDS_Y + 1.1, -22.5)
 const CHAIR_SITES := [Vector3(-34, GROUNDS_Y, -11), Vector3(-35, GROUNDS_Y, 11),
 	Vector3(-31, GROUNDS_Y, 21), Vector3(-29, GROUNDS_Y, -25)]
 const ACTOR_HEIGHT: float = 1.7
+## One break-room locker per employee slot, four along each side wall.
+const LOCKER_COUNT := 8
+const LOCKER_Z := [19.4, 20.9, 22.4, 23.9]
+const LOCKER_STEEL := Color("6f7d74")
+const STEEL_HANDLE := Color("c9c3ad")
 const ACTOR_RADIUS: float = 0.35
 const CREAM: Color = Color("d8d0bd")
 const PETROL: Color = Color("444940")
@@ -39,6 +44,7 @@ const BAY_FINISHES := {
 
 var spawn_points: Array[Vector3] = []
 var break_door: StaticBody3D
+var locker_labels: Array[Label3D] = []
 var pickup_spawns: Array[Dictionary] = []
 var navigation_ready: bool = false
 var _graph: AStar3D = AStar3D.new()
@@ -632,7 +638,8 @@ func _build_break_room() -> void:
 	_box(Vector3(0, 0.22, 25.45), Vector3(6, 0.44, 0.65), WOOD, true)
 	for x: float in [-2.8, 2.8]:
 		_box(Vector3(x, 3.43, 22), Vector3(0.42, 0.06, 3), Color("fff9e5"))
-	_label("BREAK ROOM", Vector3(0, 2.4, 25.85), 38, CREAM, PI)
+	_label("BREAK ROOM  /  SAFE ZONE", Vector3(0, 2.4, 25.85), 38, CREAM, PI)
+	_build_lockers()
 	_label("MAIN FLOOR", Vector3(0, 3.1, 18.18), 38, ORANGE)
 	break_door = StaticBody3D.new()
 	break_door.collision_mask = 0
@@ -651,6 +658,43 @@ func _build_break_room() -> void:
 	mesh.material = material
 	panel.mesh = mesh
 	break_door.add_child(panel)
+
+
+func _build_lockers() -> void:
+	for index in LOCKER_COUNT:
+		var side := -1.0 if index < 4 else 1.0
+		var z: float = LOCKER_Z[index % 4]
+		# Steel cabinet flush with the side wall; its door faces into the room.
+		var face := side * 4.36
+		_box(Vector3(side * 4.62, 1.0, z), Vector3(0.5, 2.0, 1.2), LOCKER_STEEL, true)
+		_box(Vector3(face, 1.0, z), Vector3(0.03, 1.9, 1.1), LOCKER_STEEL.lightened(0.12))
+		for vent in 4:
+			_box(Vector3(face - side * 0.012, 1.62 + vent * 0.07, z), Vector3(0.02, 0.025, 0.6), INK)
+		_box(Vector3(face - side * 0.02, 1.0, z + 0.42), Vector3(0.04, 0.22, 0.05), STEEL_HANDLE)
+		var label := Label3D.new()
+		label.text = "VACANT"
+		label.position = Vector3(face - side * 0.03, 1.32, z)
+		label.rotation.y = -side * PI / 2.0
+		label.font_size = 26
+		label.pixel_size = 0.008
+		label.modulate = CREAM
+		label.outline_size = 6
+		label.outline_modulate = INK
+		label.width = 130.0
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		add_child(label)
+		locker_labels.append(label)
+
+
+## Where an employee stands to use the locker in this slot.
+func locker_point(index: int) -> Vector3:
+	var side := -1.0 if index < 4 else 1.0
+	return to_global(Vector3(side * 3.75, 0.0, LOCKER_Z[posmod(index, LOCKER_COUNT) % 4]))
+
+
+func set_locker_name(index: int, text: String) -> void:
+	if index >= 0 and index < locker_labels.size() and locker_labels[index].text != text:
+		locker_labels[index].text = text
 
 
 func set_break_room_open(open: bool) -> void:

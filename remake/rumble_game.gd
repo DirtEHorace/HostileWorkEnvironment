@@ -11,7 +11,8 @@ const Interface = preload("res://remake/rumble_ui.gd")
 const Effects = preload("res://remake/rumble_effects.gd")
 const RoofAccess = preload("res://remake/roof_access.gd")
 const Minion = preload("res://remake/rumble_minion.gd")
-const PROTOCOL := 12
+const LoadoutRules = preload("res://remake/loadouts.gd")
+const PROTOCOL := 13
 const GRAPPLE_REACH := 1.5
 const GRAPPLE_BREAK_DISTANCE := 2.1
 ## Throwing a monitor component deploys a walking CRT instead of a projectile.
@@ -33,6 +34,8 @@ var actors: Dictionary = {}
 var pickups: Dictionary = {}
 var projectiles: Dictionary = {}
 var minions: Dictionary = {}
+## Actor ID -> PackedStringArray of kinds switched to their alt at the locker.
+var loadouts: Dictionary = {}
 var minion_serial := 0
 var brains: Dictionary = {}
 var commands: Dictionary = {}
@@ -158,6 +161,8 @@ func _ready() -> void:
 		ui.join_requested.connect(join_game)
 		ui.leave_requested.connect(leave_session)
 		ui.settings_requested.connect(menu.open_menu.bind(true))
+		ui.locker_changed.connect(_locker_changed)
+		ui.locker_closed.connect(_locker_closed)
 		ui.show_lobby()
 	multiplayer.peer_connected.connect(_peer_connected)
 	multiplayer.peer_disconnected.connect(_peer_left)
@@ -173,7 +178,7 @@ func _ready() -> void:
 
 
 func _register_inputs() -> void:
-	var keys := {"move_forward": KEY_W, "move_back": KEY_S, "move_left": KEY_A, "move_right": KEY_D, "jump": KEY_SPACE, "sprint": KEY_SHIFT, "interact": KEY_E, "slide": KEY_CTRL, "shove": KEY_F, "scoreboard": KEY_TAB}
+	var keys := {"move_forward": KEY_W, "move_back": KEY_S, "move_left": KEY_A, "move_right": KEY_D, "jump": KEY_SPACE, "sprint": KEY_SHIFT, "interact": KEY_E, "slide": KEY_CTRL, "shove": KEY_F, "scoreboard": KEY_TAB, "place_shield": KEY_R}
 	for action: String in keys:
 		if not InputMap.has_action(action):
 			InputMap.add_action(action)
@@ -195,6 +200,14 @@ func _register_inputs() -> void:
 	var menu_button := InputEventJoypadButton.new()
 	menu_button.button_index = JOY_BUTTON_START
 	InputMap.action_add_event("ui_cancel", menu_button)
+	# Godot 4.7 ships ui_accept without a controller button; A presses menu buttons.
+	var has_accept := false
+	for event in InputMap.action_get_events("ui_accept"):
+		has_accept = has_accept or (event is InputEventJoypadButton and event.button_index == JOY_BUTTON_A)
+	if not has_accept:
+		var accept := InputEventJoypadButton.new()
+		accept.button_index = JOY_BUTTON_A
+		InputMap.action_add_event("ui_accept", accept)
 
 
 func _now() -> float:
@@ -376,7 +389,7 @@ func _remove_actor(id: int) -> void:
 	if actors.has(id):
 		actors[id].free()
 		actors.erase(id)
-	for data: Dictionary in [brains, commands, command_times, charge_starts, attack_ready, counter_ready, counter_scores, remote_targets]:
+	for data: Dictionary in [brains, commands, command_times, charge_starts, attack_ready, counter_ready, counter_scores, remote_targets, loadouts]:
 		data.erase(id)
 
 
@@ -396,6 +409,8 @@ func _spawn_actor(id: int, nickname: String, bot: bool) -> RumbleActor:
 		_give_starter(actor)
 	if bot:
 		brains[id] = Bot.new()
+		if multiplayer.is_server():
+			loadouts[id] = LoadoutRules.random_npc()
 	if actor.is_local:
 		local_yaw = actor.aim_yaw
 		local_pitch = 0.0
@@ -512,7 +527,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	var actor: RumbleActor = actors.get(multiplayer.get_unique_id())
 	if event.is_action_pressed("interact") and not event.is_echo():
 		local_charge = -1.0
-		if actor and not roof.interaction(actor).is_empty():
+		if actor and not is_instance_valid(hovered) and _locker_reachable(actor):
+			_open_locker()
+		elif actor and not roof.interaction(actor).is_empty():
 			_send_action("roof_interact")
 		elif actor and _grapple_candidate(actor):
 			_send_action("grapple")
@@ -527,6 +544,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("attack") and local_charge < 0.0:
 		if actor and roof.pilot == actor.actor_id:
 			_send_action("roof_fire")
+		elif actor and arena.in_break_room(actor.position):
+			return
+		elif actor and is_shielding(actor):
+			# Riot Shield is always up; attack does nothing while carrying it.
+			return
 		elif actor and not actor.weapon_kind.is_empty() and phase != "setup" and actor.health > 0.0:
 			if _now() + THROW_BUFFER < local_throw_ready:
 				return
@@ -537,7 +559,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		else:
 			_send_action("bare_attack" if actor and actor.weapon_kind.is_empty() else "shove")
 	if event.is_action_released("attack") and local_charge >= 0.0:
-		if actor and not actor.remaining_parts.is_empty():
+		if actor and not actor.remaining_parts.is_empty() and not is_shielding(actor):
 			actor.set_meta("charging", false)
 			var spec := Catalog.component(actor.weapon_kind, actor.remaining_parts[0])
 			local_throw_ready = maxf(local_throw_ready, _now()) + float(spec.recovery)
@@ -552,6 +574,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("shove"):
 		local_charge = -1.0
 		_send_action("shove")
+	if event.is_action_pressed("place_shield") and actor and is_shielding(actor):
+		_send_action("place_shield")
 
 
 func _send_action(action: String, payload: Dictionary = {}) -> void:
@@ -617,6 +641,8 @@ func _physics_process(delta: float) -> void:
 					perform_action(id, "fire")
 			if actor.health <= 0.0 and _now() >= actor.dead_until:
 				_release_hold(id)
+				# Respawning clears your placed shields and CRT bots, like going back to HR.
+				_recall_belongings(id, true)
 				actor.reset_at(_safe_spawn(id))
 				actor.protected_until = _now() + 2.0
 				_give_starter(actor)
@@ -627,6 +653,16 @@ func _physics_process(delta: float) -> void:
 				command = brains[id].think(delta, actor, self)
 			elif id > 1 and _now() - float(command_times.get(id, 0.0)) > 0.3:
 				command = {"yaw": actor.aim_yaw, "pitch": actor.aim_pitch}
+			if actor.seated_until > _now():
+				# Hot Seat: pinned to the spot; aiming still works.
+				command = command.duplicate()
+				command["move"] = Vector2.ZERO
+				command["jump"] = false
+				command["sprint"] = false
+			elif is_shielding(actor):
+				command = command.duplicate()
+				command["move"] = Vector2(command.get("move", Vector2.ZERO)) * LoadoutRules.SHIELD_MOVE_SCALE
+				command["sprint"] = false
 			if actor.grapple_holder != 0:
 				actor.escape_time = actor.escape_time + delta if actor.is_bot or command.get("slide", false) else 0.0
 				if actor.escape_time >= 1.0:
@@ -636,6 +672,8 @@ func _physics_process(delta: float) -> void:
 				pilot_command = command
 			actor.set_meta("charging", charge_starts.has(id))
 			actor.set_meta("charge_progress", _charge_fraction(float(charge_starts.get(id, _now()))))
+			if arena.in_break_room(actor.position):
+				_recall_belongings(id)
 			if roof.outside(actor.position):
 				_end_grapple(id)
 				_release_hold(id)
@@ -686,7 +724,18 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 		if actor.grapple_target != 0:
 			_end_grapple(id)
 		return
+	if action == "loadout":
+		# Lockers live in the break room; choices change whenever you stand there.
+		if phase in ["setup", "running", "overtime", "results"] and arena.in_break_room(actor.position):
+			loadouts[id] = LoadoutRules.sanitize(payload.get("alts", []))
+			charge_starts.erase(id)
+		return
 	if phase not in ["running", "overtime"] or actor.health <= 0.0:
+		return
+	if action in ["charge", "fire", "shove", "bare_attack", "grapple", "counter"] and arena.in_break_room(actor.position):
+		# The break room is a safe zone: no attacks start inside it.
+		charge_starts.erase(id)
+		buffered_taps.erase(id)
 		return
 	if payload.has("yaw"):
 		var yaw := float(payload.yaw)
@@ -756,9 +805,12 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 			_take_hold(actor, prop)
 		"drop":
 			_release_hold(id)
+		"place_shield":
+			if is_shielding(actor) and held_bodies.has(id):
+				_place_shield(actor)
 		"charge":
 			var ready := float(attack_ready.get(id, 0.0))
-			if not actor.weapon_kind.is_empty() and now + THROW_BUFFER >= ready and not charge_starts.has(id):
+			if not actor.weapon_kind.is_empty() and now + THROW_BUFFER >= ready and not charge_starts.has(id) and not is_shielding(actor):
 				buffered_taps.erase(id)
 				charge_starts[id] = maxf(now, ready)
 				_broadcast("combat_event", ["charge", id, 0, actor.position, actor.weapon_kind, actor.remaining_parts[0]])
@@ -771,6 +823,9 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 				return
 			buffered_taps.erase(id)
 			charge_starts.erase(id)
+			if is_shielding(actor):
+				# Riot Shield: the table or desk is never thrown.
+				return
 			if projectiles.size() >= 64 or not held_bodies.has(id):
 				return
 			var prop: RumblePickup = pickups.get(held_bodies[id])
@@ -794,7 +849,7 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 			var inherited := prop.component_velocity(component_id)
 			var remaining_parts := prop.remaining_parts.slice(1)
 			prop.set_parts(remaining_parts)
-			if actor.weapon_kind == MINION_KIND and minions.size() < MAX_MINIONS:
+			if actor.weapon_kind == MINION_KIND and uses_alt(id, MINION_KIND) and minions.size() < MAX_MINIONS:
 				# Each monitor part becomes a little walking CRT that hops out toward the aim.
 				var hop := Vector3(direction.x, 0.0, direction.z).normalized() * lerpf(3.0, 6.0, charge) + Vector3.UP * 3.0
 				_spawn_minion(minion_serial + 1, id, Transform3D(Basis(Vector3.UP, actor.aim_yaw), release.origin - Vector3.UP * 0.3), hop)
@@ -802,6 +857,8 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 				projectile_serial += 1
 				var shot := _spawn_shot(projectile_serial, id, actor.weapon_kind, component_id, charge, release, inherited + direction * float(spec.speed) * lerpf(1.0, 1.45, charge))
 				shot.arm(id, actor.collision_rids() + _pickup_rids(prop))
+				if actor.weapon_kind == "chair" and uses_alt(id, "chair"):
+					shot.set_meta("hot_seat", true)
 				actor.apply_impulse(-direction * shot.mass * lerpf(0.6, 1.8, charge))
 			attack_ready[id] = now + float(spec.recovery)
 			actor.protected_until = 0.0
@@ -833,7 +890,10 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 			for target: RumbleActor in actors.values():
 				var offset := target.position - actor.position
 				if target.actor_id != id and offset.length() < 2.1 and actor.get_aim_direction().dot(offset.normalized()) > 0.45 and _line_clear(actor.position + Vector3.UP, target.position + Vector3.UP):
-					_damage(target, id, 18.0, offset.normalized() * 9.0, "shove")
+					if _shield_blocks(target, actor.global_position):
+						_shield_hit(target, id, target.position + Vector3.UP)
+					else:
+						_damage(target, id, 18.0, offset.normalized() * 9.0, "shove")
 			# Shoves flatten enemy CRT bots; they sit low, so compare horizontally.
 			var facing := actor.get_aim_direction()
 			facing.y = 0.0
@@ -857,7 +917,7 @@ func _grapple_candidate(actor: RumbleActor) -> RumbleActor:
 
 
 func _grapple_intact(actor: RumbleActor, target: RumbleActor) -> bool:
-	return _can_damage(target, actor.actor_id) and actor.health > 0.0 and not actor.piloting and actor.position.distance_to(target.position) <= GRAPPLE_BREAK_DISTANCE and _line_clear(actor.position + Vector3.UP, target.position + Vector3.UP)
+	return _can_damage(target, actor.actor_id) and actor.health > 0.0 and not actor.piloting and not arena.in_break_room(actor.position) and actor.position.distance_to(target.position) <= GRAPPLE_BREAK_DISTANCE and _line_clear(actor.position + Vector3.UP, target.position + Vector3.UP)
 
 
 func _end_grapple(id: int) -> void:
@@ -914,7 +974,119 @@ func _actor_for(collider: Object) -> RumbleActor:
 
 
 func _hold_pose(actor: RumbleActor, prop: RumblePickup) -> Transform3D:
+	if is_shielding(actor):
+		return prop.shield_pose(actor.global_position, actor.aim_yaw)
 	return prop.grip_pose(actor.global_position + Vector3.UP * 1.2, actor.aim_yaw, actor.aim_pitch)
+
+
+## True when this employee switched the kind to its alt ability at their locker.
+func uses_alt(id: int, kind: String) -> bool:
+	return kind in PackedStringArray(loadouts.get(id, PackedStringArray()))
+
+
+func is_shielding(actor: RumbleActor) -> bool:
+	return actor.weapon_kind in LoadoutRules.SHIELD_KINDS and actor.health > 0.0 and uses_alt(actor.actor_id, actor.weapon_kind)
+
+
+## Sets the carried Riot Shield down upright in front of its holder as cover.
+func _place_shield(actor: RumbleActor) -> void:
+	var prop: RumblePickup = pickups.get(int(held_bodies.get(actor.actor_id, -1)))
+	if not prop:
+		return
+	# Leave it exactly where it was held, as it looked on screen.
+	var pose := prop.shield_pose(actor.global_position, actor.aim_yaw)
+	# Move it while still held so the hinged parts follow, then let go.
+	prop.drive_hold(pose)
+	prop.planted = true
+	prop.planted_by = actor.actor_id
+	_release_hold(actor.actor_id)
+	for body: RigidBody3D in prop._bodies.values():
+		body.freeze = true
+		body.linear_velocity = Vector3.ZERO
+		body.angular_velocity = Vector3.ZERO
+	prop.freeze = true
+	prop.linear_velocity = Vector3.ZERO
+	prop.angular_velocity = Vector3.ZERO
+	if prop.dynamic_drop:
+		drop_expirations.erase(prop.pickup_id)
+	_broadcast("combat_event", ["place", actor.actor_id, 0, pose.origin, prop.kind])
+
+
+## Going back into HR (the break room with the lockers) clears your placed shields and
+## CRT bots outside it; respawning clears all of them.
+func _recall_belongings(id: int, everywhere: bool = false) -> void:
+	for minion: Minion in minions.values():
+		if minion.owner_id == id and (everywhere or not arena.in_break_room(minion.global_position)):
+			_destroy_minion(minion, 0)
+	for prop: RumblePickup in pickups.values():
+		if prop.planted and prop.planted_by == id and prop.available and (everywhere or not arena.in_break_room(prop.global_position)):
+			prop.planted = false
+			prop.planted_by = 0
+			prop.set_available(false)
+			if prop.dynamic_drop:
+				_remove_drop(prop.pickup_id)
+			else:
+				pickup_returns[prop.pickup_id] = _now() + 18.0
+
+
+## A blocked hit knocks one piece off the shield; the last piece breaks it.
+func _shield_hit(target: RumbleActor, attacker: int, at: Vector3) -> void:
+	_broadcast("combat_event", ["block", target.actor_id, attacker, at, target.weapon_kind])
+	var prop: RumblePickup = pickups.get(int(held_bodies.get(target.actor_id, -1)))
+	if prop and prop.holder_id == target.actor_id and not prop.remaining_parts.is_empty():
+		_break_piece(prop, prop.remaining_parts[0])
+
+
+## A raised Riot Shield stops hits arriving from in front of its holder.
+func _shield_blocks(target: RumbleActor, source: Vector3) -> bool:
+	if not is_shielding(target):
+		return false
+	var toward := source - target.global_position
+	toward.y = 0.0
+	var facing := target.get_aim_direction()
+	facing.y = 0.0
+	return toward.length_squared() > 0.0001 and facing.normalized().dot(toward.normalized()) > LoadoutRules.SHIELD_FACING
+
+
+## Hot Seat: the target sits pinned in a chair for a moment.
+func _seat(target: RumbleActor) -> void:
+	if target.health <= 0.0:
+		return
+	_end_grapple(target.actor_id)
+	target.seated_until = _now() + LoadoutRules.SEAT_SECONDS
+	_broadcast("combat_event", ["seat", 0, target.actor_id, target.global_position + Vector3.UP * 0.6, "chair"])
+
+
+## Locker slot for each employee: humans first by join order, then NPCs.
+func locker_index(id: int) -> int:
+	var ids: Array = actors.keys()
+	ids.sort_custom(func(a: int, b: int) -> bool: return (a > 0 and b < 0) or ((a > 0) == (b > 0) and absi(a) < absi(b)))
+	var index := ids.find(id)
+	return index % arena.LOCKER_COUNT if index >= 0 else -1
+
+
+func _locker_reachable(actor: RumbleActor) -> bool:
+	var index := locker_index(actor.actor_id)
+	return index >= 0 and actor.health > 0.0 and arena.in_break_room(actor.position) \
+		and actor.global_position.distance_to(arena.locker_point(index)) <= 1.9
+
+
+func _open_locker() -> void:
+	var id := multiplayer.get_unique_id()
+	local_charge = -1.0
+	_send_action("cancel")
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	ui.open_locker(PackedStringArray(loadouts.get(id, PackedStringArray())), actors[id].nickname)
+
+
+func _locker_changed(alts: PackedStringArray) -> void:
+	loadouts[multiplayer.get_unique_id()] = alts
+	_send_action("loadout", {"alts": alts})
+
+
+func _locker_closed() -> void:
+	if not menu.is_open and phase in ["setup", "running", "overtime"] and DisplayServer.get_name() != "headless":
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
 func _new_pickup(kind: String, parts: PackedStringArray, pose: Transform3D) -> RumblePickup:
@@ -1166,6 +1338,9 @@ func minion_attack(minion: Minion, target: Node3D) -> void:
 	if target is Minion:
 		_hit_minion(target, minion.owner_id)
 		return
+	if _shield_blocks(target as RumbleActor, minion.global_position):
+		_shield_hit(target as RumbleActor, minion.owner_id, at)
+		return
 	var push := (target.global_position - minion.global_position)
 	push.y = 0.0
 	_damage(target as RumbleActor, minion.owner_id, Minion.ATTACK_DAMAGE, push.normalized() * 0.6, MINION_KIND, at)
@@ -1237,7 +1412,14 @@ func _shot_contact(shot: RumbleProjectile, collider: Object, at: Vector3, _norma
 			shot.damage *= 0.3
 			shot.knockback *= 0.35
 		shot.record_hit(target.actor_id)
+		if _shield_blocks(target, target.global_position - shot.impact_velocity):
+			shot.armed = false
+			_shield_hit(target, shot.owner_id, at)
+			return
+		var landed := _can_damage(target, shot.owner_id)
 		_damage(target, shot.owner_id, shot.damage, shot.impact_velocity.normalized() * shot.knockback, shot.kind, at)
+		if landed and shot.has_meta("hot_seat"):
+			_seat(target)
 	if shot.charged >= 0.8 and not shot.has_meta("burst_spent") and str(Catalog.component(shot.kind, shot.component_id).special) == "rocket":
 		shot.set_meta("burst_spent", true)
 		for nearby: RumbleActor in actors.values():
@@ -1246,6 +1428,18 @@ func _shot_contact(shot: RumbleProjectile, collider: Object, at: Vector3, _norma
 				_damage(nearby, shot.owner_id, 28.0 * (1.0 - offset.length() / 3.5), offset.normalized() * 12.0, shot.kind)
 		_broadcast("combat_event", ["burst", shot.owner_id, 0, at, shot.kind])
 	var supply := _pickup_for(collider)
+	if supply and supply.planted and supply.available and not target:
+		# A planted Riot Shield soaks the hit and loses a piece.
+		shot.armed = false
+		_broadcast("combat_event", ["block", 0, shot.owner_id, at, supply.kind])
+		if not supply.remaining_parts.is_empty():
+			_break_piece(supply, supply.remaining_parts[0])
+		return
+	if supply and actors.has(supply.holder_id) and is_shielding(actors[supply.holder_id]):
+		# A thrown piece striking the shield itself is blocked and costs it a piece.
+		shot.armed = false
+		_shield_hit(actors[supply.holder_id], shot.owner_id, at)
+		return
 	if not target:
 		_part_impact(shot, collider, supply, at, _normal)
 	if supply and supply.available and supply.kind not in Catalog.OBJECTIVE_ITEMS and projectiles.size() < 64:
@@ -1269,7 +1463,7 @@ func _part_impact(shot: RumbleProjectile, collider: Object, supply: RumblePickup
 
 func _can_damage(target: RumbleActor, attacker: int) -> bool:
 	return phase in ["running", "overtime"] and target.health > 0.0 and target.protected_until <= _now() \
-		and target.actor_id != attacker and not target.piloting
+		and target.actor_id != attacker and not target.piloting and not arena.in_break_room(target.position)
 
 
 func _damage(target: RumbleActor, attacker: int, amount: float, impulse: Vector3, weapon: String, at: Vector3 = Vector3.INF) -> void:
@@ -1334,6 +1528,18 @@ func combat_event(kind: String, who: int, victim: int, at: Vector3, weapon: Stri
 		"impact":
 			effects.burst(at, Color("e9b45e"), 0.6)
 			audio.play_part_contact(at, material, surface, strength)
+		"place":
+			audio.play_part_contact(at, "wood", "hard", 0.5)
+		"block":
+			effects.counter(at)
+			audio.play_part_contact(at, "wood", "hard", 0.6)
+			if who == multiplayer.get_unique_id():
+				ui.notify("BLOCKED", "info")
+		"seat":
+			effects.burst(at, Color("e9b45e"), 0.9)
+			audio.play_part_contact(at, "fabric", "soft", 0.7)
+			if victim == multiplayer.get_unique_id():
+				ui.notify("HAVE A SEAT", "damage")
 		"parry":
 			effects.counter(at)
 			audio.play_part_contact(at, material, "hard", 0.45)
@@ -1470,10 +1676,23 @@ func standings() -> Array:
 	return entries
 
 
+func _refresh_lockers(actor: RumbleActor) -> void:
+	var names: Dictionary = {}
+	for id: int in actors:
+		names[locker_index(id)] = actors[id].nickname
+	for index in arena.LOCKER_COUNT:
+		arena.set_locker_name(index, str(names.get(index, "VACANT")))
+	if ui.locker_open() and (phase not in ["setup", "running", "overtime"] or not _locker_reachable(actor)):
+		ui.close_locker()
+
+
 func _update_local_ui(delta: float) -> void:
 	var actor: RumbleActor = actors.get(multiplayer.get_unique_id())
 	if not actor:
 		return
+	_refresh_lockers(actor)
+	# The local view draws its own held object; tell it when that is an upright shield.
+	actor.set_meta("shielding", is_shielding(actor))
 	if phase == "results":
 		var entries := standings()
 		var winner := "%s / EMPLOYEE OF THE ROUND" % entries[0].name if not entries.is_empty() else "NO EMPLOYEE OF THE ROUND"
@@ -1556,8 +1775,12 @@ func _update_local_ui(delta: float) -> void:
 	var next_part := str(Catalog.component(actor.weapon_kind, actor.remaining_parts[0]).title) if not actor.remaining_parts.is_empty() else ""
 	if phase == "setup":
 		prompt = ""
+	if not hovered and _locker_reachable(actor):
+		prompt = "%s  OPEN LOCKER" % interact_key
+	elif is_shielding(actor) and prompt.is_empty():
+		prompt = "%s  PLACE SHIELD" % ui._binding("place_shield", "R")
 	ui.update_hud({"kind": actor.weapon_kind, "parts": actor.remaining_parts, "pilot_status": pilot_status, "missile_reload": missile_reload,
-		"health": actor.health, "score": actor.score, "time": clock, "phase": phase, "room": arena.room_name(actor.position), "weapon": actor.weapon_kind.replace("_", " ") if not actor.weapon_kind.is_empty() else "Bare hands", "ammo": actor.ammo, "next_part": next_part, "charge": charge, "counter_ready": _now() >= float(counter_ready.get(actor.actor_id, 0.0)), "protected": actor.protected_until > _now() or phase == "setup", "brace": _input_active() and Input.is_action_pressed("slide"), "prompt": prompt, "event": event, "alive": actor.health > 0.0})
+		"health": actor.health, "score": actor.score, "time": clock, "phase": phase, "room": arena.room_name(actor.position), "weapon": actor.weapon_kind.replace("_", " ") if not actor.weapon_kind.is_empty() else "Bare hands", "ammo": actor.ammo, "next_part": next_part, "charge": charge, "counter_ready": _now() >= float(counter_ready.get(actor.actor_id, 0.0)), "protected": actor.protected_until > _now() or phase == "setup" or arena.in_break_room(actor.position), "brace": _input_active() and Input.is_action_pressed("slide"), "prompt": prompt, "event": event, "alive": actor.health > 0.0})
 	if not roof_action.is_empty() or grapple_prompt:
 		ui.place_prompt(get_viewport().get_visible_rect().size * Vector2(0.5, 0.6))
 	elif hovered_piece or hovered:
@@ -1581,7 +1804,7 @@ func _snapshot(incremental: bool = false) -> Dictionary:
 	var drops: Array = []
 	var now := _now()
 	for actor: RumbleActor in actors.values():
-		people.append({"id": actor.actor_id, "name": actor.nickname, "bot": actor.is_bot, "rig": actor.capture_physics(), "held": int(held_bodies.get(actor.actor_id, -1)), "y": actor.aim_yaw, "a": actor.aim_pitch, "hp": actor.health, "s": actor.score, "d": actor.deaths, "w": actor.weapon_kind, "parts": actor.remaining_parts.duplicate(), "protect": maxf(0.0, actor.protected_until - now), "counter": maxf(0.0, actor.counter_until - now), "ready": maxf(0.0, float(counter_ready.get(actor.actor_id, 0.0)) - now), "dead": maxf(0.0, actor.dead_until - now), "charging": charge_starts.has(actor.actor_id), "charge": _charge_fraction(float(charge_starts.get(actor.actor_id, now)))})
+		people.append({"id": actor.actor_id, "name": actor.nickname, "bot": actor.is_bot, "rig": actor.capture_physics(), "held": int(held_bodies.get(actor.actor_id, -1)), "y": actor.aim_yaw, "a": actor.aim_pitch, "hp": actor.health, "s": actor.score, "d": actor.deaths, "w": actor.weapon_kind, "parts": actor.remaining_parts.duplicate(), "protect": maxf(0.0, actor.protected_until - now), "counter": maxf(0.0, actor.counter_until - now), "ready": maxf(0.0, float(counter_ready.get(actor.actor_id, 0.0)) - now), "dead": maxf(0.0, actor.dead_until - now), "charging": charge_starts.has(actor.actor_id), "charge": _charge_fraction(float(charge_starts.get(actor.actor_id, now))), "alts": PackedStringArray(loadouts.get(actor.actor_id, PackedStringArray())), "seat": maxf(0.0, actor.seated_until - now)})
 		people.back()["roof_warp"] = int(actor.get_meta("roof_warp", 0))
 		people.back()["grip"] = actor.grapple_target
 		people.back()["grabbed"] = actor.grapple_holder
@@ -1759,6 +1982,8 @@ func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
 		if not actor.is_local:
 			actor.set_meta("charging", bool(data.get("charging", false)))
 			actor.set_meta("charge_progress", float(data.get("charge", 0.0)))
+		loadouts[id] = LoadoutRules.sanitize(data.get("alts", []))
+		actor.seated_until = _now() + float(data.get("seat", 0.0))
 	for id: int in actors.keys():
 		if id not in present:
 			_remove_actor(id)

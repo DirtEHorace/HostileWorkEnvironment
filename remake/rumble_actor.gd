@@ -24,6 +24,8 @@ var ammo: int:
 var protected_until: float = 0.0
 var counter_until: float = 0.0
 var dead_until: float = 0.0
+## Hot Seat: until this time the employee sits pinned in a conjured chair.
+var seated_until: float = 0.0
 var aim_yaw: float = 0.0
 var aim_pitch: float = 0.0
 var camera: Camera3D
@@ -58,6 +60,7 @@ var _view: Node3D
 var _world_carry: Node3D
 var _view_carry: Node3D
 var _nameplate: Label3D
+var _seat_art: Node3D
 var _protection_ring: MeshInstance3D
 var _component_roots: Array[Dictionary] = []
 var _charge_material: StandardMaterial3D
@@ -438,6 +441,7 @@ func _process(delta: float) -> void:
 	if not simulation_enabled:
 		_rig.interpolate(1.0 - exp(-delta * 18.0))
 		_sync_root()
+	_update_seat()
 	_update_visibility()
 	_settings_clock -= delta
 	if is_local and _settings_clock <= 0.0:
@@ -476,7 +480,10 @@ func _process(delta: float) -> void:
 		held.pose_art(Basis.from_euler(Vector3(aim_pitch, aim_yaw, 0.0), EULER_ORDER_YXZ) * offset * gesture_scale)
 	if is_local and not simulation_enabled and is_instance_valid(held) and held.holder_id == actor_id:
 		held.local_grip = true
-		held.drive_hold(held.grip_pose(_camera_position - Vector3.UP * 0.33, aim_yaw, aim_pitch))
+		if bool(get_meta("shielding", false)):
+			held.drive_hold(held.shield_pose(global_position, aim_yaw))
+		else:
+			held.drive_hold(held.grip_pose(_camera_position - Vector3.UP * 0.33, aim_yaw, aim_pitch))
 	# Feedback never modifies authoritative aim, and settles to the exact aim pose.
 	camera.rotation = Vector3(aim_pitch, aim_yaw, sin(_impact * 15.0) * _impact * 0.025 * motion)
 	camera.fov = lerpf(camera.fov, clampf(_base_fov + maxf(speed - WALK_SPEED, 0.0) * 1.1 * motion, 60.0, 120.0), 1.0 - exp(-delta * 8.0))
@@ -518,6 +525,21 @@ func _update_visibility() -> void:
 	_nameplate.text = nickname
 	_protection_ring.visible = alive and protected_until > Time.get_ticks_msec() * 0.001
 	# The same collidable rig remains visible during KO; main owns respawn timing.
+
+
+func _update_seat() -> void:
+	var seated := seated_until > Time.get_ticks_msec() * 0.001 and health > 0.0
+	if seated and not is_instance_valid(_seat_art):
+		_seat_art = WeaponCatalog.make_model("chair")
+		_seat_art.top_level = true
+		add_child(_seat_art)
+	if is_instance_valid(_seat_art):
+		_seat_art.visible = seated
+		if seated:
+			# Sit the chair under the pelvis, facing where the employee faces.
+			var pelvis := _rig.bodies[0].global_position
+			var floor_y := minf(global_position.y, pelvis.y - 0.45)
+			_seat_art.global_transform = Transform3D(Basis(Vector3.UP, aim_yaw), Vector3(pelvis.x, floor_y, pelvis.z) + Basis(Vector3.UP, aim_yaw).z * 0.12)
 
 
 func _update_settings() -> void:

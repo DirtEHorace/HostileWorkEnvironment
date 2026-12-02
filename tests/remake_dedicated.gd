@@ -10,7 +10,7 @@ var release := ""
 
 
 func physics_checks(authoritative: bool) -> void:
-	check(game.PROTOCOL == 12, "Protocol 12: material-aware impact events")
+	check(game.PROTOCOL == 13, "Protocol 13: locker loadouts and alt abilities")
 	var state: Dictionary = game._snapshot()
 	check(state.frame is int and state.supplies.size() == 293, "frame and 293 non-dynamic supplies")
 	for data: Dictionary in state.actors:
@@ -264,7 +264,7 @@ func check_match_rules() -> void:
 	check(game.phase == "running" and game.remaining == game.match_duration, "regulation starts at full duration after setup")
 	check(not game.arena.break_door.visible and game.arena.break_door.collision_layer == 0, "round opens exit")
 	game._damage(target, 3, 10, Vector3.ZERO, "chair")
-	check(target.health == 90, "break-room occupants take damage when the door opens")
+	check(target.health == 100, "the break room stays a safe zone after the door opens")
 	game._add_human(8, "Late")
 	check(not game.arena.in_break_room(game.actors[8].position), "late human joins on floor")
 	for id in range(8, 1, -1):

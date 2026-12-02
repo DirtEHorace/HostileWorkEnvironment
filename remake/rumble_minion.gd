@@ -157,7 +157,8 @@ func _closest_enemy(game: Node, now: float) -> int:
 	for actor: Node3D in game.actors.values():
 		if int(actor.get("actor_id")) == owner_id or float(actor.get("health")) <= 0.0 or float(actor.get("dead_until")) > now:
 			continue
-		if float(actor.get("protected_until")) > now:
+		# Employees in the break room are in the safe zone.
+		if float(actor.get("protected_until")) > now or game.arena.in_break_room(actor.position):
 			continue
 		var score := global_position.distance_to(actor.global_position)
 		if absf(actor.global_position.y - global_position.y) > 1.8:

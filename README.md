@@ -65,7 +65,7 @@ On the host, use `readlink /opt/hwe/current` to see the deployed revision, `jour
 
 ## Play
 
-- Before each four-minute round, everyone stages empty-handed in the locked break room for 30 seconds. The four-minute clock starts when the door opens. The eight loose objects can then be grabbed and combat is live inside the room. Late arrivals spawn on the main floor with the current score and clock. After the twelve-second recap, everyone stages together again.
+- Before each four-minute round, everyone stages empty-handed in the locked break room for 30 seconds. The four-minute clock starts when the door opens. Use your locker there to switch items between their default throw and alt abilities. The eight loose objects can then be grabbed, but the break room stays a safe zone: fight outside it. Late arrivals spawn on the main floor with the current score and clock. After the twelve-second recap, everyone stages together again.
 - One KO earns one point. A positive tied lead at time expiry triggers up to thirty seconds of overtime: take the outright lead to win. A remaining tie is a draw.
 - Players are always physical: eleven rigid bodies and ten limited joints form a force-driven active ragdoll. A KO disables its motors for three seconds, then resets the same bodies, not a separate corpse.
 - Every throw detaches the next authored piece at its actual physical source pose with inherited point velocity. Tap for a quick throw or hold for half a second for full power; either spends exactly one piece. A tap in the last 0.1 seconds of recovery queues the next throw. Full-size rigid-body projectiles tumble, bounce, and remain as recoverable, disarmed debris when resting, with a 25-second lifetime.

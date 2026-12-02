@@ -19,6 +19,10 @@ var available: bool = true:
 			_apply_availability()
 var dynamic_drop: bool = false
 var support_id: int = -1
+## A Riot Shield set down as cover: it stays standing until picked up or broken.
+var planted: bool = false
+## Who planted it; their stuff outside is cleared when they go back to the break room.
+var planted_by: int = 0
 var home_position := Vector3.ZERO
 var holder_id: int = 0:
 	set(value):
@@ -209,7 +213,7 @@ func set_available(value: bool) -> void:
 func _apply_availability() -> void:
 	var usable := available and not remaining_parts.is_empty()
 	visible = usable
-	freeze = not usable or not simulation_enabled or holder_id != 0
+	freeze = not usable or not simulation_enabled or holder_id != 0 or planted
 	_update_collision_filters()
 	for shape in _shapes:
 		shape.disabled = not usable
@@ -248,6 +252,8 @@ func begin_hold(new_holder_id: int, exclusions: Array[RID]) -> void:
 	if not available or remaining_parts.is_empty() or new_holder_id == 0:
 		return
 	holder_id = new_holder_id
+	planted = false
+	planted_by = 0
 	_exclusions = exclusions.duplicate()
 	for body: RigidBody3D in [self] + _bodies.values():
 		_set_holder_exceptions(body, true)
@@ -263,7 +269,7 @@ func end_hold() -> void:
 	_exclusions.clear()
 	var released := holder_id != 0
 	holder_id = 0
-	if released and available and not remaining_parts.is_empty() and simulation_enabled:
+	if released and available and not remaining_parts.is_empty() and simulation_enabled and not planted:
 		for body: RigidBody3D in [self] + _bodies.values():
 			body.freeze = false
 			body.sleeping = false
@@ -296,6 +302,15 @@ func grip_pose(anchor: Vector3, yaw: float, pitch: float) -> Transform3D:
 	return Transform3D(basis, center - basis * bounds.get_center())
 
 
+## Riot Shield: the top stands upright across the chest, legs pointing outward.
+func shield_pose(origin: Vector3, yaw: float) -> Transform3D:
+	var bounds := Catalog.assembly_bounds(kind, remaining_parts)
+	var facing := Basis(Vector3.UP, yaw)
+	var basis := facing * Basis(Vector3.RIGHT, PI / 2.0)
+	var center := origin + Vector3.UP * 1.1 - facing.z * 0.95
+	return Transform3D(basis, center - basis * bounds.get_center())
+
+
 func drive_hold(target: Transform3D) -> void:
 	if holder_id == 0 or not freeze or not available:
 		return
@@ -309,6 +324,8 @@ func drive_hold(target: Transform3D) -> void:
 
 
 func reset_home(pose: Transform3D, full_parts: PackedStringArray) -> void:
+	planted = false
+	planted_by = 0
 	end_hold()
 	_target.clear()
 	freeze = true
