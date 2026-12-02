@@ -6,6 +6,9 @@ extends Node3D
 const SECOND_FLOOR_Y: float = 3.6
 const ROOF_Y := 7.16
 const GROUNDS_Y := -2.7
+const SAW_SITE := Vector3(7, GROUNDS_Y + 0.20, 32)
+var yard_trees: Array[StaticBody3D] = []
+var felled_mask := 0
 const GROUNDS_LIMIT := Vector2(42, 43)
 const STAIRWELL_ENTRY := Vector3(-20.4, GROUNDS_Y + 0.06, -22.5)
 const STAIRWELL_RETURN := Vector3(-22.83, GROUNDS_Y + 1.1, -22.5)
@@ -430,19 +433,19 @@ func _build_grounds() -> void:
 			_box(Vector3(at, y + 0.72, GROUNDS_LIMIT.y * side), Vector3(0.22, 1.48, 0.24), PETROL)
 	for site: Vector3 in CHAIR_SITES:
 		var tree := site + Vector3(-1.9, 0, 0.8)
-		_box(tree + Vector3.UP * 1.65, Vector3(0.58, 3.3, 0.58), Yard.BOARD, true)
-		for i in 7:
-			var crown := SphereMesh.new()
-			crown.radial_segments = 7
-			crown.rings = 3
-			crown.material = Yard.material(Yard.LEAVES)
-			var art := MeshInstance3D.new()
-			art.mesh = crown
-			var a := i*2.4 + tree.z
-			art.position = tree + Vector3(cos(a)*0.9, 2.85+i*0.23, sin(a)*0.85)
-			art.scale = Vector3(2.35,1.72,2.21)
-			art.rotation.y = a
-			add_child(art)
+		_box(tree + Vector3.UP * 0.14, Vector3(0.5, 0.28, 0.5), Yard.BOARD, true)
+		var trunk := StaticBody3D.new()
+		trunk.set_meta("tree_index", yard_trees.size())
+		trunk.set_meta("impact_surface", "wood")
+		trunk.transform = Transform3D(Basis(Vector3.RIGHT, -PI/2), tree + Vector3.UP * 1.84)
+		var shape := BoxShape3D.new()
+		shape.size = Vector3(0.52, 0.52, 3.1)
+		var collision := CollisionShape3D.new()
+		collision.shape = shape
+		trunk.add_child(collision)
+		trunk.add_child(Catalog.make_model("felled_tree"))
+		add_child(trunk)
+		yard_trees.append(trunk)
 	for at: Vector3 in [Vector3(-34, y, 1), Vector3(31, y, 8), Vector3(19, y, 33)]:
 		_pickup("shrub", at)
 	for at: Vector3 in [Vector3(-38, y, 7), Vector3(37, y, 20)]:
@@ -755,6 +758,16 @@ func _desk(at: Vector3, yaw: float = 0.0) -> int:
 	_pickup("keyboard", at + facing * Vector3(0, 0, 0.25), yaw, desk_id)
 	_pickup("chair", at + facing * Vector3(0, 0, 0.95), yaw)
 	return desk_id
+
+
+func set_felled_mask(mask: int) -> void:
+	if mask == felled_mask:
+		return
+	felled_mask = mask
+	for i in yard_trees.size():
+		var standing := (mask & (1 << i)) == 0
+		yard_trees[i].visible = standing
+		yard_trees[i].collision_layer = 1 if standing else 0
 
 
 func _pickup(kind: String, at: Vector3, yaw: float = 0.0, support_id: int = -1) -> int:

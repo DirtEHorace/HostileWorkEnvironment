@@ -12,7 +12,7 @@ const Effects = preload("res://remake/rumble_effects.gd")
 const RoofAccess = preload("res://remake/roof_access.gd")
 const Minion = preload("res://remake/rumble_minion.gd")
 const LoadoutRules = preload("res://remake/loadouts.gd")
-const PROTOCOL := 15
+const PROTOCOL := 16
 const Segway = preload("res://remake/segway.gd")
 var segway := Segway.new()
 const GRAPPLE_REACH := 1.5
@@ -284,6 +284,7 @@ func leave_session(message: String = "") -> void:
 	sent_supplies.clear()
 	_clear_drops()
 	pickup_serial = arena.pickup_spawns.size()
+	arena.set_felled_mask(0)
 	for prop: RumblePickup in pickups.values():
 		_restore_supply(prop, true)
 		prop.holder_id = 0
@@ -475,6 +476,7 @@ func _safe_spawn(id: int) -> Vector3:
 
 
 func _reset_round_world() -> void:
+	arena.set_felled_mask(0)
 	segway.park(actors, true)
 	local_throw_ready = 0.0
 	buffered_taps.clear()
@@ -505,6 +507,7 @@ func _begin_round() -> void:
 	remaining = SETUP_SECONDS
 	_reset_round_world()
 	var location: Vector3 = arena.spawn_points.pick_random()
+	_new_pickup("chainsaw", Catalog.component_ids("chainsaw"), Transform3D(Basis.IDENTITY, arena.to_global(arena.SAW_SITE)))
 	_new_pickup("rpg", Catalog.component_ids("rpg"), Transform3D(Basis.IDENTITY, location + Vector3.UP * 0.2))
 	for actor: RumbleActor in actors.values():
 		actor.score = 0
@@ -569,6 +572,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif actor and is_shielding(actor):
 			# Riot Shield is always up; attack does nothing while carrying it.
 			return
+		elif actor and actor.weapon_kind == "chainsaw":
+			_send_action("saw")
 		elif actor and not actor.weapon_kind.is_empty() and phase != "setup" and actor.health > 0.0:
 			if _now() + THROW_BUFFER < local_throw_ready:
 				return
@@ -629,7 +634,7 @@ func input_command(command: Dictionary) -> void:
 	var pitch := float(command.get("pitch", 0.0))
 	if not is_finite(yaw) or not is_finite(pitch):
 		return
-	commands[id] = {"move": move.limit_length(), "yaw": fposmod(yaw, TAU), "pitch": clampf(pitch, -1.45, 1.45), "sprint": bool(command.get("sprint", false)), "jump": bool(command.get("jump", false)), "slide": bool(command.get("slide", false))}
+	commands[id] = {"move": move.limit_length(), "yaw": fposmod(yaw, TAU), "pitch": clampf(pitch, -1.45, 1.45), "sprint": bool(command.get("sprint", false)), "jump": bool(command.get("jump", false)), "slide": bool(command.get("slide", false)), "saw": bool(command.get("saw", false))}
 	command_times[id] = _now()
 
 
@@ -639,6 +644,7 @@ func _physics_process(delta: float) -> void:
 	var local_id := multiplayer.get_unique_id()
 	var input := {"move": Vector2.ZERO, "yaw": local_yaw, "pitch": local_pitch}
 	if _input_active():
+		input.saw = Input.is_action_pressed("attack")
 		if menu.toggle_sprint and Input.is_action_just_pressed("sprint"):
 			sprint_latched = not sprint_latched
 		for device in Input.get_connected_joypads():
@@ -688,6 +694,8 @@ func _physics_process(delta: float) -> void:
 				if actor.escape_time >= 1.0:
 					_end_grapple(id)
 			actor.simulate(delta, command)
+			if actor.weapon_kind == "chainsaw" and command.get("saw", false):
+				perform_action(id, "saw")
 			if id == roof.pilot:
 				pilot_command = command
 			actor.set_meta("charging", charge_starts.has(id))
@@ -755,7 +763,7 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 		return
 	if phase not in ["running", "overtime"] or actor.health <= 0.0:
 		return
-	if action in ["charge", "fire", "shove", "bare_attack", "grapple", "counter"] and arena.in_break_room(actor.position):
+	if action in ["charge", "fire", "shove", "bare_attack", "grapple", "counter", "saw"] and arena.in_break_room(actor.position):
 		# The break room is a safe zone: no attacks start inside it.
 		charge_starts.erase(id)
 		buffered_taps.erase(id)
@@ -810,6 +818,13 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 	if actor.weapon_kind == "helicopter_key" and action not in ["charge", "fire"]:
 		return
 	var now := _now()
+	if actor.weapon_kind == "chainsaw" and action in ["saw", "charge", "fire"]:
+		var saw: RumblePickup = pickups.get(held_bodies.get(id, -1))
+		if saw and saw.kind == "chainsaw" and saw.holder_id == id and now >= float(attack_ready.get(id, 0.0)):
+			attack_ready[id] = now + 0.26
+			actor.protected_until = 0
+			_saw_contact(actor, saw)
+		return
 	match action:
 		"grapple":
 			var target := _grapple_candidate(actor)
@@ -1131,6 +1146,41 @@ func _locker_closed() -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
+func _saw_contact(actor: RumbleActor, saw: RumblePickup) -> void:
+	var eye := actor.grapple_eye()
+	var direction := actor.get_aim_direction()
+	var query := PhysicsRayQueryParameters3D.create(eye, eye + direction * 2.35, 1 | 2 | 4 | 32)
+	query.exclude = actor.collision_rids() + saw.collision_rids()
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	_broadcast("combat_event", ["saw", actor.actor_id, 0, eye, "chainsaw"])
+	if hit.is_empty():
+		return
+	var collider: Node = hit.collider
+	if collider.has_meta("tree_index"):
+		var index := int(collider.get_meta("tree_index"))
+		if arena.felled_mask & (1 << index):
+			return
+		if not _make_body_room():
+			_action_notice(actor.actor_id, "Too much loose furniture for another tree.")
+			return
+		var pose := arena.yard_trees[index].global_transform
+		arena.set_felled_mask(arena.felled_mask | (1 << index))
+		var log := _new_pickup("felled_tree", Catalog.component_ids("felled_tree"), pose)
+		var fall := Vector3(direction.x, 0, direction.z).normalized()
+		log.linear_velocity = fall * 1.6 + Vector3.UP * 0.65
+		log.angular_velocity = Vector3.UP.cross(fall) * 2.7
+		_broadcast("combat_event", ["timber", actor.actor_id, 0, hit.position, "felled_tree"])
+	elif collider is Minion:
+		_hit_minion(collider, actor.actor_id)
+	else:
+		var victim := _actor_for(collider)
+		if victim:
+			if _shield_blocks(victim, eye):
+				_shield_hit(victim, actor.actor_id, hit.position)
+			else:
+				_damage(victim, actor.actor_id, 23, direction * 1.5, "chainsaw", hit.position)
+
+
 func _new_pickup(kind: String, parts: PackedStringArray, pose: Transform3D) -> RumblePickup:
 	pickup_serial += 1
 	var prop := Pickup.new()
@@ -1158,7 +1208,7 @@ func _make_body_room() -> bool:
 		return true
 	for id: int in drop_expirations.keys():
 		var prop: RumblePickup = pickups.get(id)
-		if prop and not _loaded_rpg(prop) and prop.kind not in Catalog.OBJECTIVE_ITEMS and prop.holder_id == 0 and prop.sleeping:
+		if prop and not _reserved_tool(prop) and prop.kind not in Catalog.OBJECTIVE_ITEMS and prop.holder_id == 0 and prop.sleeping:
 			var nearby := false
 			for actor: RumbleActor in actors.values():
 				nearby = nearby or actor.position.distance_to(prop.position) < 5.0
@@ -1280,8 +1330,8 @@ func _clear_drops() -> void:
 		get_tree().process_frame.disconnect(_expire_drops)
 
 
-func _loaded_rpg(prop: RumblePickup) -> bool:
-	return prop.kind == "rpg" and "memo" in prop.remaining_parts
+func _reserved_tool(prop: RumblePickup) -> bool:
+	return prop.kind == "chainsaw" or (prop.kind == "rpg" and "memo" in prop.remaining_parts)
 
 
 func _expire_drops() -> void:
@@ -1289,7 +1339,9 @@ func _expire_drops() -> void:
 		return
 	for id: int in drop_expirations.keys():
 		var prop: RumblePickup = pickups.get(id)
-		if prop and (prop.holder_id != 0 or prop.kind in Catalog.OBJECTIVE_ITEMS or _loaded_rpg(prop)):
+		if prop and prop.kind == "chainsaw" and prop.holder_id == 0 and roof.outside(prop.position):
+			prop.reset_home(Transform3D(Basis.IDENTITY, arena.to_global(arena.SAW_SITE)), Catalog.component_ids("chainsaw"))
+		if prop and (prop.holder_id != 0 or prop.kind in Catalog.OBJECTIVE_ITEMS or _reserved_tool(prop)):
 			continue
 		if not prop or not prop.available or (_now() >= float(drop_expirations[id]) and prop.sleeping):
 			_remove_drop(id)
@@ -1493,7 +1545,7 @@ func _shot_contact(shot: RumbleProjectile, collider: Object, at: Vector3, _norma
 		return
 	if not target:
 		_part_impact(shot, collider, supply, at, _normal)
-	if supply and supply.available and not _loaded_rpg(supply) and supply.kind not in Catalog.OBJECTIVE_ITEMS and projectiles.size() < 64:
+	if supply and supply.available and not _reserved_tool(supply) and supply.kind not in Catalog.OBJECTIVE_ITEMS and projectiles.size() < 64:
 		var momentum := shot.mass * shot.impact_velocity.length()
 		var part := supply.break_candidate(momentum)
 		if not part.is_empty() and momentum > 45.0:
@@ -1512,7 +1564,7 @@ func _detonate_memo(shot: RumbleProjectile, at: Vector3) -> void:
 		if bot.position.distance_to(at) < RADIUS and _line_clear(at, bot.position + Vector3.UP * 0.3):
 			_destroy_minion(bot, shot.owner_id)
 	for prop: RumblePickup in pickups.values():
-		if not prop.available or prop.holder_id != 0 or prop.kind in Catalog.OBJECTIVE_ITEMS or prop.kind == "rpg":
+		if not prop.available or prop.holder_id != 0 or prop.kind in Catalog.OBJECTIVE_ITEMS or prop.kind in ["chainsaw", "rpg"]:
 			continue
 		var center := prop.global_transform * prop.center_of_mass
 		var force := 1.0 - at.distance_to(center) / RADIUS
@@ -1593,6 +1645,15 @@ func combat_event(kind: String, who: int, victim: int, at: Vector3, weapon: Stri
 	if not component_id.is_empty():
 		material = str(Catalog.component(weapon, component_id).get("material", material))
 	match kind:
+		"saw":
+			if actor:
+				actor.animate_action("shove")
+			audio.play_saw(at)
+		"timber":
+			effects.burst(at, Color("c49a68"), 1.4)
+			audio.play_impact("wood", at, 1.0)
+			if who == multiplayer.get_unique_id():
+				ui.notify("BRANCH MANAGER AVAILABLE FOR REASSIGNMENT", "info")
 		"memo_delivered":
 			effects.memo_blast(at)
 			audio.play_impact("metal", at, 1.0)
@@ -1865,6 +1926,8 @@ func _update_local_ui(delta: float) -> void:
 	if roof.reveal_banner_until > _now():
 		event = RoofAccess.REVEAL_BANNER
 	var next_part := str(Catalog.component(actor.weapon_kind, actor.remaining_parts[0]).title) if not actor.remaining_parts.is_empty() else ""
+	if actor.weapon_kind == "chainsaw" and prompt.is_empty():
+		prompt = "HOLD %s  /  SAW EMPLOYEE OR TREE" % ui._binding("attack", "LMB")
 	if phase == "setup":
 		prompt = ""
 	if not hovered and _locker_reachable(actor):
@@ -1927,7 +1990,7 @@ func _snapshot(incremental: bool = false) -> Dictionary:
 	var bots: Array = []
 	for minion: Minion in minions.values():
 		bots.append(minion.capture_physics())
-	return {"frame": snapshot_serial, "sim_time": float(Engine.get_physics_frames()) / Engine.physics_ticks_per_second, "round": round_number, "phase": phase, "time": remaining, "actors": people, "shots": shots, "supplies": supplies, "drops": drops, "minions": bots, "event": event_name, "counters": counter_scores, "roof": roof.capture(now), "segway": [segway.rider, segway.transform]}
+	return {"frame": snapshot_serial, "sim_time": float(Engine.get_physics_frames()) / Engine.physics_ticks_per_second, "round": round_number, "phase": phase, "time": remaining, "actors": people, "shots": shots, "supplies": supplies, "drops": drops, "minions": bots, "event": event_name, "counters": counter_scores, "roof": roof.capture(now), "trees": arena.felled_mask, "segway": [segway.rider, segway.transform]}
 
 
 @rpc("authority", "reliable")
@@ -2018,6 +2081,7 @@ func world_snapshot(frame: int, index: int, count: int, packet: PackedByteArray)
 
 
 func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
+	arena.set_felled_mask(int(state.get("trees", 0)))
 	var new_round := round_number != int(state.round)
 	var previous_phase := phase
 	round_number = state.round

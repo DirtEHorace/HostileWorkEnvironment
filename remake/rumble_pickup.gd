@@ -303,8 +303,10 @@ func pose_art(world_offset: Vector3) -> void:
 
 func grip_pose(anchor: Vector3, yaw: float, pitch: float) -> Transform3D:
 	var bounds := Catalog.assembly_bounds(kind, remaining_parts)
-	var facing := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, clampf(pitch, -0.6, 0.6))
+	var facing := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch if kind == "rpg" else clampf(pitch, -0.6, 0.6))
 	var basis := facing * Basis(Vector3.UP, PI - 0.3)
+	if kind == "rpg":
+		basis = facing # The rocket nose is authored along -Z, the aim direction.
 	var reach := clampf(bounds.size.z * 0.5 + 0.9, 1.0, 1.9)
 	var center := anchor - facing.z * reach + facing.x * 0.3
 	return Transform3D(basis, center - basis * bounds.get_center())

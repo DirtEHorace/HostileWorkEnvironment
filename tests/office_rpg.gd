@@ -33,6 +33,9 @@ func run() -> void:
 	prop.reset_home(Transform3D(Basis.IDENTITY, Vector3(0, 50, -1)), WeaponCatalog.component_ids("rpg"))
 	game.perform_action(1, "pickup", {"id": prop.pickup_id})
 	game._drive_holds()
+	var aimed := prop.grip_pose(Vector3.ZERO, 0.7, -0.9)
+	var aim := Basis(Vector3.UP, 0.7) * Basis(Vector3.RIGHT, -0.9) * Vector3.FORWARD
+	check((-aimed.basis.z).dot(aim) > 0.999, "held rocket nose follows aim, including steep pitch")
 	check(actor.weapon_kind == "rpg", "normal pickup equips launcher")
 	game.perform_action(1, "charge")
 	game.perform_action(1, "fire")

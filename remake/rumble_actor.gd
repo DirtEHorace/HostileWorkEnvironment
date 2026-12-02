@@ -314,6 +314,8 @@ func set_weapon(kind: String, remaining: Variant = null) -> void:
 	# Authored fronts face -Z; turn them back toward the local camera, not the target.
 	_view_carry.rotation = Vector3(-0.20, PI - 0.35, 0.06)
 	match kind:
+		"rpg":
+			_view_carry.rotation = Vector3.ZERO
 		"phone", "keyboard":
 			_view_carry.rotation = Vector3(-0.65, PI - 0.20, 0.06)
 		"desk", "table", "sink", "bin":

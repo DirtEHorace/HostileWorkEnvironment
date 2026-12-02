@@ -54,6 +54,7 @@ func _load_streams() -> void:
 		"launch": [preload("res://assets/audio/foley/knifeSlice.ogg"), preload("res://assets/audio/foley/drawKnife2.ogg")],
 		"metal_launch": [preload("res://assets/audio/foley/metalLatch.ogg")],
 		"rpg_launch": [preload("res://assets/audio/foley/rpg_launch.ogg")],
+		"saw_rev": [preload("res://assets/audio/foley/saw_rev.ogg")],
 		"joint_creak": [preload("res://assets/audio/foley/creak_1.ogg"), preload("res://assets/audio/foley/creak_2.ogg"), preload("res://assets/audio/foley/creak_3.ogg")],
 		"grip": [preload("res://assets/audio/foley/handle_small_leather.ogg"), preload("res://assets/audio/foley/handle_small_leather_2.ogg")],
 		"fitting": [preload("res://assets/audio/foley/metal_click.ogg"), preload("res://assets/audio/foley/metal_pot_1.ogg"), preload("res://assets/audio/foley/metal_pot_2.ogg")],
@@ -241,6 +242,10 @@ func _reserve_impact_voice() -> bool:
 		return false
 	_recent_impact_times.append(now)
 	return true
+
+
+func play_saw(at: Vector3) -> void:
+	_play_world("saw_rev", at, -11, randf_range(0.97, 1.03))
 
 
 func play_impact(material: String, at: Vector3, strength: float) -> void:

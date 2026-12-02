@@ -7,7 +7,7 @@ var failures := 0
 
 func _initialize() -> void:
 	check(Catalog.validate_recipes(), "recipe validation")
-	check(Catalog.kinds().size() == 30, "office, grounds, RPG and objective kinds")
+	check(Catalog.kinds().size() == 32, "office, grounds, RPG and objective kinds")
 	for kind in Catalog.kinds():
 		var ids := Catalog.component_ids(kind)
 		check(Catalog.spec(kind).is_read_only(), kind + " immutable spec")

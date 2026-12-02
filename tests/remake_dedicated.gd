@@ -10,7 +10,7 @@ var release := ""
 
 
 func physics_checks(authoritative: bool) -> void:
-	check(game.PROTOCOL == 15, "Protocol 15: office RPG")
+	check(game.PROTOCOL == 16, "Protocol 16: cuttable grounds trees")
 	var state: Dictionary = game._snapshot()
 	check(state.frame is int and state.supplies.size() == 293, "frame and 293 non-dynamic supplies")
 	for data: Dictionary in state.actors:
@@ -133,6 +133,7 @@ func server() -> void:
 			game.actors[humans()[0]].score = 7
 			game.remaining = 90.0
 			game.active_round_play = 60.0
+			game.arena.set_felled_mask(1)
 			game.roof.step(0.0)
 			game.roof.breached.append(0)
 			game.arena.set_breaches(game.roof.breached)
@@ -311,6 +312,7 @@ func client() -> void:
 	var active_round: int = game.round_number
 	check(game.phase == "running" and game.remaining > 0 and game.remaining <= 90 and game.standings()[0].score == 7, "clients share active clock and existing leader's score")
 	if "--late" in OS.get_cmdline_user_args():
+		check(not game.arena.yard_trees[0].visible and game.arena.yard_trees[0].collision_layer == 0, "late client receives felled tree state")
 		check(not game.arena.in_break_room(game.actors[id].position), "late client starts on the arena floor")
 		check(game.roof.door_index >= 0 and game.roof._door.visible, "late client sees the already revealed door")
 		check(not game.arena.exterior_panels[0].visible and game.arena.exterior_panels[0].collision_layer == 0,

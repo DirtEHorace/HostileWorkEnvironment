@@ -6,7 +6,7 @@ extends RefCounted
 const KINDS := ["chair", "keyboard", "monitor", "cushion", "extinguisher", "copier",
 	"toilet", "desk", "table", "cabinet", "couch", "plant", "bin", "lamp", "whiteboard",
 	"water_cooler", "coffee_machine", "microwave", "fridge", "sink", "dispenser", "phone", "server_rack",
-	"shrub", "fence_board", "garden_rock", "helicopter_key", "cuck_chair", "helicopter_wreck", "rpg"]
+	"shrub", "fence_board", "garden_rock", "helicopter_key", "cuck_chair", "helicopter_wreck", "rpg", "chainsaw", "felled_tree"]
 const FULL_CHARGE_SECONDS := 0.5
 const OBJECTIVE_ITEMS := ["helicopter_key", "cuck_chair"]
 const OBJECTIVE_GLOW := Color.WHITE
@@ -342,6 +342,30 @@ static func _build_recipe(kind: String) -> Dictionary:
 				_b("Backrest", Vector3(0, 0.75, 0.28), Vector3(0.58, 0.55, 0.11), OBJECTIVE_GLOW),
 				_b("BackCushion", Vector3(0, 0.77, 0.21), Vector3(0.48, 0.38, 0.08), Color("924a58"))])
 			parts.append(_part("whole_chair", title, material, 6.0, frame))
+		"chainsaw":
+			title = "Groundskeeping Chainsaw"
+			paint = Color("df6329")
+			material = "metal"
+			var saw := [
+				_b("Engine", Vector3(0, 0.18, -0.19), Vector3(0.27, 0.27, 0.36), paint),
+				_b("Chain", Vector3(0, 0.17, 0.32), Vector3(0.055, 0.15, 0.74), DARK),
+				_b("GuideBar", Vector3(0, 0.17, 0.32), Vector3(0.061, 0.106, 0.70), STEEL),
+				_b("Handle", Vector3(0, 0.38, -0.19), Vector3(0.08, 0.055, 0.32), DARK)]
+			for z: float in [-0.32, -0.06]:
+				saw.append(_b("Mount", Vector3(0, 0.33, z), Vector3(0.06, 0.10, 0.055), DARK))
+			for i in 10:
+				saw.append(_b("Tooth", Vector3(0, 0.17, 0.03 + i * 0.065), Vector3(0.06, 0.166, 0.023), STEEL, Vector3(-0.15, 0, 0)))
+			parts.append(_part("motor_saw", "Hold attack to saw", material, 4.8, saw))
+		"felled_tree":
+			title = "Branch Manager"
+			paint = Color("806345")
+			material = "wood"
+			parts.append(_part("whole_tree", "Entire Landscaping Tree", material, 32.0, [
+				_c("Trunk", Vector3.ZERO, 0.27, 3.1, paint, 0.16, Vector3(PI/2, 0, 0)),
+				_c("CutEnd", Vector3(0, 0, -1.55), 0.264, 0.014, Color("c8a76c"), -1, Vector3(PI/2, 0, 0)),
+				_s("Foliage", Vector3(-0.41, 0.07, 1.27), Vector3(1.77, 1.85, 1.62), Color("607b4b")),
+				_s("Foliage", Vector3(0.5, 0, 1.6), Vector3(1.71, 1.8, 1.75), Color("708f53")),
+				_s("Foliage", Vector3(0, 0, 2.18), Vector3(1.75, 1.65, 1.8), Color("789559"))]))
 		"shrub":
 			title = "Boxwood Shrub"
 			paint = Color("638242")
