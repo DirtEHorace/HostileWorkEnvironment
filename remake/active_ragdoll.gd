@@ -5,6 +5,10 @@ const PELVIS_HEIGHT := 0.80
 var bodies: Array[RigidBody3D] = []
 var rest: Array[Vector3] = []
 var targets: Array = []
+const PLAYBACK_DELAY := 0.10
+const MAX_COAST := 0.05
+var _samples: Array = []
+var _play_time := 0.0
 var grounded := false
 var held_pickup: RumblePickup
 var stagger := 0.0
@@ -110,6 +114,7 @@ func teleport(feet: Vector3, yaw: float) -> void:
 		bodies[i].sleeping = false
 		bodies[i].reset_physics_interpolation()
 	targets.clear()
+	_samples.clear()
 	stagger = 0.0
 	jump_lock = 0.0
 	grounded = false
@@ -234,7 +239,7 @@ static func unpack_pose(packet: PackedByteArray) -> Array:
 	return states
 
 
-func receive(states: Array, snap: bool) -> void:
+func receive(states: Array, snap: bool, sample_time := 0.0) -> void:
 	if states.size() != bodies.size():
 		return
 	for state: Variant in states:
@@ -243,15 +248,41 @@ func receive(states: Array, snap: bool) -> void:
 		if not state[0].is_finite() or not state[1].is_finite() or not state[2].is_finite():
 			return
 	targets = states.duplicate(true)
-	if snap:
-		interpolate(1.0)
+	if snap or _samples.is_empty() or sample_time - float(_samples.back()[0]) > 0.5:
+		_samples.clear()
+		_play_time = sample_time - PLAYBACK_DELAY
+		_pose(targets, targets, 1.0)
+	_samples.append([sample_time, targets])
+	if _samples.size() > 12:
+		_samples.pop_front()
 
 
-func interpolate(weight: float) -> void:
-	if targets.size() != bodies.size():
+func advance_playback(delta: float) -> void:
+	if _samples.is_empty():
 		return
+	var newest := float(_samples.back()[0])
+	# The server timeline, rather than packet arrival intervals, sets limb speed.
+	# Trim clock drift gently; never rewind when two packets arrive together.
+	var rate := clampf(1.0 + (newest - _play_time - PLAYBACK_DELAY) * 1.5, 0.9, 1.1)
+	_play_time = minf(_play_time + delta * rate, newest + MAX_COAST)
+	while _samples.size() > 1 and _play_time >= float(_samples[1][0]):
+		_samples.pop_front()
+	var first: Array = _samples[0]
+	if _samples.size() > 1:
+		var second: Array = _samples[1]
+		var weight := clampf((_play_time - float(first[0])) / maxf(0.0001, float(second[0]) - float(first[0])), 0, 1)
+		_pose(first[1], second[1], weight)
+	else:
+		# During a short gap keep the whole rig together, then hold it still.
+		var root_velocity: Vector3 = targets[0][1]
+		_pose(targets, targets, 1.0, root_velocity.limit_length(14) * maxf(0, _play_time - newest))
+
+
+func _pose(a: Array, b: Array, weight: float, offset := Vector3.ZERO) -> void:
 	for i: int in bodies.size():
-		bodies[i].global_transform = bodies[i].global_transform.interpolate_with(targets[i][0], weight)
-		bodies[i].linear_velocity = targets[i][1]
-		bodies[i].angular_velocity = targets[i][2]
-		bodies[i].sleeping = targets[i][3]
+		var pose: Transform3D = a[i][0].interpolate_with(b[i][0], weight)
+		pose.origin += offset
+		bodies[i].global_transform = pose
+		bodies[i].linear_velocity = Vector3(a[i][1]).lerp(b[i][1], weight)
+		bodies[i].angular_velocity = Vector3(a[i][2]).lerp(b[i][2], weight)
+		bodies[i].sleeping = b[i][3]

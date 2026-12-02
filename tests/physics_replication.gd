@@ -70,6 +70,22 @@ func run() -> void:
 	check_rig(client.capture_physics(), rig)
 	check(is_equal_approx(client.aim_yaw, 1.2) and is_equal_approx(client.aim_pitch, 0.4), "local aim responds without predicted movement")
 	check_frozen(client)
+	# Constant-speed travel with alternating early/late delivery and one lost packet.
+	var samples := server.capture_physics()
+	var last_x := 0.0
+	for tick in 120:
+		var packet_tick := tick - 2 if tick % 6 == 2 else tick
+		if (tick % 6 == 2 or tick % 6 == 3 or tick == 0) and tick not in [2, 50]:
+			for limb: Array in samples:
+				limb[0].origin.x = packet_tick * 0.1
+				limb[1] = Vector3.RIGHT * 6
+			client.apply_physics(samples, tick == 0, packet_tick / 60.0)
+		client._process(1.0 / 60.0)
+		if tick > 12:
+			var step := client.position.x - last_x
+			check(step > 0.085 and step < 0.115, "even movement between irregular packets at tick %d" % tick)
+		last_x = client.position.x
+	client.apply_physics(rig, true)
 	for kind in ["cabinet", "fridge", "copier", "toilet"]:
 		var source := Pickup.new()
 		source.kind = kind

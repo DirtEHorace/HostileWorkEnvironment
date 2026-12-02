@@ -33,6 +33,8 @@ var motor_enabled: bool = true
 var piloting := false
 var simulation_enabled: bool = true:
 	set(value):
+		if _simulation_explicit and simulation_enabled == value:
+			return
 		simulation_enabled = value
 		_simulation_explicit = true
 		if is_instance_valid(_rig):
@@ -136,9 +138,11 @@ func simulate(delta: float, input: Dictionary) -> void:
 	elif is_local:
 		# Preview horizontal input only. The replicated rig still owns the
 		# head position, vertical motion, hits and interactions on the server.
-		_view_lead = (_wish_velocity(input) * VIEW_LEAD_SECONDS).limit_length(MAX_VIEW_LEAD)
-		if piloting or not motor_enabled or health <= 0.0 or (not _view_lead.is_zero_approx() and test_motion(_view_lead)):
+		var desired := (_wish_velocity(input) * VIEW_LEAD_SECONDS).limit_length(MAX_VIEW_LEAD)
+		if piloting or not motor_enabled or health <= 0.0 or (not desired.is_zero_approx() and test_motion(desired)):
 			_view_lead = Vector3.ZERO
+		else:
+			_view_lead = _view_lead.lerp(desired, 1.0 - exp(-22.0 * delta))
 
 
 var grapple_target := 0
@@ -225,9 +229,9 @@ func capture_physics() -> Array:
 	return _rig.capture() if is_instance_valid(_rig) else []
 
 
-func apply_physics(states: Array, snap: bool = false) -> void:
+func apply_physics(states: Array, snap: bool = false, sample_time := 0.0) -> void:
 	if not simulation_enabled and is_instance_valid(_rig):
-		_rig.receive(states, snap)
+		_rig.receive(states, snap, sample_time)
 		if snap:
 			_sync_root()
 			_view_lead = Vector3.ZERO
@@ -442,7 +446,7 @@ func _guard_eye(desired: Vector3) -> Vector3:
 
 func _process(delta: float) -> void:
 	if not simulation_enabled:
-		_rig.interpolate(1.0 - exp(-delta * 18.0))
+		_rig.advance_playback(delta)
 		_sync_root()
 	_update_seat()
 	_update_visibility()

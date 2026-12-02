@@ -1923,7 +1923,7 @@ func _snapshot(incremental: bool = false) -> Dictionary:
 	var bots: Array = []
 	for minion: Minion in minions.values():
 		bots.append(minion.capture_physics())
-	return {"frame": snapshot_serial, "round": round_number, "phase": phase, "time": remaining, "actors": people, "shots": shots, "supplies": supplies, "drops": drops, "minions": bots, "event": event_name, "counters": counter_scores, "roof": roof.capture(now), "segway": [segway.rider, segway.transform]}
+	return {"frame": snapshot_serial, "sim_time": float(Engine.get_physics_frames()) / Engine.physics_ticks_per_second, "round": round_number, "phase": phase, "time": remaining, "actors": people, "shots": shots, "supplies": supplies, "drops": drops, "minions": bots, "event": event_name, "counters": counter_scores, "roof": roof.capture(now), "segway": [segway.rider, segway.transform]}
 
 
 @rpc("authority", "reliable")
@@ -2056,7 +2056,7 @@ func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
 			actor.aim_yaw = data.y
 			actor.aim_pitch = data.a
 		var rig: Array = Actor.ActiveRagdoll.unpack_pose(data.rig) if data.rig is PackedByteArray else data.rig
-		actor.apply_physics(rig, force_snap or fresh or new_round or revived or warped)
+		actor.apply_physics(rig, force_snap or fresh or new_round or revived or warped, float(state.get("sim_time", float(state.frame) * 0.05)))
 		actor.health = data.hp
 		actor.grapple_target = int(data.grip)
 		actor.grapple_holder = int(data.grabbed)
