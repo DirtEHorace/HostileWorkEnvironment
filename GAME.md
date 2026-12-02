@@ -15,7 +15,7 @@ The 32 catalog kinds are authored component assemblies. Each successful throw re
 
 The **Groundskeeping Chainsaw** lies on the path by the fountain outside the lobby. Pick it up and hold attack to saw an employee at close range, or aim at one of the four trunks on the west lawn to fell it. Grab the fallen **Branch Manager** and throw the whole tree as a heavy weapon. Cut trees leave stumps until the next round.
 
-One **RPG (Rapid Performance Grader)** appears at a random indoor arena spawn each round. Pick it up normally and tap attack to deliver its single Urgent Memo: a smoke-trailing rocket that crosses 12 metres in one second. Its first impact consumes it, scatters loose furniture components and knocks back exposed employees within 5.5 metres. Walls block the blast. A lethal rocket blast scatters the employee’s eleven body pieces and sprays blood across nearby surfaces. The pieces reassemble at respawn. The next attack throws the empty **Issue Resolved** tube.
+One **RPG (Rapid Performance Grader)** appears at a random indoor arena spawn each round. Pick it up normally and tap attack to deliver its single Urgent Memo: a smoke-trailing rocket that crosses 12 metres in one second. On impact it scatters loose furniture and deals 110 splash damage to every exposed opponent within 2 metres. Damage and knockback fall off smoothly to zero at 8 metres. Walls block the blast. A lethal rocket blast scatters the employee’s eleven body pieces and sprays blood across nearby surfaces. The pieces reassemble at respawn. The next attack throws the empty **Issue Resolved** tube.
 
 ## Physical Players
 

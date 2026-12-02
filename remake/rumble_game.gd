@@ -17,6 +17,9 @@ const Segway = preload("res://remake/segway.gd")
 var segway := Segway.new()
 const GRAPPLE_REACH := 1.5
 const GRAPPLE_BREAK_DISTANCE := 2.1
+const RPG_BLAST_RADIUS := 8.0
+const RPG_FULL_DAMAGE_RADIUS := 2.0
+const RPG_BLAST_DAMAGE := 110.0
 ## Throwing a monitor component deploys a walking CRT instead of a projectile.
 const MINION_KIND := "monitor"
 ## Most CRT bots in the office at once; a monitor throw past the cap fires a normal piece.
@@ -1554,20 +1557,23 @@ func _shot_contact(shot: RumbleProjectile, collider: Object, at: Vector3, _norma
 
 func _detonate_memo(shot: RumbleProjectile, at: Vector3) -> void:
 	_remove_shot(shot)
-	const RADIUS := 5.5
+	var scored_ko := false
 	for actor: RumbleActor in actors.values():
 		var center := actor.position + Vector3.UP
-		var force := 1.0 - at.distance_to(center) / RADIUS
+		var force := 1.0 - smoothstep(RPG_FULL_DAMAGE_RADIUS, RPG_BLAST_RADIUS, at.distance_to(center))
 		if force > 0 and _line_clear(at, center):
-			_damage(actor, shot.owner_id, 95.0 * force, (at.direction_to(center) + Vector3.UP * 0.4) * 20.0 * force, "rpg", center, "memo")
+			if not _can_damage(actor, shot.owner_id):
+				continue
+			_damage(actor, shot.owner_id, RPG_BLAST_DAMAGE * force, (at.direction_to(center) + Vector3.UP * 0.4) * 20.0 * force, "rpg", center, "memo")
+			scored_ko = scored_ko or actor.health <= 0.0
 	for bot: Minion in minions.values():
-		if bot.position.distance_to(at) < RADIUS and _line_clear(at, bot.position + Vector3.UP * 0.3):
+		if bot.position.distance_to(at) < RPG_BLAST_RADIUS and _line_clear(at, bot.position + Vector3.UP * 0.3):
 			_destroy_minion(bot, shot.owner_id)
 	for prop: RumblePickup in pickups.values():
 		if not prop.available or prop.holder_id != 0 or prop.kind in Catalog.OBJECTIVE_ITEMS or prop.kind in ["chainsaw", "rpg"]:
 			continue
 		var center := prop.global_transform * prop.center_of_mass
-		var force := 1.0 - at.distance_to(center) / RADIUS
+		var force := 1.0 - at.distance_to(center) / RPG_BLAST_RADIUS
 		if force <= 0 or not _line_clear(at, center):
 			continue
 		var outward := at.direction_to(center) * 9.0 + Vector3.UP * 3.0
@@ -1578,6 +1584,8 @@ func _detonate_memo(shot: RumbleProjectile, at: Vector3) -> void:
 		if prop.available:
 			prop.apply_central_impulse(outward * prop.mass * force)
 	_broadcast("combat_event", ["memo_delivered", shot.owner_id, 0, at, "rpg"])
+	if scored_ko:
+		_check_overtime_lead()
 
 
 func _part_impact(shot: RumbleProjectile, collider: Object, supply: RumblePickup, at: Vector3, normal: Vector3) -> void:
@@ -1618,10 +1626,15 @@ func _damage(target: RumbleActor, attacker: int, amount: float, impulse: Vector3
 		if actors.has(attacker):
 			actors[attacker].score += 1
 			_broadcast("announce", ["%s  >  %s" % [actors[attacker].nickname, target.nickname], "ko"])
-		if phase == "overtime":
-			var entries := standings()
-			if entries.size() < 2 or entries[0].score > entries[1].score:
-				_finish_round()
+		if component != "memo": # Resolve the whole blast before awarding an overtime win.
+			_check_overtime_lead()
+
+
+func _check_overtime_lead() -> void:
+	if phase == "overtime":
+		var entries := standings()
+		if entries.size() < 2 or entries[0].score > entries[1].score:
+			_finish_round()
 
 
 func _charge_fraction(start: float) -> float:

@@ -56,7 +56,13 @@ func run() -> void:
 		var victim: RumbleActor = game.actors[-1]
 		victim.set_pose(at + Vector3.LEFT - Vector3.UP, 0, 0)
 		victim.protected_until = 0
-		victim.health = 40
+		victim.health = 100
+		var outer: RumbleActor = game.actors[-3]
+		outer.set_pose(at + Vector3.LEFT * 6 - Vector3.UP, 0, 0)
+		outer.protected_until = 0
+		var outside: RumbleActor = game.actors[-4]
+		outside.set_pose(at + Vector3.LEFT * 8.5 - Vector3.UP, 0, 0)
+		outside.protected_until = 0
 		var behind: RumbleActor = game.actors[-2]
 		behind.set_pose(at + Vector3.RIGHT * 2 - Vector3.UP, 0, 0)
 		behind.protected_until = 0
@@ -65,6 +71,7 @@ func run() -> void:
 		game._shot_contact(shot, wall, at, Vector3.LEFT)
 		check(not shot.armed and not game.projectiles.has(shot.projectile_id), "first impact consumes memo")
 		check(victim.health == 0 and behind.health == 100, "blast kills only the exposed employee")
+		check(outer.health > 0 and outer.health < 100 and outside.health == 100, "same impact deals falloff damage to a second employee and stops at the radius")
 		check(victim._rig.scattered and victim._rig.find_children("*", "ConeTwistJoint3D", false, false).is_empty(), "rocket KO separates the physical limbs")
 		check(game.effects.find_children("*", "CPUParticles3D", false, false).size() == 1, "lethal blast emits one blood spray")
 		for i in 8:
