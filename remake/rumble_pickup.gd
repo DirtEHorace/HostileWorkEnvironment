@@ -169,8 +169,8 @@ func _refresh_geometry() -> void:
 			var stamp := Label3D.new()
 			stamp.text = "FOR INTERNAL USE ONLY" if "memo" in remaining_parts else "ISSUE RESOLVED"
 			stamp.font_size = 32
-			stamp.pixel_size = 0.0014
-			stamp.position = Vector3(0.121, 0.23, 0.08)
+			stamp.pixel_size = 0.00055
+			stamp.position = Vector3(0.058, 0.23, 0.086)
 			stamp.rotation.y = PI / 2
 			parent.add_child(stamp)
 	for descriptor: Dictionary in Catalog.physics_shapes(kind, remaining_parts):

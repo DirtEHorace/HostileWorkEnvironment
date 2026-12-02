@@ -13,7 +13,7 @@ This document describes the current `res://remake/Rumble.tscn` implementation, n
 
 The 30 catalog kinds are authored component assemblies. Each successful throw removes exactly the next component in recipe order from the physical assembly. A component may contain several meshes, such as a chair arm plus its support. Remaining component IDs, not an independent ammo counter, define inventory, geometry, collision, and replicated state. The actor/pickup `ammo` name is a getter-only alias for `remaining_parts.size()`. Ordinary fired pieces remain physical debris and can be recovered once disarmed.
 
-One **RPG (Rapid Performance Grader)** appears at a random indoor arena spawn each round. Pick it up normally and tap attack to deliver its single Urgent Memo: a whistling, smoke-trailing rocket that crosses 12 metres in one second. Its first impact consumes it, scatters loose furniture components and knocks back exposed employees within 5.5 metres. Walls block the blast. The next attack throws the empty **Issue Resolved** tube.
+One **RPG (Rapid Performance Grader)** appears at a random indoor arena spawn each round. Pick it up normally and tap attack to deliver its single Urgent Memo: a smoke-trailing rocket that crosses 12 metres in one second. Its first impact consumes it, scatters loose furniture components and knocks back exposed employees within 5.5 metres. Walls block the blast. The next attack throws the empty **Issue Resolved** tube.
 
 ## Physical Players
 

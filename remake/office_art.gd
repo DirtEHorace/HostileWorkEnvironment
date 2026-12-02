@@ -15,6 +15,10 @@ static var _surfaces := {}
 
 static func _stock(kind: String, name: String, material: String, color: Color) -> String:
 	match kind:
+		"rpg":
+			if name.begins_with("Walnut"):
+				return "wood"
+			return "powder" if name.begins_with("Olive") else "brushed"
 		"garden_rock": return "cast"
 		"fence_board": return "board"
 		"shrub": return "leaves" if name != "RootBall" else "wood"

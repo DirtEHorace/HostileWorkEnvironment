@@ -53,6 +53,7 @@ func _load_streams() -> void:
 		"pickup": [preload("res://assets/audio/foley/cloth1.ogg"), preload("res://assets/audio/foley/cloth2.ogg")],
 		"launch": [preload("res://assets/audio/foley/knifeSlice.ogg"), preload("res://assets/audio/foley/drawKnife2.ogg")],
 		"metal_launch": [preload("res://assets/audio/foley/metalLatch.ogg")],
+		"rpg_launch": [preload("res://assets/audio/foley/rpg_launch.ogg")],
 		"joint_creak": [preload("res://assets/audio/foley/creak_1.ogg"), preload("res://assets/audio/foley/creak_2.ogg"), preload("res://assets/audio/foley/creak_3.ogg")],
 		"grip": [preload("res://assets/audio/foley/handle_small_leather.ogg"), preload("res://assets/audio/foley/handle_small_leather_2.ogg")],
 		"fitting": [preload("res://assets/audio/foley/metal_click.ogg"), preload("res://assets/audio/foley/metal_pot_1.ogg"), preload("res://assets/audio/foley/metal_pot_2.ogg")],
@@ -183,7 +184,10 @@ func play_part(at: Vector3, spec: Dictionary, release: bool, local: bool) -> voi
 	var id := str(spec.id)
 	var cue := "grip"
 	var db := -19.0
-	if id.begins_with("drawer_"):
+	if release and id == "memo":
+		cue = "rpg_launch"
+		db = -7.0
+	elif id.begins_with("drawer_"):
 		cue = "fitting" if release else "joint_creak"
 	elif id in ["left_arm", "right_arm"] or material == "plastic":
 		cue = "impact_generic_light" if release else "joint_creak"

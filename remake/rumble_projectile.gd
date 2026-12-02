@@ -122,21 +122,6 @@ func _start_memo_trail() -> void:
 	smoke.mesh = puff
 	smoke.position.z = 0.2
 	add_child(smoke)
-	var whistle := AudioStreamPlayer3D.new()
-	var wave := AudioStreamWAV.new()
-	wave.mix_rate = 22050
-	wave.format = AudioStreamWAV.FORMAT_8_BITS
-	var samples := PackedByteArray()
-	samples.resize(22050)
-	for i in samples.size():
-		var t := i / 22050.0
-		samples[i] = roundi(128 + 75 * sin(TAU * (1150 * t - 375 * t * t)) * minf(t * 30, 1) * (1 - t))
-	wave.data = samples
-	whistle.stream = wave
-	whistle.bus = &"SFX"
-	whistle.volume_db = -10
-	add_child(whistle)
-	whistle.play()
 
 
 func _sleep_changed() -> void:

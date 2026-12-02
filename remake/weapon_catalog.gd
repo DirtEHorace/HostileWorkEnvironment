@@ -450,15 +450,33 @@ static func _build_recipe(kind: String) -> Dictionary:
 			parts.append(_part("lower_loft", "Lower Cushion", "fabric", 0.5, [_b("LowerLoft", Vector3(0, 0.055, 0), Vector3(0.54, 0.11, 0.46), paint)]))
 		"rpg":
 			title = "RPG: Rapid Performance Grader"
-			paint = Color("eaaa35")
+			paint = Color("899046")
 			material = "metal"
+			var steel := Color("3d4040")
+			var rim := Color("62635b")
+			var walnut := Color("ad6744")
 			parts.append(_part("memo", "Urgent Memo", material, 1.8, [
-				_c("RedPencil", Vector3(0, 0.23, -0.45), 0.12, 0.26, Color("d54a37"), -1, Vector3(-PI/2, 0, 0)),
-				_c("PencilTip", Vector3(0, 0.23, -0.65), 0.12, 0.18, PAPER, 0.01, Vector3(-PI/2, 0, 0))]))
-			parts.append(_part("tube", "Issue Resolved (empty tube)", material, 3.2, [
-				_c("MailTube", Vector3(0, 0.23, 0.08), 0.119, 0.76, paint, -1, Vector3(PI/2, 0, 0)),
-				_c("EndCap", Vector3(0, 0.23, 0.46), 0.14, 0.05, DARK, -1, Vector3(PI/2, 0, 0)),
-				_b("StampHandle", Vector3(0, 0.09, 0.12), Vector3(0.09, 0.18, 0.12), DARK)]))
+				_rpg_band("NoseCap", -0.74, -0.72, 0.009, 0.015, rim),
+				_rpg_band("OliveNose", -0.72, -0.57, 0.015, 0.077, paint),
+				_rpg_band("OliveBody", -0.57, -0.47, 0.077, 0.075, paint),
+				_rpg_band("OliveShoulder", -0.47, -0.41, 0.075, 0.037, paint),
+				_rpg_band("OliveNeck", -0.41, -0.35, 0.037, 0.034, paint)]))
+			var tube := [
+				_rpg_band("Barrel", -0.35, 0.41, 0.041, 0.041, steel),
+				_rpg_band("MuzzleRim", -0.35, -0.325, 0.049, 0.049, rim),
+				_rpg_band("WalnutSleeve", -0.042, 0.32, 0.058, 0.051, walnut),
+				_rpg_band("RearBell", 0.39, 0.53, 0.042, 0.077, steel),
+				_rpg_band("BellLip", 0.53, 0.54, 0.079, 0.079, rim),
+				_rpg_band("DarkRecess", 0.54, 0.541, 0.068, 0.068, Color("141617"))]
+			for z: float in [-0.042, 0.205, 0.314]:
+				var radius := lerpf(0.061, 0.054, inverse_lerp(-0.042, 0.314, z))
+				tube.append(_rpg_band("SleeveBand", z, z + 0.012, radius, radius, rim))
+			for z: float in [-0.245, -0.103]:
+				tube.append(_b("WalnutGrip", Vector3(0, 0.132, z), Vector3(0.034, 0.147, 0.05), walnut, Vector3(-0.22, 0, 0)))
+				tube.append(_b("GripCollar", Vector3(0, 0.188, z - 0.012), Vector3(0.045, 0.034, 0.062), steel))
+			for z: float in [-0.31, -0.077]:
+				tube.append(_b("Sight", Vector3(0, 0.292, z), Vector3(0.012, 0.064, 0.017), rim))
+			parts.append(_part("tube", "Issue Resolved (empty tube)", material, 3.2, tube))
 		"extinguisher":
 			title = "Incident Response"
 			paint = Color("943f36")
@@ -806,6 +824,11 @@ static func _finish(title: String, color: Color, material: String, parts: Array)
 
 static func _b(label: String, position: Vector3, size: Vector3, color: Color, rotation: Vector3 = Vector3.ZERO) -> Dictionary:
 	return _geometry("box", label, position, size, color, rotation)
+
+
+## Lathed sections of the RPG silhouette, ordered from the nose (-Z) to the rear.
+static func _rpg_band(label: String, front: float, rear: float, front_radius: float, rear_radius: float, color: Color) -> Dictionary:
+	return _c(label, Vector3(0, 0.23, (front + rear) * 0.5), front_radius, rear - front, color, rear_radius, Vector3(PI / 2, 0, 0))
 
 
 static func _c(label: String, position: Vector3, radius: float, height: float, color: Color, top: float = -1.0, rotation: Vector3 = Vector3.ZERO) -> Dictionary:

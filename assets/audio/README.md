@@ -1,8 +1,10 @@
 # Audio Assets
 
-The audio in this directory uses public-domain sound effects licensed under Creative Commons CC0 1.0. They may be used commercially without attribution.
+The audio in this directory includes CC0 sound effects and a public-domain field recording.
 
 Sources:
+
+- `foley/rpg_launch.ogg`: a single launch from [RPG qual at Yavoriv CTC BROLL](https://www.dvidshub.net/video/522778/rpg-qual-yavoriv-ctc-broll), Anthony Jones, U.S. Army, May 4, 2017. [Public-domain source record](https://commons.wikimedia.org/wiki/File:RPG_qual_at_Yavoriv_CTC_BROLL.ogv). Excerpt at 1:30.695, trimmed to 0.74 seconds, high-passed and faded to mono Ogg.
 
 - Interface Sounds: https://kenney.nl/assets/interface-sounds
 - Impact Sounds: https://kenney.nl/assets/impact-sounds
