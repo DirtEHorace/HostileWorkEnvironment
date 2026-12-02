@@ -45,6 +45,13 @@ func run() -> void:
 	print("Idle feet: ", actor.global_position, " up: ", state[0][0].basis.y)
 	check(actor.global_position.distance_to(Vector3.ZERO) < 0.35 and state[0][0].basis.y.y > 0.9, "10s upright idle")
 	check(state.size() == 11 and actor.collision_rids().size() == 11, "11 collidable rigid limbs")
+	await frames(30, {"move": Vector2.RIGHT})
+	var release_x := actor.position.x
+	await frames(12)
+	check(absf(actor.velocity.x) < 0.3 and actor.position.x - release_x < 0.36, "walking stops within a short step on release")
+	await frames(30, {"move": Vector2.LEFT})
+	await frames(10, {"move": Vector2.RIGHT})
+	check(actor.velocity.x > 2.0, "counter-strafe reverses walking direction within ten ticks")
 	await frames(150, {"move": Vector2(1, 0), "sprint": true})
 	check(actor.global_position.x > 10.0, "move beyond 10m")
 	var before := actor.global_position.y

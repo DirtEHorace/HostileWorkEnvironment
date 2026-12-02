@@ -2,6 +2,10 @@ extends Node3D
 ## Authoritative force-driven rig. Transforms are written only for teleports or replicas.
 
 const PELVIS_HEIGHT := 0.80
+# Ground traction in m/s². Counter-strafing bites harder than a normal start.
+const GROUND_ACCEL := 48.0
+const GROUND_BRAKE := 64.0
+const COUNTER_STRAFE := 84.0
 var bodies: Array[RigidBody3D] = []
 var rest: Array[Vector3] = []
 var targets: Array = []
@@ -9,6 +13,7 @@ const PLAYBACK_DELAY := 0.10
 const MAX_COAST := 0.05
 var _samples: Array = []
 var _play_time := 0.0
+var _can_coast := false
 var grounded := false
 var held_pickup: RumblePickup
 var stagger := 0.0
@@ -173,6 +178,14 @@ func step(delta: float, wish: Vector3, yaw: float, jump: bool, motors: bool, bra
 		support = 0.0
 	var horizontal := Vector3(pelvis.linear_velocity.x, 0, pelvis.linear_velocity.z)
 	var acceleration := ((wish - horizontal) * (7.0 if grounded else 1.8)).limit_length(32.0) * strength
+	if grounded and not riding and stagger <= 0.0:
+		var traction := GROUND_ACCEL
+		if wish.is_zero_approx():
+			traction = GROUND_BRAKE
+		elif wish.dot(horizontal) < 0.0:
+			traction = COUNTER_STRAFE
+		# Reach the requested velocity without overshooting zero at low speed.
+		acceleration = ((wish - horizontal) / delta).limit_length(traction)
 	var speed := horizontal.length()
 	phase = fposmod(phase + delta * (3.0 + speed * 1.7), TAU)
 	for i: int in bodies.size():
@@ -273,8 +286,11 @@ func receive(states: Array, snap: bool, sample_time := 0.0) -> void:
 	targets = states.duplicate(true)
 	if snap or _samples.is_empty() or sample_time - float(_samples.back()[0]) > 0.5:
 		_samples.clear()
+		_can_coast = false
 		_play_time = sample_time - PLAYBACK_DELAY
 		_pose(targets, targets, 1.0)
+	else:
+		_can_coast = true
 	_samples.append([sample_time, targets])
 	if _samples.size() > 12:
 		_samples.pop_front()
@@ -297,7 +313,7 @@ func advance_playback(delta: float) -> void:
 		_pose(first[1], second[1], weight)
 	else:
 		# During a short gap keep the whole rig together, then hold it still.
-		var root_velocity: Vector3 = targets[0][1]
+		var root_velocity: Vector3 = targets[0][1] if _can_coast else Vector3.ZERO
 		_pose(targets, targets, 1.0, root_velocity.limit_length(14) * maxf(0, _play_time - newest))
 
 
