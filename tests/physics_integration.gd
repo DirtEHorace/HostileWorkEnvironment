@@ -95,6 +95,7 @@ func _run() -> void:
 		starter.reset_home(Transform3D(Basis.IDENTITY, Vector3(30, 50.05, 20)), starter.remaining_parts)
 	furniture_impact(actor)
 	await hold_and_fire(actor)
+	await desk_followup(actor)
 	await debris_and_damage(actor, victim)
 	await knockout(actor, victim)
 	await finish()
@@ -206,6 +207,34 @@ func hold_and_fire(actor: Node) -> void:
 	check(not game.held_bodies.has(1) and (not prop.visible or prop.is_queued_for_deletion()), "depletion releases hold and removes ghost geometry")
 
 
+func desk_followup(actor: Node) -> void:
+	var ids := Catalog.component_ids("desk")
+	var prop: RumblePickup = game._new_pickup("desk", ids, actor.global_transform)
+	game._take_hold(actor, prop)
+	game._drive_holds()
+	await wait_real(0.7)
+	game.perform_action(1, "charge")
+	await wait_real(Catalog.FULL_CHARGE_SECONDS)
+	var drawer_pose := prop.component_world_transform(ids[0])
+	var drawer_art := prop._bodies[ids[0]].get_node(NodePath(ids[0])) as Node3D
+	check(drawer_art.global_position.distance_to(drawer_pose.origin) > 0.035, "wind-up moves the visible drawer off its physics pose")
+	check(prop._model.position.length() > 0.035, "desk and articulated drawer wind up together")
+	var serial: int = game.projectile_serial + 1
+	game.perform_action(1, "fire")
+	if check(game.projectiles.has(serial), "desk drawer launches"):
+		check(game.projectiles[serial].charged == 1.0, "half-second hold fully charges drawer")
+		game.attack_ready[1] = game._now() + 0.08
+		game.perform_action(1, "charge")
+		game.perform_action(1, "fire")
+		game.perform_action(1, "fire")
+		check(prop.remaining_parts == ids.slice(1), "buffer cannot fire before recovery")
+		await wait_real(0.16)
+		check(prop.remaining_parts == ids.slice(2), "early tap releases exactly one follow-up drawer")
+		check(game.projectiles.has(serial + 1) and game.projectiles[serial + 1].charged < 0.01, "buffer adds no charge")
+	game._release_hold(1)
+	game._remove_drop(prop.pickup_id)
+
+
 func furniture_impact(actor: Node) -> void:
 	var parts := Catalog.component_ids("chair")
 	var pose := Transform3D(Basis.IDENTITY, Vector3(25, 50.05, 8))
@@ -239,10 +268,16 @@ func debris_and_damage(actor: Node, victim: Node) -> void:
 		Transform3D(Basis.IDENTITY, Vector3(20, 51, 8)), Vector3.ZERO)
 	var serial: int = shot.projectile_id
 	var health: float = victim.health
+	# Headless matches normally mute their already initialized voice pool.
+	var was_enabled: bool = game.audio.playback_enabled
+	game.audio.playback_enabled = true
+	var cues_before: int = game.audio.events_played
 	# Deliver limb contacts through Main's real signal handler, including duplicates.
 	for limb in victim._rig.bodies:
 		game._shot_contact(shot, limb, limb.global_position, Vector3.UP)
 	check(is_equal_approx(victim.health, health - shot.damage), "one projectile damages same player only once across eleven limbs")
+	check(game.audio.events_played == cues_before + 1, "one body thud across all limb contacts, without UI tone or hard impact")
+	game.audio.playback_enabled = was_enabled
 	check(shot.has_hit(victim.actor_id), "Main records victim identity")
 	check(game.projectiles.get(serial) == shot and not shot.is_queued_for_deletion() and not shot.freeze,
 		"Main preserves physical projectile after hit")

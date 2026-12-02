@@ -82,6 +82,11 @@ func _run() -> void:
 	await wait_real(0.4)
 	for employee in game.actors.values():
 		employee.protected_until = 0.0
+	# Mini Computers is the monitor's locker alt; both duelists pick it.
+	for id: int in game.actors:
+		game.loadouts[id] = PackedStringArray()
+	game.loadouts[1] = PackedStringArray(["monitor"])
+	game.loadouts[-1] = PackedStringArray(["monitor"])
 
 	await arm_monitor(actor)
 	check(actor.weapon_kind == "monitor" and actor.remaining_parts.size() == 4, "holding a four-part monitor")

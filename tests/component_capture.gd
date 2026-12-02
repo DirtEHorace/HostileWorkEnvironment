@@ -130,7 +130,7 @@ func fire_piece(kind: String, index: int) -> bool:
 	for id: String in roots:
 		for mesh: MeshInstance3D in roots[id].find_children("*", "MeshInstance3D", true, false):
 			check((mesh.material_overlay != null) == (id == ids[index]), "charge overlay membership " + id)
-	var expected_charge := clampf((float(game._now()) - float(game.charge_starts[1])) / 0.9, 0.0, 1.0)
+	var expected_charge := clampf((float(game._now()) - float(game.charge_starts[1])) / Catalog.FULL_CHARGE_SECONDS, 0.0, 1.0)
 	game.perform_action(1, "fire")
 	check(game.projectile_serial == serial + 1, "exactly one real projectile per release")
 	if not game.projectiles.has(serial + 1):

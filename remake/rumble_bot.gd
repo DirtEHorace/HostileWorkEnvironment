@@ -66,6 +66,9 @@ func think(delta: float, actor: RumbleActor, game: Node3D) -> Dictionary:
 		for enemy: RumbleActor in game.actors.values():
 			if not is_instance_valid(enemy) or enemy == actor or enemy.health <= 0.0 or enemy.dead_until > now:
 				continue
+			# The break room is a safe zone; nobody inside can be hit.
+			if game.arena and game.arena.in_break_room(enemy.position):
+				continue
 			var score: float = feet.distance_to(enemy.global_position)
 			# Prefer a fight on this floor over a closer opponent through the slab.
 			if absf(feet.y - enemy.global_position.y) > 1.8:
@@ -117,7 +120,7 @@ func think(delta: float, actor: RumbleActor, game: Node3D) -> Dictionary:
 		_charge_started = -1.0
 	var distance: float = feet.distance_to(enemy.global_position) if has_enemy else INF
 	if _charge_started < 0.0:
-		_hold = 1.0 if distance >= 8.0 else 0.2
+		_hold = Catalog.FULL_CHARGE_SECONDS if distance >= 8.0 else 0.08
 	var engaged: bool = armed and visible_enemy and distance < 17.0 and enemy.protected_until <= now
 	var goal: Vector3 = feet
 	if has_pickup:
@@ -218,7 +221,7 @@ func think(delta: float, actor: RumbleActor, game: Node3D) -> Dictionary:
 		var crt_target: bool = _enemy_id <= -1000
 		var flight: float = 0.0
 		if armed:
-			var charge_factor: float = 1.45 if _hold >= 0.9 else 1.0
+			var charge_factor := lerpf(1.0, 1.45, clampf(_hold / Catalog.FULL_CHARGE_SECONDS, 0.0, 1.0))
 			flight = minf(distance / (float(component.speed) * charge_factor), 1.5)
 		var lead: float = 1.0 if crt_target else skill
 		aim = enemy.global_position + Vector3.UP * target_height + enemy.velocity * flight * lead + (Vector3.ZERO if crt_target else _aim_error) - eye

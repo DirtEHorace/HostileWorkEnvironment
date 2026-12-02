@@ -2,15 +2,32 @@ extends Node3D
 ## Authoritative force-driven rig. Transforms are written only for teleports or replicas.
 
 const PELVIS_HEIGHT := 0.80
+# Ground traction in m/s². Counter-strafing bites harder than a normal start.
+const GROUND_ACCEL := 48.0
+const GROUND_BRAKE := 64.0
+const COUNTER_STRAFE := 84.0
+const JUMP_SPEED := 6.8
+const EXTRA_JUMP_GRAVITY := 11.0
+const EXTRA_DESCENT_GRAVITY := 18.0
 var bodies: Array[RigidBody3D] = []
 var rest: Array[Vector3] = []
 var targets: Array = []
+const PLAYBACK_DELAY := 0.10
+const MAX_COAST := 0.05
+var _samples: Array = []
+var _play_time := 0.0
+var _can_coast := false
 var grounded := false
 var held_pickup: RumblePickup
 var stagger := 0.0
 var phase := 0.0
 var jump_lock := 0.0
+var in_jump := false
 var total_mass := 0.0
+var gust_owner := 0
+var gust_time := 0.0
+var gust_motion := Vector3.ZERO
+var scattered := false
 
 
 func build(actor: Node3D, authoritative: bool) -> void:
@@ -65,6 +82,10 @@ func build(actor: Node3D, authoritative: bool) -> void:
 		for other: RigidBody3D in bodies:
 			if body != other:
 				body.add_collision_exception_with(other)
+	_connect_limbs(actor.global_transform)
+
+
+func _connect_limbs(pose: Transform3D) -> void:
 	var links := [[0, 1, Vector3(0, 0.92, 0)], [1, 2, Vector3(0, 1.32, 0)],
 		[1, 3, Vector3(-0.30, 1.23, 0)], [3, 4, Vector3(-0.35, 0.97, 0)],
 		[1, 5, Vector3(0.30, 1.23, 0)], [5, 6, Vector3(0.35, 0.97, 0)],
@@ -74,11 +95,26 @@ func build(actor: Node3D, authoritative: bool) -> void:
 		var joint := ConeTwistJoint3D.new()
 		joint.top_level = true
 		add_child(joint)
-		joint.global_position = actor.global_transform * link[2]
+		joint.global_transform = Transform3D(pose.basis, pose * link[2])
 		joint.set_param(ConeTwistJoint3D.PARAM_SWING_SPAN, 0.8 if int(link[1]) < 3 else 1.2)
 		joint.set_param(ConeTwistJoint3D.PARAM_TWIST_SPAN, 0.45)
 		joint.node_a = joint.get_path_to(bodies[link[0]])
 		joint.node_b = joint.get_path_to(bodies[link[1]])
+
+
+func scatter(blast_push: Vector3) -> void:
+	if scattered:
+		return
+	scattered = true
+	for joint in get_children():
+		if joint is ConeTwistJoint3D:
+			joint.free()
+	var center := bodies[1].global_position
+	for limb in bodies:
+		var outward := center.direction_to(limb.global_position)
+		var kick := outward * randf_range(4.5, 7.5) + Vector3.UP * randf_range(3, 5) + blast_push.limit_length(4)
+		limb.apply_central_impulse(limb.mass * kick)
+		limb.angular_velocity = Vector3(randf_range(-9, 9), randf_range(-7, 7), randf_range(-9, 9))
 
 
 func collision_rids() -> Array[RID]:
@@ -102,6 +138,7 @@ func movement_exclusions() -> Array[RID]:
 
 
 func teleport(feet: Vector3, yaw: float) -> void:
+	clear_gust()
 	var facing := Basis(Vector3.UP, yaw)
 	for i: int in bodies.size():
 		bodies[i].global_transform = Transform3D(facing, feet + facing * rest[i])
@@ -109,13 +146,68 @@ func teleport(feet: Vector3, yaw: float) -> void:
 		bodies[i].angular_velocity = Vector3.ZERO
 		bodies[i].sleeping = false
 		bodies[i].reset_physics_interpolation()
+	if scattered:
+		_connect_limbs(Transform3D(facing, feet))
+		scattered = false
 	targets.clear()
+	_samples.clear()
 	stagger = 0.0
 	jump_lock = 0.0
+	in_jump = false
 	grounded = false
 
 
-func step(delta: float, wish: Vector3, yaw: float, jump: bool, motors: bool, brace: bool = false) -> void:
+func clear_gust() -> void:
+	if gust_time > 0.0:
+		for body in bodies:
+			body.max_contacts_reported = 0
+	gust_time = 0.0
+	gust_owner = 0
+
+
+func launch_gust(owner: int, direction: Vector3, speed: float) -> void:
+	var kick := direction * clampf(speed - bodies[0].linear_velocity.dot(direction), 0, speed)
+	if kick.length() < 0.5:
+		return
+	gust_owner = owner
+	gust_time = 0.95
+	stagger = maxf(stagger, gust_time)
+	gust_motion = bodies[0].linear_velocity + kick
+	for body in bodies:
+		body.max_contacts_reported = 6
+		body.apply_central_impulse(body.mass * kick)
+
+
+## Sample actual contact normals against pre-solver motion. A floor sliding
+## under a horizontally blown employee isn't a head-on crash.
+func gust_contact(delta: float) -> Dictionary:
+	if gust_time <= delta:
+		clear_gust()
+		return {}
+	gust_time -= delta
+	var impact := {}
+	var hardest := 4.0
+	for body in bodies:
+		var state := PhysicsServer3D.body_get_direct_state(body.get_rid())
+		if not state:
+			continue
+		for i in state.get_contact_count():
+			var obstacle := state.get_contact_collider_object(i) as CollisionObject3D
+			if not obstacle or not (obstacle.collision_layer & (1 | 4)) or (held_pickup and (obstacle == held_pickup or held_pickup.is_ancestor_of(obstacle))):
+				continue
+			var normal := state.get_contact_local_normal(i)
+			var closing := -gust_motion.dot(normal)
+			if closing > hardest:
+				hardest = closing
+				impact = {"obstacle": obstacle, "point": state.get_contact_local_position(i), "speed": closing, "owner": gust_owner, "motion": gust_motion}
+	if impact.is_empty():
+		gust_motion = bodies[0].linear_velocity
+	else:
+		clear_gust()
+	return impact
+
+
+func step(delta: float, wish: Vector3, yaw: float, jump: bool, motors: bool, brace: bool = false, riding: bool = false) -> void:
 	stagger = maxf(0.0, stagger - delta)
 	jump_lock = maxf(0.0, jump_lock - delta)
 	var pelvis := bodies[0]
@@ -129,28 +221,45 @@ func step(delta: float, wish: Vector3, yaw: float, jump: bool, motors: bool, bra
 		var hit := space.intersect_ray(query)
 		if not hit.is_empty() and Vector3(hit.normal).y > 0.62:
 			ground_y = maxf(ground_y, hit.position.y)
-	grounded = ground_y != -INF and pelvis.global_position.y - ground_y < 1.12 and jump_lock <= 0.0
+	var deck := preload("res://remake/segway.gd").DECK_HEIGHT if riding else 0.0
+	grounded = ground_y != -INF and pelvis.global_position.y - ground_y < 1.12 + deck and jump_lock <= 0.0
 	if not motors:
+		in_jump = false
 		return
 	var strength := (0.35 if brace else 0.18) if stagger > 0.0 else 1.0
 	var support := 0.0
 	if grounded:
-		support = clampf((ground_y + PELVIS_HEIGHT - pelvis.global_position.y) * 110.0 - pelvis.linear_velocity.y * 18.0 + 9.8, 0.0, 85.0)
+		in_jump = false
+		support = clampf((ground_y + deck + PELVIS_HEIGHT - pelvis.global_position.y) * 110.0 - pelvis.linear_velocity.y * 18.0 + 9.8, 0.0, 85.0)
 	if jump and grounded:
 		for body: RigidBody3D in bodies:
-			body.apply_central_impulse(Vector3.UP * body.mass * 7.0)
-		jump_lock = 0.35
+			body.apply_central_impulse(Vector3.UP * body.mass * JUMP_SPEED)
+		in_jump = true
+		jump_lock = 0.18
 		grounded = false
 		support = 0.0
 	var horizontal := Vector3(pelvis.linear_velocity.x, 0, pelvis.linear_velocity.z)
 	var acceleration := ((wish - horizontal) * (7.0 if grounded else 1.8)).limit_length(32.0) * strength
+	if grounded and not riding and stagger <= 0.0:
+		var traction := GROUND_ACCEL
+		if wish.is_zero_approx():
+			traction = GROUND_BRAKE
+		elif wish.dot(horizontal) < 0.0:
+			traction = COUNTER_STRAFE
+		# Reach the requested velocity without overshooting zero at low speed.
+		acceleration = ((wish - horizontal) / delta).limit_length(traction)
 	var speed := horizontal.length()
+	var lift := support * strength
+	if in_jump:
+		lift -= EXTRA_JUMP_GRAVITY if pelvis.linear_velocity.y > 0.0 else EXTRA_DESCENT_GRAVITY
 	phase = fposmod(phase + delta * (3.0 + speed * 1.7), TAU)
 	for i: int in bodies.size():
 		var body := bodies[i]
-		body.apply_central_force(body.mass * (acceleration + Vector3.UP * support * strength))
+		body.apply_central_force(body.mass * (acceleration + Vector3.UP * lift))
 		var pitch := 0.0
-		if i >= 7:
+		if riding:
+			pitch = -0.85 if i in [3, 4, 5, 6] else 0.0
+		elif i >= 7:
 			pitch = sin(phase + (PI if i >= 9 else 0.0)) * minf(speed / 8.2, 1.0) * 0.65
 		elif i >= 3:
 			pitch = -0.65 if brace else -sin(phase + (PI if i >= 5 else 0.0)) * minf(speed / 8.2, 1.0) * 0.4
@@ -231,7 +340,7 @@ static func unpack_pose(packet: PackedByteArray) -> Array:
 	return states
 
 
-func receive(states: Array, snap: bool) -> void:
+func receive(states: Array, snap: bool, sample_time := 0.0) -> void:
 	if states.size() != bodies.size():
 		return
 	for state: Variant in states:
@@ -240,15 +349,44 @@ func receive(states: Array, snap: bool) -> void:
 		if not state[0].is_finite() or not state[1].is_finite() or not state[2].is_finite():
 			return
 	targets = states.duplicate(true)
-	if snap:
-		interpolate(1.0)
+	if snap or _samples.is_empty() or sample_time - float(_samples.back()[0]) > 0.5:
+		_samples.clear()
+		_can_coast = false
+		_play_time = sample_time - PLAYBACK_DELAY
+		_pose(targets, targets, 1.0)
+	else:
+		_can_coast = true
+	_samples.append([sample_time, targets])
+	if _samples.size() > 12:
+		_samples.pop_front()
 
 
-func interpolate(weight: float) -> void:
-	if targets.size() != bodies.size():
+func advance_playback(delta: float) -> void:
+	if _samples.is_empty():
 		return
+	var newest := float(_samples.back()[0])
+	# The server timeline, rather than packet arrival intervals, sets limb speed.
+	# Trim clock drift gently; never rewind when two packets arrive together.
+	var rate := clampf(1.0 + (newest - _play_time - PLAYBACK_DELAY) * 1.5, 0.9, 1.1)
+	_play_time = minf(_play_time + delta * rate, newest + MAX_COAST)
+	while _samples.size() > 1 and _play_time >= float(_samples[1][0]):
+		_samples.pop_front()
+	var first: Array = _samples[0]
+	if _samples.size() > 1:
+		var second: Array = _samples[1]
+		var weight := clampf((_play_time - float(first[0])) / maxf(0.0001, float(second[0]) - float(first[0])), 0, 1)
+		_pose(first[1], second[1], weight)
+	else:
+		# During a short gap keep the whole rig together, then hold it still.
+		var root_velocity: Vector3 = targets[0][1] if _can_coast else Vector3.ZERO
+		_pose(targets, targets, 1.0, root_velocity.limit_length(14) * maxf(0, _play_time - newest))
+
+
+func _pose(a: Array, b: Array, weight: float, offset := Vector3.ZERO) -> void:
 	for i: int in bodies.size():
-		bodies[i].global_transform = bodies[i].global_transform.interpolate_with(targets[i][0], weight)
-		bodies[i].linear_velocity = targets[i][1]
-		bodies[i].angular_velocity = targets[i][2]
-		bodies[i].sleeping = targets[i][3]
+		var pose: Transform3D = a[i][0].interpolate_with(b[i][0], weight)
+		pose.origin += offset
+		bodies[i].global_transform = pose
+		bodies[i].linear_velocity = Vector3(a[i][1]).lerp(b[i][1], weight)
+		bodies[i].angular_velocity = Vector3(a[i][2]).lerp(b[i][2], weight)
+		bodies[i].sleeping = b[i][3]

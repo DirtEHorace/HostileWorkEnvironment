@@ -2,6 +2,12 @@ class_name RumblePickup
 extends RigidBody3D
 
 const Catalog = preload("res://remake/weapon_catalog.gd")
+signal wind_hit(victim: Node, owner_id: int, speed: float, motion: Vector3, point: Vector3)
+
+var wind_owner := 0
+var _wind_left := 0.0
+var _wind_hits := {}
+var _wind_motion := {}
 
 var pickup_id: int = 0
 var kind: String = "chair"
@@ -19,10 +25,16 @@ var available: bool = true:
 			_apply_availability()
 var dynamic_drop: bool = false
 var support_id: int = -1
+## A Riot Shield set down as cover: it stays standing until picked up or broken.
+var planted: bool = false
+## Who planted it; their stuff outside is cleared when they go back to the break room.
+var planted_by: int = 0
 var home_position := Vector3.ZERO
 var holder_id: int = 0:
 	set(value):
 		if holder_id != value:
+			if holder_id != 0:
+				pose_art(Vector3.ZERO)
 			holder_id = value
 			local_grip = false
 			if is_node_ready():
@@ -108,6 +120,7 @@ func _set_mass(body: RigidBody3D, ids: PackedStringArray, factor: float) -> void
 
 
 func _refresh_geometry() -> void:
+	clear_wind()
 	var old_state := capture_physics()
 	for joint: Joint3D in _joints.values():
 		joint.free()
@@ -159,6 +172,14 @@ func _refresh_geometry() -> void:
 			_bodies[id] = body
 			parent = body
 		parent.add_child(Catalog.make_component_model(kind, id, false))
+		if kind == "rpg" and id == "tube":
+			var stamp := Label3D.new()
+			stamp.text = "FOR INTERNAL USE ONLY" if "memo" in remaining_parts else "ISSUE RESOLVED"
+			stamp.font_size = 32
+			stamp.pixel_size = 0.00055
+			stamp.position = Vector3(0.058, 0.23, 0.086)
+			stamp.rotation.y = PI / 2
+			parent.add_child(stamp)
 	for descriptor: Dictionary in Catalog.physics_shapes(kind, remaining_parts):
 		var shape := CollisionShape3D.new()
 		shape.shape = descriptor.shape
@@ -207,7 +228,9 @@ func set_available(value: bool) -> void:
 func _apply_availability() -> void:
 	var usable := available and not remaining_parts.is_empty()
 	visible = usable
-	freeze = not usable or not simulation_enabled or holder_id != 0
+	freeze = not usable or not simulation_enabled or holder_id != 0 or planted
+	if freeze:
+		clear_wind()
 	_update_collision_filters()
 	for shape in _shapes:
 		shape.disabled = not usable
@@ -246,6 +269,8 @@ func begin_hold(new_holder_id: int, exclusions: Array[RID]) -> void:
 	if not available or remaining_parts.is_empty() or new_holder_id == 0:
 		return
 	holder_id = new_holder_id
+	planted = false
+	planted_by = 0
 	_exclusions = exclusions.duplicate()
 	for body: RigidBody3D in [self] + _bodies.values():
 		_set_holder_exceptions(body, true)
@@ -261,7 +286,7 @@ func end_hold() -> void:
 	_exclusions.clear()
 	var released := holder_id != 0
 	holder_id = 0
-	if released and available and not remaining_parts.is_empty() and simulation_enabled:
+	if released and available and not remaining_parts.is_empty() and simulation_enabled and not planted:
 		for body: RigidBody3D in [self] + _bodies.values():
 			body.freeze = false
 			body.sleeping = false
@@ -275,12 +300,33 @@ func collision_rids() -> Array[RID]:
 	return result
 
 
+# Move only render roots, including pieces attached to a separate hinged body.
+func pose_art(world_offset: Vector3) -> void:
+	if is_instance_valid(_model):
+		_model.position = global_basis.inverse() * world_offset
+	for id: String in _bodies:
+		var body: RigidBody3D = _bodies[id]
+		var art := body.get_node(NodePath(id)) as Node3D
+		art.position = body.global_basis.inverse() * world_offset
+
+
 func grip_pose(anchor: Vector3, yaw: float, pitch: float) -> Transform3D:
 	var bounds := Catalog.assembly_bounds(kind, remaining_parts)
-	var facing := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, clampf(pitch, -0.6, 0.6))
+	var facing := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch if kind == "rpg" else clampf(pitch, -0.6, 0.6))
 	var basis := facing * Basis(Vector3.UP, PI - 0.3)
+	if kind == "rpg":
+		basis = facing # The rocket nose is authored along -Z, the aim direction.
 	var reach := clampf(bounds.size.z * 0.5 + 0.9, 1.0, 1.9)
 	var center := anchor - facing.z * reach + facing.x * 0.3
+	return Transform3D(basis, center - basis * bounds.get_center())
+
+
+## Riot Shield: the top stands upright across the chest, legs pointing outward.
+func shield_pose(origin: Vector3, yaw: float) -> Transform3D:
+	var bounds := Catalog.assembly_bounds(kind, remaining_parts)
+	var facing := Basis(Vector3.UP, yaw)
+	var basis := facing * Basis(Vector3.RIGHT, PI / 2.0)
+	var center := origin + Vector3.UP * 1.1 - facing.z * 0.95
 	return Transform3D(basis, center - basis * bounds.get_center())
 
 
@@ -297,6 +343,9 @@ func drive_hold(target: Transform3D) -> void:
 
 
 func reset_home(pose: Transform3D, full_parts: PackedStringArray) -> void:
+	clear_wind()
+	planted = false
+	planted_by = 0
 	end_hold()
 	_target.clear()
 	freeze = true
@@ -347,7 +396,60 @@ func apply_physics(state: Dictionary, snap: bool = false) -> void:
 			_write_state(_bodies[id], state.get("joints", {}).get(id, {"t": global_transform}))
 
 
+func clear_wind() -> void:
+	if wind_owner == 0:
+		return
+	for body: RigidBody3D in [self] + _bodies.values():
+		body.max_contacts_reported = 0
+	wind_owner = 0
+	_wind_left = 0
+	_wind_motion.clear()
+	_wind_hits.clear()
+
+
+func blow_loose(owner_id: int, direction: Vector3, speed: float) -> void:
+	if freeze or not simulation_enabled:
+		return
+	var gain := clampf(speed - linear_velocity.dot(direction), 0, speed)
+	if gain < 0.5:
+		return
+	if wind_owner != owner_id:
+		_wind_hits.clear()
+	wind_owner = owner_id
+	_wind_left = 1.5
+	for body: RigidBody3D in [self] + _bodies.values():
+		body.max_contacts_reported = 12
+		body.sleeping = false
+		_wind_motion[body] = body.linear_velocity + direction * gain
+		body.apply_central_impulse(direction * gain * body.mass)
+
+
+func _wind_contacts(delta: float) -> void:
+	_wind_left -= delta
+	if _wind_left <= 0 or sleeping or freeze:
+		clear_wind()
+		return
+	for body: RigidBody3D in [self] + _bodies.values():
+		var state := PhysicsServer3D.body_get_direct_state(body.get_rid())
+		if not state:
+			continue
+		var motion: Vector3 = _wind_motion[body]
+		_wind_motion[body] = body.linear_velocity
+		for i in state.get_contact_count():
+			var collider := state.get_contact_collider_object(i) as Node
+			if not collider or not collider.has_meta("actor"):
+				continue
+			var id := int(collider.get_meta("actor_id"))
+			var speed := -motion.dot(state.get_contact_local_normal(i))
+			if id == wind_owner or _wind_hits.has(id) or speed < 3.0:
+				continue
+			_wind_hits[id] = true
+			wind_hit.emit(collider.get_meta("actor"), wind_owner, speed, motion, state.get_contact_local_position(i))
+
+
 func _physics_process(delta: float) -> void:
+	if wind_owner != 0:
+		_wind_contacts(delta)
 	# Jolt may leave a sleeper suspended when a static support is deleted.
 	# Stagger compound contact probes; never wake an entire resting map at once.
 	if simulation_enabled and sleeping and not freeze and (Engine.get_physics_frames() + get_instance_id()) % 30 == 0:

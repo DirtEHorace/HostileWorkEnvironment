@@ -1,12 +1,18 @@
 class_name RumbleUI
 extends CanvasLayer
 ## Presentation only. The caller owns networking, mouse capture, and Tab input.
-## HUD units: health 0..100, time in seconds, charge elapsed / 0.9; ready at 1.
+## HUD units: health 0..100, time in seconds, normalized charge; ready at 1.
 ## ammo is the remaining part count; next_part is a human-readable component title.
 
 signal join_requested
 signal leave_requested
 signal settings_requested
+## Locker: the full set of kinds switched to their alt, sent on every change.
+signal locker_changed(alts: PackedStringArray)
+signal locker_closed
+
+const LoadoutRules = preload("res://remake/loadouts.gd")
+const LockerCatalog = preload("res://remake/weapon_catalog.gd")
 
 const PAPER := Color("ece7d8")
 const INK := Color("37332f")
@@ -15,6 +21,7 @@ const ORANGE := Color("763f48")
 const RULE := Color("b4ac98")
 const MAP_INK := Color("37332f")
 const MAP_PAPER := Color("ece7d8")
+const THROW_HINT := "TAP %s / QUICK THROW\nHOLD %.1fs / POWER THROW"
 
 var name_input: LineEdit
 
@@ -31,6 +38,9 @@ var _board_controls: Label
 var _weapon_hint: Label
 var _heavy_cue: Label
 var _attack_binding := "LMB"
+## True after the last input came from a controller; prompts then show Xbox buttons.
+var using_controller := false
+var _locker_footer: Label
 var _connect_buttons: Array[Button] = []
 var _cancel: Button
 var _hud: Control
@@ -62,6 +72,10 @@ var _scoreboard: PanelContainer
 var _scoreboard_rows: VBoxContainer
 var _results_signature := ""
 var _scoreboard_signature := ""
+var _locker: Control
+var _locker_title: Label
+var _locker_rows: VBoxContainer
+var _locker_alts := PackedStringArray()
 
 
 class Reticle extends Control:
@@ -259,6 +273,7 @@ func _ready() -> void:
 	_build_lobby()
 	_build_hud()
 	_build_reports()
+	_build_locker()
 	_feed = VBoxContainer.new()
 	_feed.add_theme_constant_override("separation", 6)
 	_feed.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -432,10 +447,60 @@ func _build_lobby() -> void:
 	_lobby_message.max_lines_visible = 2
 
 
+func _input(event: InputEvent) -> void:
+	var controller := using_controller
+	if event is InputEventJoypadButton and event.pressed:
+		controller = true
+	elif event is InputEventJoypadMotion and absf(event.axis_value) > 0.5:
+		controller = true
+	elif (event is InputEventKey or event is InputEventMouseButton) and event.pressed:
+		controller = false
+	elif event is InputEventMouseMotion and event.relative.length() > 6.0:
+		controller = false
+	if controller != using_controller:
+		using_controller = controller
+		_refresh_bindings()
+
+
+## Xbox names for controller inputs.
+static func _xbox_name(event: InputEvent) -> String:
+	if event is InputEventJoypadButton:
+		match event.button_index:
+			JOY_BUTTON_A: return "A"
+			JOY_BUTTON_B: return "B"
+			JOY_BUTTON_X: return "X"
+			JOY_BUTTON_Y: return "Y"
+			JOY_BUTTON_BACK: return "VIEW"
+			JOY_BUTTON_START: return "MENU"
+			JOY_BUTTON_GUIDE: return "XBOX"
+			JOY_BUTTON_LEFT_STICK: return "LS"
+			JOY_BUTTON_RIGHT_STICK: return "RS"
+			JOY_BUTTON_LEFT_SHOULDER: return "LB"
+			JOY_BUTTON_RIGHT_SHOULDER: return "RB"
+			JOY_BUTTON_DPAD_UP: return "D-PAD UP"
+			JOY_BUTTON_DPAD_DOWN: return "D-PAD DOWN"
+			JOY_BUTTON_DPAD_LEFT: return "D-PAD LEFT"
+			JOY_BUTTON_DPAD_RIGHT: return "D-PAD RIGHT"
+			JOY_BUTTON_MISC1: return "SHARE"
+		return "BUTTON %d" % event.button_index
+	if event is InputEventJoypadMotion:
+		match event.axis:
+			JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y: return "LEFT STICK"
+			JOY_AXIS_RIGHT_X, JOY_AXIS_RIGHT_Y: return "RIGHT STICK"
+			JOY_AXIS_TRIGGER_LEFT: return "LT"
+			JOY_AXIS_TRIGGER_RIGHT: return "RT"
+		return "AXIS %d" % event.axis
+	return ""
+
+
 func _binding(action: String, fallback: String) -> String:
 	if not InputMap.has_action(action):
 		return fallback
 	var events := InputMap.action_get_events(action)
+	if using_controller:
+		for event: InputEvent in events:
+			if event is InputEventJoypadButton or event is InputEventJoypadMotion:
+				return _xbox_name(event)
 	var selected: InputEvent
 	# Prefer the first keyboard binding, then mouse, then a controller-only binding.
 	for event: InputEvent in events:
@@ -470,11 +535,15 @@ func _refresh_bindings() -> void:
 	var grab := _binding("interact", "E")
 	var standings := _binding("scoreboard", "TAB")
 	var movement := "/".join([_binding("move_forward", "W"), _binding("move_left", "A"), _binding("move_back", "S"), _binding("move_right", "D")])
+	if using_controller and movement == "LEFT STICK/LEFT STICK/LEFT STICK/LEFT STICK":
+		movement = "LEFT STICK"
+	if is_instance_valid(_locker_footer):
+		_locker_footer.text = "A to choose     B to close" if using_controller else "%s or Esc to close" % grab
 	_lobby_controls.text = "%s move     %s jump     %s killstreak / shove" % [movement, _binding("jump", "SPACE"), shove]
 	_hud_controls.text = "%s GRAB / DROP     %s TIMED COUNTER     %s KILLSTREAK / SHOVE     %s BRACE     %s STANDINGS" % [grab, counter, shove, slide, standings]
 	_board_controls.text = "%s / BACK TO WORK" % standings
 	_counter.text = "%s  Counter" % counter
-	_weapon_hint.text = "TAP %s / ONE PART\nHOLD .9s / SAME PART, HARDER" % _attack_binding
+	_weapon_hint.text = THROW_HINT % [_attack_binding, WeaponCatalog.FULL_CHARGE_SECONDS]
 
 
 func _bar(parent: Node, maximum: float) -> ProgressBar:
@@ -588,6 +657,117 @@ func _build_reports() -> void:
 	_board_controls = _label(board, "", 11, MUTED)
 
 
+func _build_locker() -> void:
+	_locker = _screen()
+	_locker.mouse_filter = Control.MOUSE_FILTER_STOP
+	var shade := ColorRect.new()
+	shade.color = Color(0.1, 0.09, 0.08, 0.55)
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_locker.add_child(shade)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var sheet := _panel(_locker)
+	_place(sheet, Vector2(0.5, 0.5), Vector2(0.5, 0.5), Vector4(-360, -320, 360, 320))
+	var column := _box(sheet)
+	_locker_title = _label(column, "YOUR LOCKER", 28)
+	_wrap(_label(column, "Choose what each object does when you attack with it. Default throws it like always. Changes apply right away.", 13, MUTED))
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	column.add_child(scroll)
+	_locker_rows = VBoxContainer.new()
+	_locker_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_locker_rows.add_theme_constant_override("separation", 4)
+	scroll.add_child(_locker_rows)
+	var footer := _box(column, true)
+	_locker_footer = _wrap(_label(footer, "%s or Esc to close" % _binding("interact", "E"), 12, MUTED))
+	var done := _button(footer, "CLOSE LOCKER", close_locker, true)
+	done.size_flags_horizontal = Control.SIZE_SHRINK_END
+	done.custom_minimum_size.x = 180
+	_locker.hide()
+
+
+func _fill_locker() -> void:
+	for child in _locker_rows.get_children():
+		child.queue_free()
+	for kind: String in LoadoutRules.locker_kinds():
+		var row_panel := _panel(_locker_rows)
+		row_panel.add_theme_stylebox_override("panel", _style(Color("e8e0cd"), RULE, 0))
+		var row := _box(row_panel, true)
+		var info := _box(row)
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info.add_theme_constant_override("separation", 0)
+		_label(info, str(LockerCatalog.spec(kind).title), 16)
+		_wrap(_label(info, LoadoutRules.summary(kind), 11, ORANGE))
+		var group := ButtonGroup.new()
+		var throw := _choice(row, LoadoutRules.DEFAULT_NAME, group, kind not in _locker_alts)
+		throw.toggled.connect(func(on: bool) -> void: _set_alt(kind, not on))
+		var alt := _choice(row, LoadoutRules.alt_name(kind), group, kind in _locker_alts)
+		alt.toggled.connect(func(on: bool) -> void: _set_alt(kind, on))
+
+
+func _choice(parent: Node, text: String, group: ButtonGroup, pressed: bool) -> Button:
+	var button := Button.new()
+	button.text = text
+	button.toggle_mode = true
+	button.button_group = group
+	button.button_pressed = pressed
+	button.custom_minimum_size = Vector2(132, 36)
+	button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	button.add_theme_stylebox_override("pressed", _style(ORANGE, ORANGE))
+	button.add_theme_color_override("font_pressed_color", PAPER)
+	button.add_theme_color_override("font_hover_pressed_color", PAPER)
+	parent.add_child(button)
+	return button
+
+
+func _set_alt(kind: String, on: bool) -> void:
+	if on == (kind in _locker_alts):
+		return
+	if on:
+		_locker_alts.append(kind)
+	else:
+		_locker_alts.remove_at(_locker_alts.find(kind))
+	locker_changed.emit(_locker_alts.duplicate())
+
+
+func open_locker(alts: PackedStringArray, owner_name: String) -> void:
+	_locker_alts = alts.duplicate()
+	_locker_title.text = "%s'S LOCKER" % owner_name.to_upper()
+	_fill_locker()
+	_locker.show()
+	_focus_locker.call_deferred()
+
+
+## Controllers need a focused button for the D-pad and A to work.
+func _focus_locker() -> void:
+	for row in _locker_rows.get_children():
+		if row.is_queued_for_deletion():
+			continue
+		for button in row.find_children("*", "Button", true, false):
+			if not button.disabled:
+				button.grab_focus()
+				return
+
+
+func close_locker() -> void:
+	if not _locker.visible:
+		return
+	_locker.hide()
+	locker_closed.emit()
+
+
+func locker_open() -> bool:
+	return _locker != null and _locker.visible
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	var back_button: bool = event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_B
+	if locker_open() and (event.is_action_pressed("interact") or event.is_action_pressed("ui_cancel") or back_button):
+		get_viewport().set_input_as_handled()
+		close_locker()
+
+
 func _table(parent: Node) -> VBoxContainer:
 	var scroll := ScrollContainer.new()
 	scroll.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -671,6 +851,8 @@ func _resize() -> void:
 
 
 func show_lobby(message: String = "") -> void:
+	if locker_open():
+		_locker.hide()
 	_refresh_bindings()
 	_lobby.show()
 	_hud.hide()
@@ -759,7 +941,7 @@ func update_hud(state: Dictionary) -> void:
 	_counter.text = " / ".join(status)
 	_counter.visible = alive and not status.is_empty()
 	_heavy_cue.visible = alive and charge >= 1.0
-	_weapon_hint.text = "READY: POWER THROW\nRELEASE ONE PART" if charge >= 1.0 else "TAP %s / ONE PART\nHOLD .9s / SAME PART, HARDER" % _attack_binding
+	_weapon_hint.text = "READY: POWER THROW\nRELEASE ONE PART" if charge >= 1.0 else THROW_HINT % [_attack_binding, WeaponCatalog.FULL_CHARGE_SECONDS]
 	var pilot_status := str(state.get("pilot_status", ""))
 	if state.get("phase") == "setup":
 		_weapon_hint.text = "Grab an object when the doors open."

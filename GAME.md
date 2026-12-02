@@ -7,11 +7,17 @@ This document describes the current `res://remake/Rumble.tscn` implementation, n
 1. Spawn with 100 health and a five-component Executive Chair.
 2. Force-walk, sprint, jump, and brace around the two-floor office.
 3. Grab a highlighted physical furnishing or recover disarmed debris with `E`.
-4. Tap attack to throw the next visible component, or hold and release to boost that same piece, reaching maximum charge at 0.9 seconds.
+4. Tap attack to throw the next visible component, or hold and release to boost that same piece, reaching maximum charge at 0.5 seconds.
 5. Counter an incoming projectile or shove at close range, then score KOs and rearm.
 6. Respawn after a KO, review the standings, and continue into the next round automatically.
 
-The 29 catalog kinds are authored component assemblies. Each successful throw removes exactly the next component in recipe order from the physical assembly. A component may contain several meshes, such as a chair arm plus its support. Remaining component IDs, not an independent ammo counter, define inventory, geometry, collision, and replicated state. The actor/pickup `ammo` name is a getter-only alias for `remaining_parts.size()`. Fired pieces remain physical debris and can be recovered once disarmed.
+The 33 catalog kinds are authored component assemblies. Each successful throw removes exactly the next component in recipe order from the physical assembly. A component may contain several meshes, such as a chair arm plus its support. Remaining component IDs, not an independent ammo counter, define inventory, geometry, collision, and replicated state. The actor/pickup `ammo` name is a getter-only alias for `remaining_parts.size()`. Ordinary fired pieces remain physical debris and can be recovered once disarmed.
+
+The **Groundskeeping Chainsaw** lies on the path by the fountain outside the lobby. Pick it up and hold attack to saw an employee at close range, or aim at one of the four trunks on the west lawn to fell it. Grab the fallen **Branch Manager** and throw the whole tree as a heavy weapon. Cut trees leave stumps until the next round.
+
+Beside the saw is a **Leaf Blower: Forced Relocation**. Hold attack to launch exposed opponents, loose furniture, and detached parts in a cone up to 9 metres away. Light objects fly faster than heavy furniture. The air itself does no damage: blow someone into a wall, or send a chair or loose drawer into them. Moving objects can hit opponents beyond the wind’s reach, and the blower operator gets the KO. [View both grounds tools](docs/office-art/grounds-tools.jpg).
+
+One **RPG (Rapid Performance Grader)** appears at a random indoor arena spawn each round. Pick it up normally and tap attack to deliver its single Urgent Memo: a smoke-trailing rocket that crosses 12 metres in one second. On impact it scatters loose furniture and deals 110 splash damage to every exposed opponent within 2 metres. Damage and knockback fall off smoothly to zero at 8 metres. Walls block the blast. A lethal rocket blast scatters the employee’s eleven body pieces and sprays blood across nearby surfaces. The pieces reassemble at respawn. The next attack throws the empty **Issue Resolved** tube.
 
 ## Physical Players
 
@@ -26,8 +32,8 @@ Empty-handed employees can hold Interact while aiming at another employee within
 | Rule | Implemented Value |
 | --- | --- |
 | Mode | Timed free-for-all, up to eight humans/bots combined |
-| Setup | First 30 seconds of regulation: all arrivals stage in the locked break room; the door then opens |
-| Regulation | 240 seconds including setup |
+| Setup | 30 seconds in the locked break room before regulation; the door then opens |
+| Regulation | 240 seconds starting when the break-room door opens |
 | Score | 1 point per KO; deaths tracked separately |
 | Overtime | Up to 30 seconds when the top score is tied and positive |
 | Overtime finish | After a KO produces an outright lead, or time expires |
@@ -66,21 +72,35 @@ The `F` / right-shoulder binding is contextual. It first drives an active plane,
 | Extinguisher, water cooler, coffee machine, microwave, fridge | Appliance fittings and bodies; only the extinguisher's final pressurized tank has the rocket special |
 | Toilet, sink, dispenser | Sanitary fixtures are weapons too: toilet tank lid, seat lid, seat ring, flush lever, cistern, then bowl/pedestal |
 
-Every successful throw, including a fully charged one, consumes exactly one next component. Charge is continuous: `clamp(held_seconds / 0.9, 0, 1)` scales damage from 1.0 to 1.5 times base, speed from 1.0 to 1.45, and knockback from 1.0 to 1.4. Holding longer adds no power or extra consumption. Recovery uses that piece's catalog value. Empty-handed attack shoves. The server measures charge, enforces recovery and a 64-piece flying/debris cap, and checks the physical source is within 4.5 metres and visible through architecture. A rejected release spends no piece; this is not a guaranteed swept muzzle-clearance test. The HUD names the next piece and remaining count.
+Every successful throw consumes exactly one next component. Charge is continuous: `clamp(held_seconds / 0.5, 0, 1)` scales damage from 1.0 to 1.5 times base, speed from 1.0 to 1.45, and knockback from 1.0 to 1.4. Holding longer adds no power or extra consumption. Recovery uses that piece's catalog value. A tap within the last 100 ms of recovery queues one uncharged throw; holding instead starts building power when recovery ends. Empty-handed attack shoves. The server measures charge, enforces recovery and a 64-piece flying/debris cap, and checks the physical source is within 4.5 metres and visible through architecture. A rejected release spends no piece; this is not a guaranteed swept muzzle-clearance test. The HUD names the next piece and remaining count.
 
 Physical heavy is independent of charge: a piece is heavy at mass >= 5 kg or authored longest extent >= 0.85 m. A charged small piece remains reflectable; an uncharged heavy piece remains heavy. Throws create full-size compound `RigidBody3D` components at the exact source position/orientation, with inherited point velocity (including the source's angular contribution) plus launch velocity and authored launch spin. They use gravity, CCD, contact reporting, rotation, impact bounce, and a 25-second lifetime, not manually advanced box-sweep projectiles. Sleep or at least 0.5 seconds below 2 m/s disarms them; waking does not automatically rearm them.
 
-Only the recipe's `rocket` piece, currently the extinguisher tank, gains powered flight and a one-time impact burst at charge >= 0.8 (0.72 seconds held). Thrust applies below 24 m/s. The burst affects other actors within 3.5 metres with line-of-sight checks and damage falling from 28 toward zero at the edge; it excludes that contact's direct victim. Other components arc under gravity without a burst. Direct hits deduplicate by actor ID across all limbs for each arming; reflection changes ownership and resets that hit history. Ordinary physical collisions do not imply health damage: armed projectile contacts/bursts and explicit shoves drive authoritative combat damage.
+Unlike the RPG, the extinguisher tank needs charge >= 0.8 (0.4 seconds held) for powered flight and a one-time impact burst. Thrust applies below 24 m/s. The burst affects other actors within 3.5 metres with line-of-sight checks and damage falling from 28 toward zero at the edge; it excludes that contact's direct victim. Ordinary thrown components arc under gravity without a burst. Direct hits deduplicate by actor ID across all limbs for each arming; reflection changes ownership and resets that hit history. Ordinary physical collisions do not imply health damage: armed projectile contacts/bursts and explicit shoves drive authoritative combat damage.
+
+### Lockers And Alt Abilities
+
+The break room is a safe zone at all times: employees inside take no damage, cannot start throws, shoves, counters, or grapples, and are ignored by NPC targeting and CRT bots. Its side walls hold eight lockers (`office_arena.gd`), one per employee slot, labelled with that employee's name (humans first by join order, then NPCs). Standing at your own locker, `E` opens a menu listing only the items that have an alt to pick (chair, monitor, desk, table); everything else always throws. Each item is set to **Throw** (the default) or its alt ability, whenever you are in the break room: during setup or by walking back in mid-round. Choices are server-validated (`loadout` action, break room only), last for the session, and replicate as each actor's `alts` (protocol 13). NPC employees roll Hot Seat and Mini Computers at random when they spawn. `remake/loadouts.gd` defines the alts; `tests/locker_loadouts.gd` covers them.
+
+| Item | Alt | Effect |
+| --- | --- | --- |
+| Chair | Hot Seat | A damaging chair hit pins the target in a conjured chair for 2 seconds: no walking or jumping, aiming still works |
+| Monitor | Mini Computers | Each part deploys a CRT bot (below) instead of a projectile |
+| Table, Desk | Riot Shield | Carried upright as a shield the whole time it is held; attack does nothing and it is never thrown. Hits, shoves, and CRT-bot punches from the front are blocked, and each block knocks off one piece, so a table blocks 2 hits and a desk 5 before it breaks. Hits from behind get through. Walking is slowed to 70% and sprint is off. Place Shield (R, or right-stick click on a controller) leaves it standing exactly where it was held, as cover; a placed shield stays put, loses a piece per hit, and anyone can pick it back up. Walking back into HR (the break room with the lockers) removes your placed shields and CRT bots that are outside it, and respawning removes all of them |
+
+Every other item currently has only its default throw.
 
 ### CRT Bots
 
-The monitor is the exception to throwing: each attack release consumes its next component as usual but deploys a small walking CRT bot (`remake/rumble_minion.gd`), not a projectile. The bot is the monitor's screen, bezel, and tube on little legs and arms. It hops out along the aim, then follows the arena graph to the nearest enemy, which can be an employee or another employee's CRT bot. In range it punches for 7 damage every 0.85 seconds, and those KOs score for its owner. It never targets its owner or protected employees. It takes two hits to remove: an armed piece, a shove, or a rival CRT bot's punch each count as one. After the first hit it walks tilted with a flickering screen. NPC employees aim true at CRT bots, but only 50% of their throws and shoves land on them (`NPC_MINION_HIT_CHANCE`); human hits always land. Bots last 30 seconds, at most 6 exist at once across all employees (a monitor throw beyond the cap fires normally), and they are cleared on round end/reset or when their owner leaves. NPC employees pick CRT bots as targets by the same nearest-enemy rule. They replicate as server-owned `minions` in snapshots (protocol 11), use collision layer 32, and `tests/crt_bots.gd` covers the behavior.
+The monitor's Mini Computers alt: each attack release consumes its next component as usual but deploys a small walking CRT bot (`remake/rumble_minion.gd`), not a projectile. The bot is the monitor's screen, bezel, and tube on little legs and arms. It hops out along the aim, then follows the arena graph to the nearest enemy, which can be an employee or another employee's CRT bot. In range it punches for 7 damage every 0.85 seconds, and those KOs score for its owner. It never targets its owner or protected employees. It takes two hits to remove: an armed piece, a shove, or a rival CRT bot's punch each count as one. After the first hit it walks tilted with a flickering screen. NPC employees aim true at CRT bots, but only 50% of their throws and shoves land on them (`NPC_MINION_HIT_CHANCE`); human hits always land. Bots last 30 seconds, at most 6 exist at once across all employees (a monitor throw beyond the cap fires normally), and they are cleared on round end/reset or when their owner leaves. NPC employees pick CRT bots as targets by the same nearest-enemy rule. They replicate as server-owned `minions` in snapshots (protocol 17), use collision layer 32, and `tests/crt_bots.gd` covers the behavior.
 
 ### Counter And Shove
 
 Counter opens a 0.24-second facing-dependent window with a 1.1-second cooldown. Countering a physically light component changes ownership and redirects it along the defender's aim; countering a physically heavy component instead reduces damage to 30% and knockback to 35%. Charge does not select the counter outcome. Both count as successful counters. Shove has a 0.65-second recovery and deals 18 damage to eligible opponents within 2.1 metres in front, subject to line of sight.
 
 ## Pickups And Drops
+
+A shared Segway starts beside the ground-floor reception counter each round. Aim at the handlebars and press Interact to board, steer with your usual movement controls, and press Interact again to park. Slow contact shoves another employee; a fast ram slows the rider, deals speed-based damage (up to 42), and credits any knockout to the rider. Separate before hitting the same employee again. Break-room and respawn protection still apply.
 
 `E` grabs an available, unheld pickup within 3.4 metres of a reachable point, with server distance and architecture/furniture line-of-sight checks. The full-size assembly and its articulated parts follow the grip without collisions while held. Walls and other props cannot snag it or trigger a drop. The holder previews the grip locally; releasing the item restores normal collisions and free physics.
 
@@ -100,7 +120,7 @@ Both restroom areas are furnished rooms: six toilets total, four restroom sinks 
 
 `office_arena.gd` builds a clearance-tested AStar3D navigation graph around authored furnishing envelopes. Bots select enemies, route between floors, seek objects when empty, aim with error using the next component's speed, throw quick/charged pieces, counter threats, shove, and recover from stuck navigation. Each bot randomizes its skill between 0.55 and 0.85.
 
-The dedicated server starts a shared round clock at startup. Joining or leaving never restarts it, even if the roster becomes empty. Bots fill an occupied roster to five and yield slots as humans join. Once setup ends, new arrivals and respawns go to the main floor. Players stage empty-handed. Once setup ends, the eight break-room objects can be grabbed and the room allows normal combat. After the recap, all connected players stage there together for the next round.
+The dedicated server waits for the first registered human before starting the break-room countdown. The match clock stays at 4:00 until the door opens. Further joins and departures preserve the countdown or match while anyone remains. The last human leaving ends the round, clears its state, and returns the server to idle until someone joins again. Bots fill an occupied roster to five and yield slots as humans join. Players stage empty-handed and can set their lockers; once the door opens the eight break-room objects can be grabbed (combat stays outside the safe zone), and new arrivals and respawns go to the main floor. After the recap, all connected players stage together for the next round.
 
 ### Roof Access
 
@@ -112,7 +132,7 @@ Players can jump off the roof to fight on bounded grounds and walk back into the
 
 ## Authority And Network
 
-ENet direct-IP sessions use UDP 7777 by default. All eight slots are available to remote players; the dedicated server has no player of its own. Registration checks protocol **11** and times out unregistered connections after twelve seconds. A reliable initial baseline includes actor rigs, held-body IDs, component inventories, projectiles, killstreak state, active plane poses, minions, original/runtime furniture, roof access, gunship flight, and exterior breaches. A server disconnect returns clients to the lobby.
+ENet direct-IP sessions use UDP 7777 by default. All eight slots are available to remote players; the dedicated server has no player of its own. Registration checks protocol **17** and times out unregistered connections after twelve seconds. A reliable initial baseline includes actor rigs, held-body IDs, component inventories, projectiles, killstreak state, active plane poses, minions, original/runtime furniture, felled trees, Segway position and rider, roof access, gunship flight, and exterior breaches. A server disconnect returns clients to the lobby.
 
 The server owns all rigid-body simulation, bot decisions, charge timing, holds, contacts, damage, scoring, respawns, phases, and restocks. Clients submit bounded movement/aim commands at approximately 30 Hz and reliable action requests. After the reliable join baseline, player and combat snapshots target 20 Hz on unreliable channel 3 (DEFLATE, 262144-byte decoded budget, up to 64 fragments of 960 bytes). Authored furniture travels in independent compressed batches; clients discard stale updates per item. Losing a furniture batch no longer delays player movement.
 

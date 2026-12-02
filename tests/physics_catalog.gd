@@ -19,7 +19,8 @@ func _initialize() -> void:
 			var selection := PackedStringArray([id])
 			var shapes := Catalog.physics_shapes(kind, selection)
 			var label := kind + "/" + id
-			check(shapes.size() >= 1 and shapes.size() <= 8, label + " shape budget")
+			var shape_budget := 24 if kind in ["rpg", "chainsaw", "leaf_blower"] else 8
+			check(shapes.size() >= 1 and shapes.size() <= shape_budget, label + " shape budget")
 			check(shapes.is_read_only(), label + " immutable array")
 			if shapes.size() == 1:
 				singles += 1

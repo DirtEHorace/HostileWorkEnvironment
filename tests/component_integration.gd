@@ -97,7 +97,7 @@ func _run() -> void:
 			check(game.charge_starts.has(holder.actor_id), "real charge accepted")
 			# Exercise tap, intermediate and saturated charge on the real timeline.
 			if index == 1:
-				await wait_real(0.45)
+				await wait_real(Catalog.FULL_CHARGE_SECONDS * 0.5)
 			elif index >= 2:
 				await wait_real(1.0)
 			game.perform_action(holder.actor_id, "fire", {"heavy": true, "elapsed": 99.0})

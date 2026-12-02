@@ -21,6 +21,7 @@ const CONTROL_DEFAULTS := {
 	"jump": ["joy", JOY_BUTTON_A], "sprint": ["joy", JOY_BUTTON_LEFT_STICK],
 	"interact": ["joy", JOY_BUTTON_X], "slide": ["joy", JOY_BUTTON_B],
 	"shove": ["joy", JOY_BUTTON_RIGHT_SHOULDER], "scoreboard": ["joy", JOY_BUTTON_BACK],
+	"place_shield": ["joy", JOY_BUTTON_RIGHT_STICK],
 	"attack": ["axis", JOY_AXIS_TRIGGER_RIGHT, 1.0],
 	"counter": ["axis", JOY_AXIS_TRIGGER_LEFT, 1.0],
 }

@@ -50,7 +50,7 @@ godot --path . res://remake/Rumble.tscn -- --join=127.0.0.1 --port=7777
 godot --headless --path . res://remake/Rumble.tscn -- --dedicated-server --port=7777
 ```
 
-A dedicated server runs one shared match for up to eight humans. Its clock keeps moving even when nobody is connected. While humans are present, bots fill the roster to five: two humans get three bots; five or more humans get none.
+A dedicated server waits for its first human before starting the break-room countdown. The last human leaving ends the match; the next arrival starts fresh. While humans are present, bots fill the roster to five: two humans get three bots; five or more humans get none.
 
 Server and clients must use the same remake build. Allow the selected UDP port through the server firewall and forward it on the router for inbound internet connections. Replace `127.0.0.1` with the server's reachable address when joining from another machine. There is no matchmaking, relay, or automatic NAT traversal. The remake reads `--port` but does not implement the legacy `--bind` argument.
 
@@ -65,10 +65,10 @@ On the host, use `readlink /opt/hwe/current` to see the deployed revision, `jour
 
 ## Play
 
-- Each four-minute round starts with everyone in the locked break room for 30 seconds. Everyone starts empty-handed. When the door opens, the eight loose objects can be grabbed and combat is live inside the room. Late arrivals spawn on the main floor with the current score and clock. After the twelve-second recap, everyone stages together again.
+- Before each four-minute round, everyone stages empty-handed in the locked break room for 30 seconds. The four-minute clock starts when the door opens. Use your locker there to switch items between their default throw and alt abilities. The eight loose objects can then be grabbed, but the break room stays a safe zone: fight outside it. Late arrivals spawn on the main floor with the current score and clock. After the twelve-second recap, everyone stages together again.
 - One KO earns one point. A positive tied lead at time expiry triggers up to thirty seconds of overtime: take the outright lead to win. A remaining tie is a draw.
 - Players are always physical: eleven rigid bodies and ten limited joints form a force-driven active ragdoll. A KO disables its motors for three seconds, then resets the same bodies, not a separate corpse.
-- Every throw detaches the next authored piece at its actual physical source pose with inherited point velocity. Tap or charge for up to 0.9 seconds; either spends exactly one piece. Full-size rigid-body projectiles tumble, bounce, and remain as recoverable, disarmed debris when resting, with a 25-second lifetime.
+- Every throw detaches the next authored piece at its actual physical source pose with inherited point velocity. Tap for a quick throw or hold for half a second for full power; either spends exactly one piece. A tap in the last 0.1 seconds of recovery queues the next throw. Full-size rigid-body projectiles tumble, bounce, and remain as recoverable, disarmed debris when resting, with a 25-second lifetime.
 - Grab office furnishings and landscaping from 293 authored assemblies. Held items follow your grip through walls and other objects without snagging. Dropping releases the same object in place under gravity; swapping releases it before taking the new item.
 - Counter incoming pieces or shove nearby rivals. Physically heavy pieces can be braced against rather than reflected, regardless of charge.
 - The circular top-right minimap shows the current floor's authored walls, partitions, and large furnishings, plus your facing and any security-camera pings.
@@ -149,7 +149,7 @@ Loose furnishings use compound rigid-body collision; toilet lids, fridge doors, 
 
 The limits are 64 flying/debris pieces and 32 runtime pickup assemblies, including held starters and space reserved for roof objectives and crash wreckage. The initial scene has 293 original assemblies with starter chairs reserved for live-round joins and respawns. Ordinary runtime pickups expire only when unheld, sleeping, and past their 60-second deadline. Originals restock only when unavailable, at a clear home pose; blocked returns retry after two seconds. Global restocks skip existing active assemblies rather than repairing them.
 
-Protocol 11 keeps rigid-body simulation on the server. Clients interpolate frozen replicas, including orientations, with replicated velocities, sleep, and articulated-body state. Snapshots carry per-actor killstreak stacks, active plane poses, minions, and roof access state; camera pings use reliable targeted RPCs. Player/combat snapshots target 20 Hz on unreliable channel 3, bounded to 262144 decoded bytes and 64 fragments of 960 bytes. Authored furniture is sent in independent compressed batches so stale or lost batches do not stall player motion. Each compressed frame is still all-or-nothing. Local aim is immediate, but movement waits for server state.
+Protocol 17 carries the struck surface and contact strength so listeners hear the same collision, plus felled trees, Segway position and rider, lockers, and grounds tools. Clients interpolate frozen replicas, including orientations, with replicated velocities, sleep, and articulated-body state. Snapshots carry per-actor killstreak stacks, active plane poses, minions, and roof access state; camera pings use reliable targeted RPCs. Player/combat snapshots target 20 Hz on unreliable channel 3, bounded to 262144 decoded bytes and 64 fragments of 960 bytes. Authored furniture is sent in independent compressed batches so stale or lost batches do not stall player motion. Each compressed frame is still all-or-nothing. Local aim is immediate, but movement waits for server state.
 
 Active-ragdoll balance/locomotion, furniture mass and joint tuning, and fast rotating/thin-body CCD and contact-query edge cases remain risks. There is no rollback, lag compensation, replay, progression, matchmaking, or relay. Bot skill is randomized, not user-selected.
 

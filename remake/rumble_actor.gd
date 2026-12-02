@@ -24,6 +24,8 @@ var ammo: int:
 var protected_until: float = 0.0
 var counter_until: float = 0.0
 var dead_until: float = 0.0
+## Hot Seat: until this time the employee sits pinned in a conjured chair.
+var seated_until: float = 0.0
 var aim_yaw: float = 0.0
 var aim_pitch: float = 0.0
 var camera: Camera3D
@@ -31,6 +33,8 @@ var motor_enabled: bool = true
 var piloting := false
 var simulation_enabled: bool = true:
 	set(value):
+		if _simulation_explicit and simulation_enabled == value:
+			return
 		simulation_enabled = value
 		_simulation_explicit = true
 		if is_instance_valid(_rig):
@@ -58,6 +62,7 @@ var _view: Node3D
 var _world_carry: Node3D
 var _view_carry: Node3D
 var _nameplate: Label3D
+var _seat_art: Node3D
 var _protection_ring: MeshInstance3D
 var _component_roots: Array[Dictionary] = []
 var _charge_material: StandardMaterial3D
@@ -133,12 +138,15 @@ func simulate(delta: float, input: Dictionary) -> void:
 	elif is_local:
 		# Preview horizontal input only. The replicated rig still owns the
 		# head position, vertical motion, hits and interactions on the server.
-		_view_lead = (_wish_velocity(input) * VIEW_LEAD_SECONDS).limit_length(MAX_VIEW_LEAD)
-		if piloting or not motor_enabled or health <= 0.0 or (not _view_lead.is_zero_approx() and test_motion(_view_lead)):
+		var desired := (_wish_velocity(input) * VIEW_LEAD_SECONDS).limit_length(MAX_VIEW_LEAD)
+		if piloting or not motor_enabled or health <= 0.0 or (not desired.is_zero_approx() and test_motion(desired)):
 			_view_lead = Vector3.ZERO
+		else:
+			_view_lead = _view_lead.lerp(desired, 1.0 - exp(-22.0 * delta))
 
 
 var grapple_target := 0
+var riding := false
 var grapple_holder := 0
 var escape_time := 0.0
 
@@ -165,6 +173,8 @@ func _wish_velocity(input: Dictionary) -> Vector3:
 	var move: Vector2 = input.get("move", Vector2.ZERO)
 	move = move.limit_length()
 	var wish := Basis(Vector3.UP, aim_yaw) * Vector3(move.x, 0, move.y)
+	if riding:
+		return wish * 12.0
 	wish *= RUN_SPEED if bool(input.get("sprint", false)) else WALK_SPEED
 	return wish * 0.45 if grapple_target != 0 or bool(input.get("slide", false)) else wish
 
@@ -174,7 +184,7 @@ func _physics_process(delta: float) -> void:
 		var wish := _wish_velocity(_motor_input)
 		var brace := bool(_motor_input.get("slide", false))
 		var jump: bool = grapple_holder == 0 and grapple_target == 0 and _motor_input.get("jump", false)
-		_rig.step(delta, wish, aim_yaw, jump and not _jump_held, not piloting and motor_enabled and health > 0.0 and dead_until <= Time.get_ticks_msec() * 0.001, brace)
+		_rig.step(delta, wish, aim_yaw, jump and not _jump_held and not riding, not piloting and motor_enabled and health > 0.0 and dead_until <= Time.get_ticks_msec() * 0.001, brace and not riding, riding)
 		_jump_held = jump
 	else:
 		# Replica floor queries serve UI/bots only; no client forces or integration.
@@ -219,9 +229,9 @@ func capture_physics() -> Array:
 	return _rig.capture() if is_instance_valid(_rig) else []
 
 
-func apply_physics(states: Array, snap: bool = false) -> void:
+func apply_physics(states: Array, snap: bool = false, sample_time := 0.0) -> void:
 	if not simulation_enabled and is_instance_valid(_rig):
-		_rig.receive(states, snap)
+		_rig.receive(states, snap, sample_time)
 		if snap:
 			_sync_root()
 			_view_lead = Vector3.ZERO
@@ -304,6 +314,8 @@ func set_weapon(kind: String, remaining: Variant = null) -> void:
 	# Authored fronts face -Z; turn them back toward the local camera, not the target.
 	_view_carry.rotation = Vector3(-0.20, PI - 0.35, 0.06)
 	match kind:
+		"rpg":
+			_view_carry.rotation = Vector3.ZERO
 		"phone", "keyboard":
 			_view_carry.rotation = Vector3(-0.65, PI - 0.20, 0.06)
 		"desk", "table", "sink", "bin":
@@ -386,7 +398,7 @@ func animate_action(kind: String) -> void:
 		"charge":
 			_charge_elapsed = 0.0
 			_action_duration = 0.0
-		"fire", "throw": _action_duration = 0.26
+		"fire", "throw": _action_duration = 0.18
 		"shove": _action_duration = 0.32
 		"counter": _action_duration = 0.42
 		_: _action_duration = 0.0
@@ -436,8 +448,9 @@ func _guard_eye(desired: Vector3) -> Vector3:
 
 func _process(delta: float) -> void:
 	if not simulation_enabled:
-		_rig.interpolate(1.0 - exp(-delta * 18.0))
+		_rig.advance_playback(delta)
 		_sync_root()
+	_update_seat()
 	_update_visibility()
 	_settings_clock -= delta
 	if is_local and _settings_clock <= 0.0:
@@ -455,10 +468,10 @@ func _process(delta: float) -> void:
 	charging = charging and health > 0.0 and dead_until <= Time.get_ticks_msec() * 0.001
 	_highlight_component(get_next_component_name(), charging)
 	_charge_elapsed = _charge_elapsed + delta if charging else 0.0
-	var progress := clampf(float(get_meta("charge_progress", _charge_elapsed / 0.8)), 0.0, 1.0)
+	var progress := clampf(float(get_meta("charge_progress", _charge_elapsed / WeaponCatalog.FULL_CHARGE_SECONDS)), 0.0, 1.0)
 	var charge_target := 0.4 + 0.6 * progress if charging else 0.0
 	_charge_pose = lerpf(_charge_pose, charge_target, 1.0 - exp(-delta * 14.0))
-	var fire := action if _action in ["fire", "throw"] else 0.0
+	var fire := pow(_action_left / _action_duration, 1.6) if _action in ["fire", "throw"] and _action_left > 0.0 else 0.0
 	var shove := action if _action == "shove" else 0.0
 	var countering := counter_until > Time.get_ticks_msec() * 0.001 or (_action == "counter" and _action_left > 0.0)
 	var motion := 0.0 if _reduced_motion else 1.0
@@ -470,9 +483,16 @@ func _process(delta: float) -> void:
 	camera.global_position = _camera_position
 	# Move the local replica with the final rendered eye, not last tick's pelvis.
 	var held := _rig.held_pickup
+	if is_local and is_instance_valid(held) and held.holder_id == actor_id:
+		var gesture_scale := 0.35 if _reduced_motion else 1.0
+		var offset := Vector3(0.065, 0.035, 0.14) * _charge_pose + Vector3(-0.04, -0.025, -0.24) * fire
+		held.pose_art(Basis.from_euler(Vector3(aim_pitch, aim_yaw, 0.0), EULER_ORDER_YXZ) * offset * gesture_scale)
 	if is_local and not simulation_enabled and is_instance_valid(held) and held.holder_id == actor_id:
 		held.local_grip = true
-		held.drive_hold(held.grip_pose(_camera_position - Vector3.UP * 0.33, aim_yaw, aim_pitch))
+		if bool(get_meta("shielding", false)):
+			held.drive_hold(held.shield_pose(global_position, aim_yaw))
+		else:
+			held.drive_hold(held.grip_pose(_camera_position - Vector3.UP * 0.33, aim_yaw, aim_pitch))
 	# Feedback never modifies authoritative aim, and settles to the exact aim pose.
 	camera.rotation = Vector3(aim_pitch, aim_yaw, sin(_impact * 15.0) * _impact * 0.025 * motion)
 	camera.fov = lerpf(camera.fov, clampf(_base_fov + maxf(speed - WALK_SPEED, 0.0) * 1.1 * motion, 60.0, 120.0), 1.0 - exp(-delta * 8.0))
@@ -514,6 +534,21 @@ func _update_visibility() -> void:
 	_nameplate.text = nickname
 	_protection_ring.visible = alive and protected_until > Time.get_ticks_msec() * 0.001
 	# The same collidable rig remains visible during KO; main owns respawn timing.
+
+
+func _update_seat() -> void:
+	var seated := seated_until > Time.get_ticks_msec() * 0.001 and health > 0.0
+	if seated and not is_instance_valid(_seat_art):
+		_seat_art = WeaponCatalog.make_model("chair")
+		_seat_art.top_level = true
+		add_child(_seat_art)
+	if is_instance_valid(_seat_art):
+		_seat_art.visible = seated
+		if seated:
+			# Sit the chair under the pelvis, facing where the employee faces.
+			var pelvis := _rig.bodies[0].global_position
+			var floor_y := minf(global_position.y, pelvis.y - 0.45)
+			_seat_art.global_transform = Transform3D(Basis(Vector3.UP, aim_yaw), Vector3(pelvis.x, floor_y, pelvis.z) + Basis(Vector3.UP, aim_yaw).z * 0.12)
 
 
 func _update_settings() -> void:
