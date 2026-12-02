@@ -23,11 +23,11 @@ const SHIELD_MOVE_SCALE := 0.7
 const NPC_ALTS := ["chair", "monitor"]
 
 
-## Holdable weapon kinds shown in the locker, in catalog order.
+## Kinds shown in the locker, in catalog order: only those with an alt to pick.
 static func locker_kinds() -> PackedStringArray:
 	var result := PackedStringArray()
 	for kind: String in Catalog.KINDS:
-		if kind not in Catalog.OBJECTIVE_ITEMS:
+		if kind not in Catalog.OBJECTIVE_ITEMS and ALTS.has(kind):
 			result.append(kind)
 	return result
 

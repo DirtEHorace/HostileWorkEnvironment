@@ -577,17 +577,12 @@ func _fill_locker() -> void:
 		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		info.add_theme_constant_override("separation", 0)
 		_label(info, str(LockerCatalog.spec(kind).title), 16)
-		var detail := "Default only for now" if not LoadoutRules.has_alt(kind) else LoadoutRules.summary(kind)
-		_wrap(_label(info, detail, 11, MUTED if not LoadoutRules.has_alt(kind) else ORANGE))
+		_wrap(_label(info, LoadoutRules.summary(kind), 11, ORANGE))
 		var group := ButtonGroup.new()
 		var throw := _choice(row, LoadoutRules.DEFAULT_NAME, group, kind not in _locker_alts)
 		throw.toggled.connect(func(on: bool) -> void: _set_alt(kind, not on))
-		if LoadoutRules.has_alt(kind):
-			var alt := _choice(row, LoadoutRules.alt_name(kind), group, kind in _locker_alts)
-			alt.toggled.connect(func(on: bool) -> void: _set_alt(kind, on))
-		else:
-			throw.disabled = true
-			throw.focus_mode = Control.FOCUS_NONE
+		var alt := _choice(row, LoadoutRules.alt_name(kind), group, kind in _locker_alts)
+		alt.toggled.connect(func(on: bool) -> void: _set_alt(kind, on))
 
 
 func _choice(parent: Node, text: String, group: ButtonGroup, pressed: bool) -> Button:

@@ -98,7 +98,7 @@ func _run() -> void:
 	check(game.locker_index(1) == 0, "the first human gets the first locker")
 	for index in game.arena.LOCKER_COUNT:
 		check(game.arena.in_break_room(game.arena.locker_point(index)), "locker %d stands inside the break room" % index)
-	check(LoadoutRules.locker_kinds().size() == Catalog.KINDS.size() - Catalog.OBJECTIVE_ITEMS.size(), "locker lists every holdable weapon except objectives")
+	check(Array(LoadoutRules.locker_kinds()) == ["chair", "monitor", "desk", "table"], "locker lists only items that have an alt to pick")
 
 	# Locker choices only change inside the break room, and junk is dropped.
 	actor.reset_at(Vector3(0, 50.05, 0))
