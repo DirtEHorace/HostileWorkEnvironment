@@ -6,6 +6,9 @@ const PELVIS_HEIGHT := 0.80
 const GROUND_ACCEL := 48.0
 const GROUND_BRAKE := 64.0
 const COUNTER_STRAFE := 84.0
+const JUMP_SPEED := 6.8
+const EXTRA_JUMP_GRAVITY := 11.0
+const EXTRA_DESCENT_GRAVITY := 18.0
 var bodies: Array[RigidBody3D] = []
 var rest: Array[Vector3] = []
 var targets: Array = []
@@ -19,6 +22,7 @@ var held_pickup: RumblePickup
 var stagger := 0.0
 var phase := 0.0
 var jump_lock := 0.0
+var in_jump := false
 var total_mass := 0.0
 var scattered := false
 
@@ -145,6 +149,7 @@ func teleport(feet: Vector3, yaw: float) -> void:
 	_samples.clear()
 	stagger = 0.0
 	jump_lock = 0.0
+	in_jump = false
 	grounded = false
 
 
@@ -165,15 +170,18 @@ func step(delta: float, wish: Vector3, yaw: float, jump: bool, motors: bool, bra
 	var deck := preload("res://remake/segway.gd").DECK_HEIGHT if riding else 0.0
 	grounded = ground_y != -INF and pelvis.global_position.y - ground_y < 1.12 + deck and jump_lock <= 0.0
 	if not motors:
+		in_jump = false
 		return
 	var strength := (0.35 if brace else 0.18) if stagger > 0.0 else 1.0
 	var support := 0.0
 	if grounded:
+		in_jump = false
 		support = clampf((ground_y + deck + PELVIS_HEIGHT - pelvis.global_position.y) * 110.0 - pelvis.linear_velocity.y * 18.0 + 9.8, 0.0, 85.0)
 	if jump and grounded:
 		for body: RigidBody3D in bodies:
-			body.apply_central_impulse(Vector3.UP * body.mass * 7.0)
-		jump_lock = 0.35
+			body.apply_central_impulse(Vector3.UP * body.mass * JUMP_SPEED)
+		in_jump = true
+		jump_lock = 0.18
 		grounded = false
 		support = 0.0
 	var horizontal := Vector3(pelvis.linear_velocity.x, 0, pelvis.linear_velocity.z)
@@ -187,10 +195,13 @@ func step(delta: float, wish: Vector3, yaw: float, jump: bool, motors: bool, bra
 		# Reach the requested velocity without overshooting zero at low speed.
 		acceleration = ((wish - horizontal) / delta).limit_length(traction)
 	var speed := horizontal.length()
+	var lift := support * strength
+	if in_jump:
+		lift -= EXTRA_JUMP_GRAVITY if pelvis.linear_velocity.y > 0.0 else EXTRA_DESCENT_GRAVITY
 	phase = fposmod(phase + delta * (3.0 + speed * 1.7), TAU)
 	for i: int in bodies.size():
 		var body := bodies[i]
-		body.apply_central_force(body.mass * (acceleration + Vector3.UP * support * strength))
+		body.apply_central_force(body.mass * (acceleration + Vector3.UP * lift))
 		var pitch := 0.0
 		if riding:
 			pitch = -0.85 if i in [3, 4, 5, 6] else 0.0

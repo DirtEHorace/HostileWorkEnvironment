@@ -56,8 +56,21 @@ func run() -> void:
 	check(actor.global_position.x > 10.0, "move beyond 10m")
 	var before := actor.global_position.y
 	await frames(1, {"jump": true})
-	await frames(25)
-	check(actor.global_position.y > before + 0.7, "physical jump")
+	var apex := 0.0
+	var apex_tick := 0
+	var land_tick := 0
+	for tick in range(1, 61):
+		await frames(1)
+		var height := actor.position.y - before
+		if height > apex:
+			apex = height
+			apex_tick = tick
+		if apex > 0.7 and height < 0.12:
+			land_tick = tick
+			break
+	print("Jump: %.2fm apex at %.2fs; landing at %.2fs" % [apex, apex_tick / 60.0, land_tick / 60.0])
+	check(apex > 0.7 and apex < 1.25 and apex_tick <= 22, "jump clears low obstacles and peaks quickly")
+	check(land_tick > apex_tick and land_tick <= 40, "jump returns to floor within two thirds of a second")
 	await frames(150)
 	actor.reset_at(Vector3(0, 0, 15))
 	var step_height := 0.0
