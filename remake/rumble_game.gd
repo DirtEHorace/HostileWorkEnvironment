@@ -51,6 +51,7 @@ var pending_peers: Dictionary = {}
 var ui: RumbleUI
 var menu: SessionMenu
 var audio: GameAudio
+@onready var music := get_node_or_null("Music") as AudioStreamPlayer
 var effects: RumbleEffects
 var lobby_camera: Camera3D
 var lobby_caster: Node3D
@@ -59,6 +60,12 @@ var phase := "lobby":
 		if phase == value:
 			return
 		phase = value
+		if music and not dedicated and DisplayServer.get_name() != "headless":
+			if value in ["setup", "running", "overtime"]:
+				if not music.playing:
+					music.play()
+			else:
+				music.stop()
 		if arena and arena.break_door:
 			arena.set_break_room_open(value in ["running", "overtime", "results"])
 var remaining := 0.0
