@@ -30,17 +30,17 @@ func _run() -> void:
 	game = load("res://remake/Rumble.tscn").instantiate()
 	root.add_child(game)
 	current_scene = game
-	if not game.has_method("start_game"):
+	if not game.has_method("join_game"):
 		push_error("Drop test: main script did not compile")
 		quit(1)
 		return
-	game.start_game(1, true)
+	preload("res://tests/match_fixture.gd").stage(game)
 	game.set_process(false)
 	game.set_physics_process(false)
 	game.phase = "running"
 	game.remaining = 60.0
 	var base_count: int = game.pickups.size()
-	check(base_count == 277, "all 277 authored objects are supplies")
+	check(base_count == 293, "all 293 authored objects are supplies")
 	var high_base = game.pickups[base_count - 1]
 	var high_instance: int = high_base.get_instance_id()
 	var actor = game.actors[1]

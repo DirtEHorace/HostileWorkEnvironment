@@ -58,11 +58,16 @@ func _run() -> void:
 	enemy.simulation_enabled = false
 	enemy.position = Vector3(5, 0, 9)
 	game.add_child(enemy)
+	# The frozen target marks the route endpoint. Its limbs must not form a
+	# static platform the navigating actor can climb instead of reaching it.
+	for body: RigidBody3D in enemy._rig.bodies:
+		body.collision_layer = 0
+		body.collision_mask = 0
 	game.actors = {1: actor, 2: enemy}
 	while not game.arena.navigation_ready:
 		await physics_frame
 	await physics_frame
-	check(game.pickups.size() == 277, "Authored pickup count remains 277")
+	check(game.pickups.size() == 293, "Authored office and grounds pickups")
 	check(actor.collision_rids().size() > 1, "Actor exposes physical ragdoll bodies")
 	for rid in actor.collision_rids():
 		check(rid in game.arena._excluded, "Initial graph excludes external ragdoll bodies")

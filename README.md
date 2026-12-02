@@ -1,44 +1,89 @@
 # Hostile Work Environment: Office Rumble
 
-The current project is a first-person office arena brawler built for **Godot 4.7.1, Forward+**, using Jolt physics. The default scene is `res://remake/Rumble.tscn`. Play solo against bots, host a direct-IP match, or join a headless dedicated server, with up to eight employees in a timed free-for-all.
+The current project is a first-person office arena brawler built for **Godot 4.7.1, Forward+**, using Jolt physics. The default scene is `res://remake/Rumble.tscn`. Join the dedicated server, with up to eight employees in a timed free-for-all.
 
 This is an implemented, playable remake under development, not a final commercial release. See [GAME.md](GAME.md) for the current rules, weapon statistics, networking model, and architecture. The older game remains in the repository for manual use; it is not the default.
 
+### Office furnishing art
+
+Both floors use the ground-floor **02 / Accounts** workstation as their visual reference.
+[Tour the cubicles, conference room, café, washroom, lounge, and Design office](docs/office-art/arena-tour.jpg).
+Compare the [intact reference bay](docs/office-art/accounts-intact.png)
+with [both desk drawers removed](docs/office-art/accounts-dismantled.png) from
+the same player-height camera. Reproduce the pair using `tests/room_capture.gd -- --accounts`.
+
+[View the 23-model catalog](docs/office-art/furnishings.png). Each model uses original
+pixel textures and individually capped parts. The same component geometry is
+used on the floor, in hand, and in flight. Collision and removal order come from
+`remake/weapon_catalog.gd`; `remake/office_art.gd` builds the shared render meshes.
+
+To edit in Blender, export one textured GLB per furnishing. The direct children
+of each model root are named for the detachable parts, in removal order. Run
+with a graphics renderer so Godot can read back the imported textures:
+
+```bash
+godot --path . --script tools/export_office_models.gd -- /absolute/path/to/office-models
+```
+
+`tools/generate_office_atlas.py` rebuilds the checked-in textures using Python
+and Pillow. `tools/office_gallery.gd` renders the catalog from the playable models.
+
 ## Run
+
+Select **Join game** on the [title screen](docs/office-art/title-screen.jpg) to connect to the public server. To join a different dedicated server, use `--join` as shown below.
+
+In a match, the equipment diagram shows the actual pieces still attached. The
+peach-colored piece goes next: [holding the desk](docs/office-art/desk-held.jpg)
+and [after throwing its drawer](docs/office-art/desk-throw.jpg). Hold the standings
+binding (Tab by default) for scores and a reminder of your controls.
 
 Open the project in Godot 4.7.1 and run the project, or launch from the repository root:
 
 ```bash
 godot --path .
-godot --path . res://remake/Rumble.tscn -- --solo --bots=5
-godot --path . res://remake/Rumble.tscn -- --host --port=7777
 godot --path . res://remake/Rumble.tscn -- --join=127.0.0.1 --port=7777
 ```
-
-The lobby offers Solo, Host, Join, a name/address field, and a bot-count selector. Solo is offline. Bot count defaults to five and is clamped to 1-7; there is no bot-difficulty selector. Hosting starts immediately with a local player and the requested bots. A listen server accepts up to seven remote humans.
 
 ### Dedicated Server
 
 ```bash
-godot --headless --path . res://remake/Rumble.tscn -- --dedicated-server --bots=7 --port=7777
+godot --headless --path . res://remake/Rumble.tscn -- --dedicated-server --port=7777
 ```
 
-There is no local player on a dedicated server, so it accepts eight remote humans. It starts rounds with the requested bots without waiting for a human. Humans join available slots, then replace bots once the roster reaches eight. Departing humans allow missing bots from the requested set to return, subject to the eight-employee cap. `--bots=7` therefore starts seven bots, not eight; it is not an unconditional eight-slot autofill.
+A dedicated server runs one shared match for up to eight humans. Its clock keeps moving even when nobody is connected. While humans are present, bots fill the roster to five: two humans get three bots; five or more humans get none.
 
-Host and guests must use the same remake build. Allow the selected UDP port through the server firewall and forward it on the router for direct internet hosting. Replace `127.0.0.1` with the server's reachable address when joining from another machine. There is no matchmaking, relay, or automatic NAT traversal. The remake reads `--port` but does not implement the legacy `--bind` argument.
+Server and clients must use the same remake build. Allow the selected UDP port through the server firewall and forward it on the router for inbound internet connections. Replace `127.0.0.1` with the server's reachable address when joining from another machine. There is no matchmaking, relay, or automatic NAT traversal. The remake reads `--port` but does not implement the legacy `--bind` argument.
+
+### Production deployment
+
+The Debian game server pulls `master` every 30 seconds. When the commit changes, it imports the assets and exports the Linux server locally while the current game keeps running. It then restarts the game on the new build. A failed build leaves the current process alone; if the new server fails to start, the updater restores the previous build. Deployment uses no GitHub Actions, release downloads, or test suites.
+
+To provision a Debian x86-64 host, copy `deploy/` to the host and run `sudo bash deploy/setup-debian.sh` to install Git, Godot, the updater and systemd units. Allow inbound UDP 7777 at the provider firewall. Changes to the installed updater or units require re-running setup.
+
+On the host, use `readlink /opt/hwe/current` to see the deployed revision, `journalctl -u hwe.service` for game logs, or `sudo systemctl start hwe-update.service` to check for an update immediately. Deployment logs are in `journalctl -u hwe-update.service`.
+
 
 ## Play
 
-- Five-second warmup, four-minute match, twelve-second recap, then an automatic new warmup.
+- Each four-minute round starts with everyone in the locked break room for 30 seconds. Everyone starts empty-handed. When the door opens, the eight loose objects can be grabbed and combat is live inside the room. Late arrivals spawn on the main floor with the current score and clock. After the twelve-second recap, everyone stages together again.
 - One KO earns one point. A positive tied lead at time expiry triggers up to thirty seconds of overtime: take the outright lead to win. A remaining tie is a draw.
 - Players are always physical: eleven rigid bodies and ten limited joints form a force-driven active ragdoll. A KO disables its motors for three seconds, then resets the same bodies, not a separate corpse.
 - Every throw detaches the next authored piece at its actual physical source pose with inherited point velocity. Tap or charge for up to 0.9 seconds; either spends exactly one piece. Full-size rigid-body projectiles tumble, bounce, and remain as recoverable, disarmed debris when resting, with a 25-second lifetime.
-- Grab office furnishings across 23 catalog kinds and 277 authored assemblies. All start under live gravity and can sleep. A force-limited spring and angular PD motor hold the actual world body, not a scaled substitute; dropping releases it in place, and swapping releases the old assembly before holding the validated target.
+- Grab office furnishings and landscaping from 293 authored assemblies. Held items follow your grip through walls and other objects without snagging. Dropping releases the same object in place under gravity; swapping releases it before taking the new item.
 - Counter incoming pieces or shove nearby rivals. Physically heavy pieces can be braced against rather than reflected, regardless of charge.
 - The circular top-right minimap shows the current floor's authored walls, partitions, and large furnishings, plus your facing and any security-camera pings.
 - Consecutive KOs bank server-authoritative rewards at 3, 6, 9, and 12 kills: Paperwork Airstrike, Security Camera Access, Human Resource Firing, and the M16 Active Shooter. A KO resets the victim's streak.
 - Banked rewards fill icons in the bottom-right ability bar. `F` activates the highest banked reward first, so a later 6-kill reward must be used before an earlier 3-kill reward; left mouse still detonates a plane in flight.
+- With empty hands, aim at a nearby employee and hold **Interact** to grapple. Tap **Attack** to punch and release **Interact** to let go. If grabbed, hold **Brace** for one second to escape.
 - Scoreboards show score, deaths, and successful counters. Supplies replenish during the match.
+
+### Roof Access
+
+After one minute of combat with players in the round, everyone sees **ROOF ACCESS REVEALED**. Find the glowing **Roof Access** door and the oversized glowing **Helicopter Key** inside. The door can appear on walls, cubicles, floors, ceilings, or stairs; consecutive rounds use different surface types and key locations. Interact to enter the stairwell. While carrying the key, you can throw it for one 1.5-damage hit and recover it, but can't drop it or grab something else.
+
+Bring the key to the rooftop military gunship and interact to board. Use your movement controls to fly, **Jump** to ascend, and **Brace** to descend. Look to aim and use **Attack** to fire a visible missile; the HUD shows the 3.2-second reload. Thrown props damage the gunship, and the glowing **Cuck Chair** outside destroys it in one hit. An airborne crash scatters a rotor blade, landing skid, and cowling panel that players can grab and throw. The gunship stays destroyed until the next round.
+
+Jump off the roof to fight in the grounds, then return through the **Main Entrance** and reception lobby stairs.
 
 ## Controls
 
@@ -51,17 +96,17 @@ Default controller labels use the Xbox/Godot convention; physical labels vary by
 | Sprint | `Shift` | Left-stick click |
 | Jump | `Space` | A |
 | Brace (stronger balance, slower movement) | `Ctrl` | B |
-| Grab / drop / swap | `E` | X |
-| Throw next piece / hold to charge that piece | Left mouse | Right trigger |
+| Grab / drop / swap / enter door / board or exit helicopter | `E` | X |
+| Throw next piece / hold to charge / fire a helicopter missile | Left mouse | Right trigger |
 | Activate killstreak (otherwise shove) | `F` | Right shoulder |
 | Timed counter | Right mouse | Left trigger |
 | Shove fallback | Left mouse when empty-handed | Right shoulder when no streak is banked |
 | Hold standings | `Tab` | Back / View |
 | Menu | `Esc` | Start / Menu |
 
-Settings provides separate keyboard/mouse and controller rebinding for gameplay actions, conflict rejection, and restore defaults. Right-stick look is read directly and is not remappable through that action UI; there is no dedicated controller-look sensitivity setting. Start opens the menu; B braces. Brace retains the old `slide` action identifier and its saved bindings. The `shove` binding is contextual: `F` / right shoulder activates the highest banked killstreak, then drives its active plane, M16, or HR marking; with nothing banked or active it shoves. The HUD prompts show the current action, the bottom-right bar lights earned icons, and the status strip identifies the next reward.
+Settings provides separate keyboard/mouse and controller rebinding for gameplay actions, conflict rejection, and restore defaults. Right-stick look is read directly and is not remappable through that action UI; there is no dedicated controller-look sensitivity setting. Start opens the menu; B braces. Brace retains the old `slide` action identifier and its saved bindings. The `shove` binding is contextual: `F` / right shoulder activates the highest banked killstreak, then drives its active plane, M16, or HR marking; with nothing banked or active it shoves. With empty hands, `attack` grapples a nearby employee, while `shove` punches or falls back to the usual shove. Gameplay hints reflect current bindings; the HUD identifies the next piece, remaining count, and active reward.
 
-Settings apply locally and persist in `user://session_settings.cfg`: mouse sensitivity, FOV, master/SFX/ambience volumes, reduced motion, reduced flashes, toggle sprint, player name, server address, and bindings. Opening the menu or losing focus releases the cursor and cancels charging; the match keeps running, including in solo.
+Settings apply locally and persist in `user://session_settings.cfg`: mouse sensitivity, FOV, master/SFX/ambience volumes, reduced motion, reduced flashes, toggle sprint, player name, and bindings. Opening the menu or losing focus releases the cursor and cancels charging; the match keeps running.
 
 ## Validation
 
@@ -76,7 +121,7 @@ python3 tools/run_remake_dedicated.py --clients 8
 
 Rendered input integration can also be checked with `python3 tools/run_remake_input.py` on an active Linux display. The wrapper isolates settings so the test cannot overwrite your controls.
 
-The primary runner runs nine suites: catalog, actor, furniture, projectiles, integration, navigation, replication, minimap geometry, and killstreaks. It isolates settings, bounds process lifetimes, and requires a zero exit, the expected pass marker, and no Godot errors. The updated dedicated runner checks protocol rejection, physical-state replication/lifecycle, killstreak snapshot state, and rosters with up to eight real client processes.
+The primary runner runs ten suites: catalog, actor, furniture, projectiles, integration, navigation, replication, minimap geometry, killstreaks, and roof access. It isolates settings, bounds process lifetimes, and requires a zero exit, the expected pass marker, and no Godot errors. The dedicated runner checks protocol rejection, physical-state replication/lifecycle, killstreak snapshot state, and rosters with up to eight real client processes.
 
 `tools/run_remake_tests.py` and older component/gameplay/drop/endurance checks are retained historical tests of retired kinematic contracts, not the primary acceptance suite or a promised passing command. Isolated joint-stress checks and sampled timing/RSS describe only those scenarios, not eight-human balance, WAN reliability, or commercial performance.
 
@@ -100,11 +145,11 @@ Manual playtesting is still needed for movement and aiming feel, physical contro
 
 ## Current Limits
 
-Loose furnishings use compound rigid-body collision; toilet lids, fridge doors, cabinet doors, and copier lids have limited hinges, desk drawers have limited sliders, and chair bases swivel on vertical hinges. Permanent architecture, installed counters, partitions, and decorative mirrors remain fixed. This is authored component removal, not arbitrary mesh fracture. Physical collisions can move bodies; ordinary furniture contacts do not automatically cause health damage. Armed projectile combat and shoves are authoritative.
+Loose furnishings use compound rigid-body collision; toilet lids, fridge doors, cabinet doors, and copier lids have limited hinges, desk drawers have limited sliders, and chair bases swivel on vertical hinges. Missiles can remove authored exterior wall sections; floors, stairs, and interior structures remain fixed. Physical collisions can move bodies; ordinary furniture contacts do not automatically cause health damage.
 
-The limits are 64 flying/debris pieces and 32 runtime pickup assemblies, including held starter chairs; the initial scene has 277 original assemblies plus one physical starter per actor. Runtime pickups expire only when unheld, sleeping, and past their 60-second deadline. Originals restock only when unavailable, at a clear home pose; blocked returns retry after two seconds. Global restocks skip existing active assemblies rather than repairing them.
+The limits are 64 flying/debris pieces and 32 runtime pickup assemblies, including held starters and space reserved for roof objectives and crash wreckage. The initial scene has 293 original assemblies with starter chairs reserved for live-round joins and respawns. Ordinary runtime pickups expire only when unheld, sleeping, and past their 60-second deadline. Originals restock only when unavailable, at a clear home pose; blocked returns retry after two seconds. Global restocks skip existing active assemblies rather than repairing them.
 
-Protocol 6 keeps rigid-body simulation on the server. Clients interpolate frozen replicas, including orientations, with replicated velocities, sleep, and articulated-body state. Snapshots carry per-actor killstreak stacks and active plane poses; camera pings use reliable targeted RPCs. Local aim is immediate, but movement waits for server state: removing local movement prediction is an explicit latency regression/tradeoff, not prediction under another name. Full compressed snapshots target 20 Hz, bounded to 262144 decoded bytes and 64 fragments of 960 bytes, following a reliable initial baseline. Each frame is all-or-nothing, not independently usable fragment updates; bandwidth, loss, jitter, and WAN behavior still need testing.
+Protocol 11 keeps rigid-body simulation on the server. Clients interpolate frozen replicas, including orientations, with replicated velocities, sleep, and articulated-body state. Snapshots carry per-actor killstreak stacks, active plane poses, minions, and roof access state; camera pings use reliable targeted RPCs. Player/combat snapshots target 20 Hz on unreliable channel 3, bounded to 262144 decoded bytes and 64 fragments of 960 bytes. Authored furniture is sent in independent compressed batches so stale or lost batches do not stall player motion. Each compressed frame is still all-or-nothing. Local aim is immediate, but movement waits for server state.
 
 Active-ragdoll balance/locomotion, furniture mass and joint tuning, and fast rotating/thin-body CCD and contact-query edge cases remain risks. There is no rollback, lag compensation, replay, progression, matchmaking, or relay. Bot skill is randomized, not user-selected.
 
@@ -116,7 +161,6 @@ To run the retained old game, explicitly select its scene rather than the new pr
 
 ```bash
 godot --path . res://Main.tscn
-godot --path . res://Main.tscn -- --host
 godot --path . res://Main.tscn -- --join=127.0.0.1
 ```
 

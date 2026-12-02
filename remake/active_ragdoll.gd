@@ -6,6 +6,7 @@ var bodies: Array[RigidBody3D] = []
 var rest: Array[Vector3] = []
 var targets: Array = []
 var grounded := false
+var held_pickup: RumblePickup
 var stagger := 0.0
 var phase := 0.0
 var jump_lock := 0.0
@@ -31,7 +32,7 @@ func build(actor: Node3D, authoritative: bool) -> void:
 		body.mass = masses[i]
 		total_mass += body.mass
 		body.collision_layer = 2
-		body.collision_mask = 1 | 2 | 4 | 8
+		body.collision_mask = 1 | 2 | 4 | 8 | 16
 		body.set_meta("actor_id", actor.get("actor_id"))
 		body.set_meta("actor", actor)
 		body.continuous_cd = true
@@ -43,9 +44,18 @@ func build(actor: Node3D, authoritative: bool) -> void:
 		material.friction = 0.15
 		body.physics_material_override = material
 		var collider := CollisionShape3D.new()
-		var shape := BoxShape3D.new()
-		shape.size = sizes[i]
-		collider.shape = shape
+		if i >= 3:
+			# Rounded arms and shins slide past jambs and desk edges instead
+			# of levering the entire jointed rig around a box corner.
+			var limb := CapsuleShape3D.new()
+			limb.radius = minf(sizes[i].x, sizes[i].z) * 0.5
+			limb.height = sizes[i].y
+			collider.shape = limb
+		else:
+			var shape := BoxShape3D.new()
+			shape.size = sizes[i]
+			collider.shape = shape
+		body.physics_interpolation_mode = PHYSICS_INTERPOLATION_MODE_INHERIT if authoritative else PHYSICS_INTERPOLATION_MODE_OFF
 		body.add_child(collider)
 		add_child(body)
 		body.global_transform = Transform3D(actor.global_basis, actor.global_transform * positions[i])
@@ -84,6 +94,13 @@ func set_authoritative(value: bool) -> void:
 		body.sleeping = false
 
 
+func movement_exclusions() -> Array[RID]:
+	var result := collision_rids()
+	if is_instance_valid(held_pickup):
+		result.append_array(held_pickup.collision_rids())
+	return result
+
+
 func teleport(feet: Vector3, yaw: float) -> void:
 	var facing := Basis(Vector3.UP, yaw)
 	for i: int in bodies.size():
@@ -104,10 +121,11 @@ func step(delta: float, wish: Vector3, yaw: float, jump: bool, motors: bool, bra
 	var pelvis := bodies[0]
 	var space := get_world_3d().direct_space_state
 	var ground_y := -INF
+	var excluded := movement_exclusions()
 	# Forward support anticipates steps, but cannot teleport over walls or gaps.
 	for offset: Vector3 in [Vector3.ZERO, wish.normalized() * 0.42]:
 		var start := pelvis.global_position + offset + Vector3.UP * 0.25
-		var query := PhysicsRayQueryParameters3D.create(start, start + Vector3.DOWN * 1.55, 1 | 4 | 8, collision_rids())
+		var query := PhysicsRayQueryParameters3D.create(start, start + Vector3.DOWN * 1.55, 1 | 4 | 8, excluded)
 		var hit := space.intersect_ray(query)
 		if not hit.is_empty() and Vector3(hit.normal).y > 0.62:
 			ground_y = maxf(ground_y, hit.position.y)
@@ -168,6 +186,49 @@ func capture() -> Array:
 	for body: RigidBody3D in bodies:
 		result.append([body.global_transform, body.linear_velocity, body.angular_velocity, body.sleeping])
 	return result
+
+
+# Moving limbs dominate the frequent player packet. Positions retain full
+# precision; unit quaternions and velocities need only half floats on replicas.
+const WIRE_LIMB_BYTES := 33
+
+
+static func pack_pose(states: Array) -> PackedByteArray:
+	var packet := PackedByteArray()
+	packet.resize(states.size() * WIRE_LIMB_BYTES)
+	var offset := 0
+	for limb: Array in states:
+		var pose: Transform3D = limb[0]
+		var rot := pose.basis.orthonormalized().get_rotation_quaternion()
+		for axis in 3:
+			packet.encode_float(offset + axis * 4, pose.origin[axis])
+		packet.encode_half(offset + 12, rot.x)
+		packet.encode_half(offset + 14, rot.y)
+		packet.encode_half(offset + 16, rot.z)
+		packet.encode_half(offset + 18, rot.w)
+		for axis in 3:
+			packet.encode_half(offset + 20 + axis * 2, clampf(limb[1][axis], -65504.0, 65504.0))
+			packet.encode_half(offset + 26 + axis * 2, clampf(limb[2][axis], -65504.0, 65504.0))
+		packet[offset + 32] = int(limb[3])
+		offset += WIRE_LIMB_BYTES
+	return packet
+
+
+static func unpack_pose(packet: PackedByteArray) -> Array:
+	var states := []
+	if packet.size() != 11 * WIRE_LIMB_BYTES:
+		return states
+	for offset in range(0, packet.size(), WIRE_LIMB_BYTES):
+		var origin := Vector3.ZERO
+		var rot := Quaternion(packet.decode_half(offset + 12), packet.decode_half(offset + 14), packet.decode_half(offset + 16), packet.decode_half(offset + 18))
+		var linear := Vector3.ZERO
+		var angular := Vector3.ZERO
+		for axis in 3:
+			origin[axis] = packet.decode_float(offset + axis * 4)
+			linear[axis] = packet.decode_half(offset + 20 + axis * 2)
+			angular[axis] = packet.decode_half(offset + 26 + axis * 2)
+		states.append([Transform3D(Basis(rot.normalized()), origin), linear, angular, packet[offset + 32] != 0])
+	return states
 
 
 func receive(states: Array, snap: bool) -> void:

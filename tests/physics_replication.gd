@@ -29,8 +29,43 @@ func run() -> void:
 		rig[i][1] = Vector3(i, -i, i * 0.5)
 		rig[i][2] = Vector3(i * 0.2, 0, -i * 0.3)
 		rig[i][3] = i % 2 == 0
+	var decoded := Actor.ActiveRagdoll.unpack_pose(Actor.ActiveRagdoll.pack_pose(rig))
+	for i in rig.size():
+		check(decoded[i][0].origin == rig[i][0].origin and decoded[i][0].basis.get_rotation_quaternion().angle_to(rig[i][0].basis.get_rotation_quaternion()) < 0.002, "wire limb pose precision")
+		check(decoded[i][1].distance_to(rig[i][1]) < 0.005 and decoded[i][2].distance_to(rig[i][2]) < 0.005 and decoded[i][3] == rig[i][3], "wire limb motion precision")
 	client.apply_physics(rig, true)
 	check_rig(client.capture_physics(), rig)
+	# Withhold snapshots for half a second. Input should move only the view,
+	# stay bounded, then settle back at the authoritative head on release.
+	client._process(1.0)
+	var origin := client.camera.global_position
+	for i in 30:
+		client.simulate(1.0 / 60, {"move": Vector2.RIGHT})
+		client._process(1.0 / 60)
+		if i == 0:
+			check(client.camera.global_position.x > origin.x + 0.001, "walk responds before next snapshot")
+	check(client.camera.global_position.distance_to(origin) < 0.5, "lost snapshots cannot cause unbounded drift")
+	for i in 30:
+		client.simulate(1.0 / 60, {})
+		client._process(1.0 / 60)
+	check(client.camera.global_position.distance_to(origin) < 0.01, "view reconciles after stopping")
+	var wall := StaticBody3D.new()
+	var collider := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(0.2, 3, 3)
+	collider.shape = box
+	wall.add_child(collider)
+	world.add_child(wall)
+	wall.position = client.position + Vector3(0.55, 1, 0)
+	await physics_frame
+	await physics_frame
+	for i in 12:
+		client.simulate(1.0 / 60, {"move": Vector2.RIGHT})
+		client._process(1.0 / 60)
+	# This synthetic rig puts its head 0.6 m right of the pelvis, inside
+	# the new wall. Blocking lead alone still renders from inside the wall.
+	check(client._view_lead.is_zero_approx() and client.camera.global_position.x + client._eye_shape.radius < wall.position.x - 0.099, "wall blocks both camera lead and the penetrating head")
+	wall.free()
 	client.simulate(0.1, {"move": Vector2.ONE, "jump": true, "yaw": 1.2, "pitch": 0.4})
 	check_rig(client.capture_physics(), rig)
 	check(is_equal_approx(client.aim_yaw, 1.2) and is_equal_approx(client.aim_pitch, 0.4), "local aim responds without predicted movement")

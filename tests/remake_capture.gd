@@ -26,17 +26,58 @@ func _run() -> void:
 	# Render at the requested canvas resolution even under a tiling window manager.
 	root.content_scale_mode = Window.CONTENT_SCALE_MODE_VIEWPORT
 	await _capture("lobby")
-	game.start_game(3, true)
+	game.ui.set_connecting(true)
+	if not game.ui._cancel.has_focus() or game.ui.name_input.editable:
+		push_error("Connection state did not move focus to Cancel")
+		quit(1)
+		return
+	game.ui.set_connecting(false)
+	game.ui.settings_requested.emit()
+	if not game.menu._first_setting.has_focus():
+		push_error("Settings did not focus its first slider")
+		quit(1)
+		return
+	game.menu.close_menu()
+	preload("res://tests/match_fixture.gd").stage(game)
 	game.phase = "running"
 	game.remaining = 240.0
-	game.set_physics_process(false)
-	game.set_process(false)
 	var actor: Node3D = game.actors[1]
-	actor.set_pose(Vector3(-5, 0, 9), -0.35, 0.0)
-	game.local_yaw = -0.35
-	game.local_pitch = 0.0
+	game._release_hold(1)
+	var pos := Vector3(-7.55, 0.04, -12.84)
+	var direction := (Vector3(-6.2, 0.83, -15) -pos -Vector3.UP*1.53).normalized()
+	game.local_yaw = atan2(-direction.x, -direction.z)
+	game.local_pitch = asin(direction.y)
+	actor.set_pose(pos, game.local_yaw, game.local_pitch)
+	game.menu.close_menu()
+	await create_timer(0.25).timeout
+	var desk: RumblePickup
+	for prop: RumblePickup in game.pickups.values():
+		if prop.kind == "desk" and prop.home_position.distance_to(Vector3(-6.2,0,-15)) < 0.1:
+			desk = prop
+			break
+	game.perform_action(1, "pickup", {"id": desk.pickup_id})
+	if desk.holder_id != 1:
+		push_error("Accounts desk was not picked up")
+		quit(1)
+		return
+	await create_timer(0.32).timeout
 	game._update_local_ui(0.0)
 	await _capture("gameplay")
+	game.perform_action(1, "charge")
+	game.perform_action(1, "fire")
+	if "drawer_0" in desk.remaining_parts:
+		push_error("Accounts desk did not release its drawer")
+		quit(1)
+		return
+	game._update_local_ui(0.0)
+	await _capture("throw", 1)
+	if game.ui._diagram.remaining != desk.remaining_parts or game.ui._diagram.kind != "desk":
+		push_error("Equipment drawing does not match the held desk after the throw")
+		quit(1)
+		return
+	game._release_hold(1)
+	game.set_physics_process(false)
+	game.set_process(false)
 	actor.set_pose(Vector3(-2, 3.6, 7), -0.15, -0.12)
 	game._update_local_ui(0.0)
 	await _capture("upper")
@@ -52,8 +93,8 @@ func _run() -> void:
 	quit()
 
 
-func _capture(view: String) -> void:
-	for frame in 8:
+func _capture(view: String, frames := 8) -> void:
+	for frame in frames:
 		await process_frame
 		if game.menu.is_open:
 			game.menu.close_menu()

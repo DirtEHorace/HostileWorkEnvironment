@@ -4,20 +4,41 @@ extends Node3D
 ## Instantiate at identity before actors; pickups belong to the main scene.
 
 const SECOND_FLOOR_Y: float = 3.6
+const ROOF_Y := 7.16
+const GROUNDS_Y := -2.7
+const GROUNDS_LIMIT := Vector2(42, 43)
+const STAIRWELL_ENTRY := Vector3(-20.4, GROUNDS_Y + 0.06, -22.5)
+const STAIRWELL_RETURN := Vector3(-22.83, GROUNDS_Y + 1.1, -22.5)
+const CHAIR_SITES := [Vector3(-34, GROUNDS_Y, -11), Vector3(-35, GROUNDS_Y, 11),
+	Vector3(-31, GROUNDS_Y, 21), Vector3(-29, GROUNDS_Y, -25)]
 const ACTOR_HEIGHT: float = 1.7
 const ACTOR_RADIUS: float = 0.35
-const CREAM: Color = Color("eee5cd")
-const PETROL: Color = Color("174f59")
-const ORANGE: Color = Color("f17b38")
-const INK: Color = Color("243a41")
-const WOOD: Color = Color("cba778")
-const MINT: Color = Color("9cbdab")
+const CREAM: Color = Color("d8d0bd")
+const PETROL: Color = Color("444940")
+const ORANGE: Color = Color("ae9163")
+const INK: Color = Color("302e2a")
+const WOOD: Color = Color("#6a3e27")
+const MINT: Color = Color("969786")
 const FLOOR: Color = Color("ddd6c4")
-const TILE_FLOOR: Color = Color("bccbc4")
-const TILE_WALL: Color = Color("d5dfd6")
+const TILE_FLOOR: Color = Color("92938a")
+const TILE_WALL: Color = Color("bdbbb0")
+const CEILING := Color("b9b5a9")
 const Catalog = preload("res://remake/weapon_catalog.gd")
+const Yard = preload("res://remake/grounds_finishes.gd")
+# Unique batch keys for the finishes in the ground-floor Accounts bay.
+const BAY_CARPET := Color("#756969")
+const BAY_PAPER := Color("#704248")
+const BAY_WOOL := Color("#716d56")
+const BAY_WOOD := WOOD
+const BAY_FINISHES := {
+	BAY_CARPET: preload("res://assets/office/carpet.png"),
+	BAY_PAPER: preload("res://assets/office/paper.png"),
+	BAY_WOOL: preload("res://assets/office/partition.png"),
+	BAY_WOOD: preload("res://assets/office/walnut.png"),
+}
 
 var spawn_points: Array[Vector3] = []
+var break_door: StaticBody3D
 var pickup_spawns: Array[Dictionary] = []
 var navigation_ready: bool = false
 var _graph: AStar3D = AStar3D.new()
@@ -32,6 +53,9 @@ var _furnishing_bounds: Array[AABB] = []
 var _navigation_bounds: Array[AABB] = []
 var _map_boxes: Array[Dictionary] = []
 var _tracked_pickups: Dictionary[int, WeakRef] = {}
+var roof_door_sites: Array[Dictionary] = []
+var key_sites: PackedVector3Array = []
+var exterior_panels: Array[StaticBody3D] = []
 
 
 func _ready() -> void:
@@ -41,6 +65,12 @@ func _ready() -> void:
 	for floor_index in range(2):
 		_build_department_floor(float(floor_index) * SECOND_FLOOR_Y, floor_index)
 	_build_stairs()
+	_build_grounds()
+	_build_roof_stairwell()
+	_build_objective_sites()
+	for x: float in [-3.6, -1.2, 1.2, 3.6]:
+		_pickup("chair" if x < 0 else "monitor", Vector3(x, 0, 21.7))
+		_pickup("keyboard" if x < 0 else "chair", Vector3(x, 0, 24.6))
 	_build_lighting()
 	_flush_art()
 	for y in [0.0, SECOND_FLOOR_Y]:
@@ -58,9 +88,10 @@ func _ready() -> void:
 
 func _box(at: Vector3, size: Vector3, color: Color, solid: bool = false, tilt: float = 0.0) -> void:
 	var basis: Basis = Basis(Vector3.RIGHT, tilt)
-	if not _batches.has(color):
-		_batches[color] = []
-	_batches[color].append(Transform3D(basis.scaled(size), at))
+	if color.a > 0.0:
+		if not _batches.has(color):
+			_batches[color] = []
+		_batches[color].append(Transform3D(basis * Basis.from_scale(size), at))
 	if solid:
 		_map_boxes.append({"position": at, "size": size})
 		var bottom: float = at.y - size.y * 0.5
@@ -91,7 +122,18 @@ func _flush_art() -> void:
 		var mesh: BoxMesh = BoxMesh.new()
 		mesh.size = Vector3.ONE
 		mesh.material = material
-		if color == FLOOR or color == TILE_FLOOR or color == TILE_WALL:
+		if color in Yard.MAPS:
+			mesh.material = Yard.material(color, true)
+		if color in BAY_FINISHES:
+			# World-space UVs keep fibres and wallpaper at the same scale on
+			# differently sized instances in this MultiMesh batch.
+			material.albedo_color = Color.WHITE
+			material.albedo_texture = BAY_FINISHES[color]
+			material.uv1_triplanar = true
+			material.uv1_world_triplanar = true
+			material.uv1_scale = Vector3.ONE * (0.9 if color == BAY_CARPET else 1.8)
+			material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+		if color in [FLOOR, TILE_FLOOR, TILE_WALL, CEILING]:
 			# Derivative-filtered grout has no coplanar geometry and disappears
 			# before it becomes a distant subpixel grid in either renderer.
 			var floor_shader: Shader = Shader.new()
@@ -102,6 +144,8 @@ uniform vec2 tile_size = vec2(4.0);
 uniform float grout_width = 0.012;
 uniform float grout_contrast = 0.075;
 uniform bool wall_tiles = false;
+uniform bool office_slab = false;
+uniform sampler2D carpet : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
 varying vec3 world_position;
 varying vec3 world_normal;
 void vertex() {
@@ -119,8 +163,14 @@ void fragment() {
 	vec2 line = (vec2(1.0) - smoothstep(vec2(grout_width), vec2(grout_width) + aa, edge));
 	line *= vec2(1.0) - smoothstep(tile_size * 0.12, tile_size * 0.4, aa);
 	float fade = 1.0 - smoothstep(6.0, 18.0, distance(CAMERA_POSITION_WORLD, world_position));
-	float grout = max(line.x, line.y) * fade * (wall_tiles ? 1.0 : step(0.9, world_normal.y));
+	float grout = max(line.x, line.y) * fade * (wall_tiles ? 1.0 : step(0.9, abs(world_normal.y)));
 	ALBEDO = tile_color.rgb * (1.0 - grout * grout_contrast);
+	if (office_slab && world_normal.y > 0.9) {
+		ALBEDO = texture(carpet, surface * 0.9).rgb;
+	}
+	if (office_slab && world_normal.y < -0.9) {
+		ALBEDO *= 0.89 + texture(carpet, surface * 1.8).r * 0.45;
+	}
 	ROUGHNESS = wall_tiles ? 0.55 : 0.95;
 	SPECULAR = 0.2;
 }
@@ -128,7 +178,13 @@ void fragment() {
 			var floor_material: ShaderMaterial = ShaderMaterial.new()
 			floor_material.shader = floor_shader
 			floor_material.set_shader_parameter("tile_color", color)
-			if color != FLOOR:
+			if color in [FLOOR, CEILING]:
+				floor_material.set_shader_parameter("office_slab", true)
+				floor_material.set_shader_parameter("carpet", BAY_FINISHES[BAY_CARPET])
+				floor_material.set_shader_parameter("tile_size", Vector2(1.2, 0.6))
+				floor_material.set_shader_parameter("grout_width", 0.007)
+				floor_material.set_shader_parameter("grout_contrast", 0.36)
+			else:
 				floor_material.set_shader_parameter("tile_size", Vector2(0.3, 0.15) if color == TILE_WALL else Vector2(0.6, 0.6))
 				floor_material.set_shader_parameter("grout_width", 0.003)
 				floor_material.set_shader_parameter("grout_contrast", 0.22)
@@ -195,8 +251,8 @@ func _wall(a: Vector3, b: Vector3, height: float = 3.35) -> void:
 	var delta: Vector3 = (b - a).abs()
 	var at: Vector3 = (a + b) * 0.5
 	var size: Vector3 = Vector3(maxf(delta.x, 0.18), height, maxf(delta.z, 0.18))
-	_box(at + Vector3.UP * height * 0.5, size, CREAM, true)
-	_box(at + Vector3.UP * 0.52, Vector3(size.x + 0.025, 1.04, size.z + 0.025), PETROL)
+	_box(at + Vector3.UP * height * 0.5, size, BAY_PAPER if height >= 3 else TILE_WALL, true)
+	_box(at + Vector3.UP * 0.52, Vector3(size.x + 0.025, 1.04, size.z + 0.025), BAY_WOOD if height >= 3 else TILE_WALL)
 	_box(at + Vector3.UP * 1.07, Vector3(size.x + 0.04, 0.055, size.z + 0.04), WOOD)
 	_box(at + Vector3.UP * 0.065, Vector3(size.x + 0.05, 0.13, size.z + 0.05), INK)
 
@@ -227,15 +283,369 @@ func _build_shell() -> void:
 	_box(Vector3(0, 3.48, 17.25), Vector3(50, 0.24, 1.5), FLOOR, true)
 	for segment in [Vector3(-18.75, 12.5, 0), Vector3(0, 19, 0), Vector3(18.75, 12.5, 0)]:
 		_box(Vector3(segment.x, 3.48, 12.25), Vector3(segment.y, 0.24, 8.5), FLOOR, true)
-	_box(Vector3(0, 7.07, 0), Vector3(50, 0.18, 36), CREAM, true)
+	_box(Vector3(0, ROOF_Y - 0.09, 0), Vector3(50, 0.18, 36), CEILING, true)
+	_box(Vector3(0, ROOF_Y + 0.004, 0), Vector3(50, 0.008, 36), Yard.FELT)
 	for y in [0.0, SECOND_FLOOR_Y]:
-		_wall(Vector3(-25, y, -18), Vector3(25, y, -18), 3.6)
-		_wall(Vector3(-25, y, 18), Vector3(25, y, 18), 3.6)
-		_wall(Vector3(-25, y, -18), Vector3(-25, y, 18), 3.6)
-		_wall(Vector3(25, y, -18), Vector3(25, y, 18), 3.6)
-		_box(Vector3(0, y + 0.012, -8), Vector3(49, 0.012, 1.8), PETROL)
+		_facade(Vector3(-25, y, -18), Vector3(25, y, -18))
+		if y == 0.0:
+			_facade(Vector3(-25, y, 18), Vector3(-5, y, 18))
+			_facade(Vector3(5, y, 18), Vector3(6.5, y, 18))
+			_facade(Vector3(9.7, y, 18), Vector3(25, y, 18))
+			_box(Vector3(8.1, 3.16, 18), Vector3(3.2, 0.88, 0.18), PETROL, true)
+			_build_break_room()
+		else:
+			_facade(Vector3(-25, y, 18), Vector3(25, y, 18))
+		_facade(Vector3(-25, y, -18), Vector3(-25, y, 18))
+		_facade(Vector3(25, y, -18), Vector3(25, y, 18))
+		_box(Vector3(0, y + 0.012, -8), Vector3(49, 0.012, 1.8), BAY_CARPET)
 		_box(Vector3(0, y + 0.02, -7.2), Vector3(49, 0.012, 0.1), ORANGE)
-		_box(Vector3(0, y + 0.012, 5.9), Vector3(24, 0.012, 1.1), PETROL)
+		_box(Vector3(0, y + 0.012, 5.9), Vector3(24, 0.012, 1.1), BAY_CARPET)
+
+
+func _plain_material(color: Color) -> StandardMaterial3D:
+	if not _materials.has(color):
+		var material := StandardMaterial3D.new()
+		material.albedo_color = color
+		material.roughness = 0.85
+		_materials[color] = material
+	return _materials[color]
+
+
+func _facade(a: Vector3, b: Vector3) -> void:
+	var count := ceili(a.distance_to(b) / 5.0)
+	var segment := (b - a) / float(count)
+	var size := Vector3(maxf(segment.x, 0.18), 3.6, maxf(segment.z, 0.18))
+	for i in count:
+		var panel := StaticBody3D.new()
+		panel.position = a + segment * (float(i) + 0.5)
+		panel.collision_mask = 0
+		panel.set_meta("exterior_panel", exterior_panels.size())
+		add_child(panel)
+		exterior_panels.append(panel)
+		var collision := CollisionShape3D.new()
+		var shape := BoxShape3D.new()
+		shape.size = size
+		collision.shape = shape
+		collision.position.y = 1.8
+		panel.add_child(collision)
+		for section in [[1.8, size, BAY_PAPER], [0.52, Vector3(size.x + 0.02, 1.04, size.z + 0.02), BAY_WOOD],
+				[1.07, Vector3(size.x + 0.035, 0.06, size.z + 0.035), WOOD]]:
+			var part := MeshInstance3D.new()
+			var mesh := BoxMesh.new()
+			mesh.size = section[1]
+			mesh.material = _plain_material(section[2])
+			if section[2] in BAY_FINISHES:
+				mesh.material.albedo_color = Color.WHITE
+				mesh.material.albedo_texture = BAY_FINISHES[section[2]]
+				mesh.material.uv1_triplanar = true
+				mesh.material.uv1_world_triplanar = true
+				mesh.material.uv1_scale = Vector3.ONE * 1.8
+			part.mesh = mesh
+			part.position.y = section[0]
+			panel.add_child(part)
+		# Exterior skin is owned by this breachable panel, not the static batch.
+		var outward := Vector3(signf(a.x),0,0) if size.x < size.z else Vector3(0,0,signf(a.z))
+		var run := Vector3(outward.z,0,outward.x).abs()
+		var span := maxf(size.x, size.z)
+		_facade_trim(panel, outward*0.12+Vector3.UP*1.8, run*(span-0.035)+outward.abs()*0.035+Vector3.UP*3.55, Yard.CAST)
+		_facade_trim(panel, outward*0.15+Vector3.UP*2.17, run*(span*0.81)+outward.abs()*0.04+Vector3.UP*1.34, INK)
+		for side in [-1,1]:
+			_facade_trim(panel, outward*0.18+run*span*0.194*side+Vector3.UP*2.19, run*(span*0.37)+outward.abs()*0.018+Vector3.UP*1.18, Yard.GLASS)
+
+
+func _facade_trim(panel: Node3D, at: Vector3, size: Vector3, finish: Color) -> void:
+	var shape := BoxMesh.new()
+	shape.size = size
+	shape.material = Yard.material(finish, true)
+	var art := MeshInstance3D.new()
+	art.mesh = shape
+	art.position = at
+	panel.add_child(art)
+
+
+func set_breaches(breached: PackedInt32Array) -> void:
+	for panel in exterior_panels:
+		var intact: bool = int(panel.get_meta("exterior_panel")) not in breached
+		if panel.visible != intact:
+			panel.visible = intact
+			panel.collision_layer = 1 if intact else 0
+
+
+func _build_grounds() -> void:
+	var y := GROUNDS_Y
+	# Set the distant buildings on soil below the playable turf. Otherwise
+	# their bases silhouette against the sky underneath the perimeter rail.
+	_box(Vector3(0,y-0.56,0),Vector3(350,0.12,350),Color("737667"))
+	_box(Vector3(0, y - 0.2, 0), Vector3(86, 0.4, 88), Yard.LAWN, true)
+	for slab in range(6):
+		_box(Vector3(10.25, y+0.009, 30.9+slab*1.8), Vector3(3.88,0.018,1.77), Yard.CAST)
+	for slab in range(4):
+		_box(Vector3(8.1-slab*1.7, y+0.009, 32.65), Vector3(1.67,0.018,1.65), Yard.CAST)
+	# Distant office park silhouettes are visual only.
+	for side in [-1,1]:
+		for i in range(8):
+			var x := -118.0+i*32
+			var h: float = 6.5+((i*7+side+8)%13)
+			var z: float = side*(93.0+(i%3)*10)
+			var width := 15.0+(i%4)*2
+			_box(Vector3(x,y+h/2,z),Vector3(width,h,12),Color("82847c"))
+			for floor_index in range(1,int(h/3.0)):
+				_box(Vector3(x,y+floor_index*3,z-side*6.03),Vector3(width-1.3,0.77,0.06),Color("666f6c"))
+			_box(Vector3(z,y+h/2,x),Vector3(12,h,width),Color("929087"))
+	for side in [-1.0, 1.0]:
+		_box(Vector3(25 * side, y * 0.5, 0), Vector3(0.24, -y, 36), INK, true)
+		_box(Vector3(0, y * 0.5, 18 * side), Vector3(50, -y, 0.24), INK, true)
+		_box(Vector3(GROUNDS_LIMIT.x * side, 10, 0), Vector3(0.22, 26, 86), Color.TRANSPARENT, true)
+		_box(Vector3(0, 10, GROUNDS_LIMIT.y * side), Vector3(84, 26, 0.22), Color.TRANSPARENT, true)
+		for height in [0.23, 1.12]:
+			_box(Vector3(GROUNDS_LIMIT.x * side, y + height, 0), Vector3(0.23, 0.13, 86), Yard.BOARD)
+			_box(Vector3(0, y + height, GROUNDS_LIMIT.y * side), Vector3(84, 0.13, 0.23), Yard.BOARD)
+		for at in range(-40, 41, 4):
+			_box(Vector3(GROUNDS_LIMIT.x * side, y + 0.72, at), Vector3(0.24, 1.48, 0.22), PETROL)
+			_box(Vector3(at, y + 0.72, GROUNDS_LIMIT.y * side), Vector3(0.22, 1.48, 0.24), PETROL)
+	for site: Vector3 in CHAIR_SITES:
+		var tree := site + Vector3(-1.9, 0, 0.8)
+		_box(tree + Vector3.UP * 1.65, Vector3(0.58, 3.3, 0.58), Yard.BOARD, true)
+		for i in 7:
+			var crown := SphereMesh.new()
+			crown.radial_segments = 7
+			crown.rings = 3
+			crown.material = Yard.material(Yard.LEAVES)
+			var art := MeshInstance3D.new()
+			art.mesh = crown
+			var a := i*2.4 + tree.z
+			art.position = tree + Vector3(cos(a)*0.9, 2.85+i*0.23, sin(a)*0.85)
+			art.scale = Vector3(2.35,1.72,2.21)
+			art.rotation.y = a
+			add_child(art)
+	for at: Vector3 in [Vector3(-34, y, 1), Vector3(31, y, 8), Vector3(19, y, 33)]:
+		_pickup("shrub", at)
+	for at: Vector3 in [Vector3(-38, y, 7), Vector3(37, y, 20)]:
+		_pickup("fence_board", at)
+	for at: Vector3 in [Vector3(-0.9, y, 34), Vector3(5.8, y, 35.7), Vector3(-32, y, -5)]:
+		_pickup("garden_rock", at)
+	var fountain := Vector3(2.2, y, 34.5)
+	# Outside skin of the break-room annex, whose floor is above grounds level.
+	_box(Vector3(0,0.36,26.14),Vector3(10.12,6.12,0.05),Yard.CAST)
+	for x in [-3.25,0.0,3.25]:
+		_box(Vector3(x,1.88,26.19),Vector3(2.85,1.22,0.07),INK)
+		_box(Vector3(x,1.89,26.235),Vector3(2.67,1.05,0.025),Yard.GLASS)
+	for x in [-5.13,5.13]:
+		_box(Vector3(x,0.36,22),Vector3(0.05,6.12,8.32),Yard.CAST)
+	_landscape_cylinder(fountain + Vector3.UP * 0.28, 2.35, 0.56, Yard.CAST, 24, true)
+	_landscape_cylinder(fountain + Vector3.UP * 0.57, 2.16, 0.03, Color("465b59"), 32)
+	for r in [0.81,1.07,1.49]:
+		var ripple := TorusMesh.new()
+		ripple.inner_radius = r
+		ripple.outer_radius = r+0.026
+		ripple.rings = 40
+		ripple.ring_segments = 4
+		ripple.material = Yard.material(Color("718581"))
+		var art := MeshInstance3D.new()
+		art.mesh = ripple
+		art.position = fountain+Vector3.UP*0.59
+		art.scale.y = 0.24
+		add_child(art)
+	_landscape_cylinder(fountain + Vector3.UP * 0.77, 0.3, 0.42, CREAM, 12)
+	_landscape_cylinder(fountain + Vector3.UP * 1.06, 0.63, 0.16, CREAM, 12)
+	_landscape_cylinder(fountain + Vector3.UP * 1.29, 0.045, 0.42, Color("99aba5"), 8)
+	_build_main_entrance()
+
+
+func _landscape_cylinder(at: Vector3, radius: float, height: float, color: Color, sides: int, solid := false) -> void:
+	var mesh := CylinderMesh.new()
+	mesh.height = height
+	mesh.top_radius = radius * (0.78 if sides == 6 else 1.0)
+	mesh.bottom_radius = radius
+	mesh.radial_segments = sides
+	mesh.material = Yard.material(color)
+	var art := MeshInstance3D.new()
+	art.mesh = mesh
+	art.position = at
+	add_child(art)
+	if solid:
+		var body := StaticBody3D.new()
+		body.position = at
+		var collision := CollisionShape3D.new()
+		var shape := CylinderShape3D.new()
+		shape.radius = radius
+		shape.height = height
+		collision.shape = shape
+		body.add_child(collision)
+		add_child(body)
+
+
+func _build_main_entrance() -> void:
+	var y := GROUNDS_Y
+	_box(Vector3(10.25, y + 0.018, 25), Vector3(10, 0.03, 14), TILE_FLOOR)
+	_box(Vector3(10.25, 3.14, 24), Vector3(10, 0.22, 12), CREAM, true)
+	for x in [5.25, 15.25]:
+		_wall(Vector3(x, y, 18), Vector3(x, y, 30), 5.75)
+	_wall(Vector3(5.25, y, 30), Vector3(8.3, y, 30), 5.75)
+	_wall(Vector3(12.2, y, 30), Vector3(15.25, y, 30), 5.75)
+	_box(Vector3(10.25, 1.82, 30), Vector3(3.9, 2.46, 0.25), Yard.ENAMEL, true)
+	_box(Vector3(10.25, 1.16, 30.62), Vector3(5.2, 0.12, 1.35), Yard.ZINC)
+	for x in [8.22,12.28]:
+		_box(Vector3(x,y+1.58,30.16),Vector3(0.12,3.16,0.15),INK)
+	for x in [6.77,13.73]:
+		_box(Vector3(x,0.17,30.14),Vector3(3.01,5.66,0.05), Yard.CAST)
+		_box(Vector3(x,-0.52,30.19),Vector3(2.35,1.66,0.07), INK)
+		for dx in [-0.57,0.57]:
+			_box(Vector3(x+dx,-0.48,30.235),Vector3(1.07,1.44,0.03), Yard.GLASS)
+	for x in [5.12,15.38]:
+		_box(Vector3(x,0.17,24),Vector3(0.05,5.66,12.2),Yard.CAST)
+		for z in [20,24,28]:
+			_box(Vector3(x+signf(x-10.25)*0.03,-0.52,z),Vector3(0.05,1.62,3.1),Yard.GLASS)
+	_label("MAIN ENTRANCE", Vector3(10.25, 1.8, 30.16), 54, CREAM)
+	_label("RECEPTION  /  L1 ↑", Vector3(10.25, 1.2, 29.84), 32, CREAM, PI)
+	_box(Vector3(12.9, y + 0.56, 25.2), Vector3(2.8, 1.12, 0.85), ORANGE, true)
+	_box(Vector3(12.9, y + 1.15, 25.2), Vector3(2.9, 0.12, 0.94), WOOD, true)
+	_box(Vector3(8.1, -0.12, 18.35), Vector3(3.2, 0.24, 0.9), FLOOR, true)
+	_stair_flight(Vector3(8.1, y, 25.8), Vector3(8.1, 0, 18.8), 3.2)
+
+
+func _stair_flight(start: Vector3, end: Vector3, width: float) -> void:
+	var along := Vector3(end.x - start.x, 0, end.z - start.z)
+	var across := along.normalized().cross(Vector3.UP) * width * 0.5
+	var body := StaticBody3D.new()
+	body.collision_mask = 0
+	var points := PackedVector3Array()
+	for side in [-1.0, 1.0]:
+		for at: Vector3 in [start, end, start - Vector3.UP * 0.2, Vector3(end.x, start.y - 0.2, end.z)]:
+			points.append(at + across * side)
+	var shape := ConvexPolygonShape3D.new()
+	shape.points = points
+	var collision := CollisionShape3D.new()
+	collision.shape = shape
+	body.add_child(collision)
+	add_child(body)
+	var steps := ceili((end.y - start.y) / 0.18)
+	var size := Vector3(width, 0.18, along.length() / steps)
+	if absf(along.x) > absf(along.z):
+		size = Vector3(size.z, size.y, size.x)
+	for index in steps:
+		var at := start.lerp(end, (float(index) + 0.5) / float(steps))
+		_box(at - Vector3.UP * 0.11, size, Yard.CAST)
+		var edge := size
+		edge.y = 0.016
+		edge.x = 0.035 if absf(along.x) > 0 else size.x*0.98
+		edge.z = 0.035 if absf(along.z) > 0 else size.z*0.98
+		_box(at-Vector3.UP*0.018-along.normalized()*along.length()/steps*0.42, edge, Yard.MARK)
+
+
+func _build_roof_stairwell() -> void:
+	var z := STAIRWELL_ENTRY.z
+	var x := -23.0
+	var y := GROUNDS_Y
+	_box(Vector3(-20.7, y - 0.1, z), Vector3(4.6, 0.2, 3.6), FLOOR, true)
+	for flight in 3:
+		var start := Vector3(x + 4.6, y, z)
+		var end := Vector3(start.x + 8.0, lerpf(GROUNDS_Y, ROOF_Y, float(flight + 1) / 3.0), z)
+		_stair_flight(start, end, 3.6)
+		for side in [-1,1]:
+			# Handrail follows the continuous flight; its mounts remain visual.
+			var rail := BoxMesh.new()
+			rail.size = Vector3(start.distance_to(end),0.045,0.045)
+			rail.material = Yard.material(Yard.ZINC)
+			var art := MeshInstance3D.new()
+			art.mesh = rail
+			art.position = (start+end)*0.5+Vector3(0,0.9,1.67*side)
+			art.rotation.z = atan2(end.y-start.y,end.x-start.x)
+			add_child(art)
+		_box(end + Vector3(2.3, -0.1, 0), Vector3(4.6, 0.2, 3.6), FLOOR, true)
+		for side in [-1.0, 1.0]:
+			var wall_height := end.y - start.y + 3.3
+			_box(Vector3(start.x + 4, start.y + wall_height * 0.5 - 0.15, z + side * 1.8), Vector3(8, wall_height, 0.18), INK, true)
+			if flight != 2 or side == -1.0:
+				_box(end + Vector3(2.3, 1.5, side * 1.8), Vector3(4.6, 3, 0.18), INK, true)
+		x += 12.6
+		y = end.y
+	for side in [-1.0, 1.0]:
+		_box(Vector3(-20.7, GROUNDS_Y + 1.5, z + side * 1.8), Vector3(4.6, 3, 0.18), INK, true)
+	_box(Vector3(-23, GROUNDS_Y + 1.5, z), Vector3(0.18, 3, 3.6), INK, true)
+	_box(Vector3(19.4, ROOF_Y + 0.65, z), Vector3(0.18, 1.3, 3.6), INK, true)
+	_box(Vector3(17.1, ROOF_Y - 0.1, -19), Vector3(4.6, 0.2, 3.6), PETROL, true)
+	for x_edge in [14.8, 19.4]:
+		_box(Vector3(x_edge, ROOF_Y + 0.6, -19), Vector3(0.12, 1.2, 3.6), INK, true)
+	_box(Vector3(-18.5, ROOF_Y + 0.018, 3), Vector3(12.5, 0.035, 17.5), Yard.CAST)
+	for side in [-1.0, 1.0]:
+		_box(Vector3(-19 + side * 0.75, ROOF_Y + 0.039, 2), Vector3(0.22, 0.01, 2.8), Yard.MARK)
+		_box(Vector3(-18.5 + side * 5.9, ROOF_Y + 0.04, 3), Vector3(0.12, 0.01, 16.8), Yard.MARK)
+		_box(Vector3(-18.5, ROOF_Y + 0.04, 3 + side * 8.4), Vector3(11.8, 0.01, 0.12), Yard.MARK)
+	_box(Vector3(-19, ROOF_Y + 0.039, 2), Vector3(1.5, 0.01, 0.22), Yard.MARK)
+
+
+func _build_objective_sites() -> void:
+	for y in [0.0, SECOND_FLOOR_Y]:
+		for x in [-15.5, -4.2, 4.2, 15.5]:
+			_roof_site("floor", Vector3(x, y + 0.075, -8.55), Basis(Vector3.RIGHT, -PI / 2), Vector3(x, y, -7.05))
+		for x in [-22.0, -9.0, 2.7, 10.0, 22.0]:
+			_roof_site("hallway", Vector3(x, y + 1.2, -9.87), Basis.IDENTITY, Vector3(x, y, -8.35))
+		for x in [-8.4, -2.8, 2.8, 8.4]:
+			_roof_site("cubicle", Vector3(x, y + 0.74, -2.46), Basis(Vector3.UP, PI), Vector3(x, y, -3.95), 0.55)
+		for side in [-1.0, 1.0]:
+			for z in [-8.0, 7.65]:
+				_roof_site("wall", Vector3(side * 24.85, y + 1.2, z), Basis(Vector3.UP, -side * PI / 2), Vector3(side * 23.25, y, z))
+		for at: Vector3 in [Vector3(-3.2, y, 7.6), Vector3(14.5, y, -8.05), Vector3(2.5, y, -13.8),
+				Vector3(-14.5, y, -8.05), Vector3(-21.5, y, 9.5), Vector3(4.4, y, -7.7), Vector3(22.0, y, -7.8)]:
+			key_sites.append(at)
+	for height in [3.36, ROOF_Y - 0.18]:
+		var floor_y := 0.0 if height < SECOND_FLOOR_Y else SECOND_FLOOR_Y
+		for x in [-15.5, -3.25, 3.25, 15.5]:
+			_roof_site("ceiling", Vector3(x, height - 0.075, -8.65), Basis(Vector3.RIGHT, PI / 2), Vector3(x, floor_y, -7.55))
+	for x in [-11.0, 11.0]:
+		for z in [11.6, 12.75, 13.6]:
+			var approach_z: float = z + 1.65
+			_roof_site("stairs", Vector3(x, (16.0 - z) * 0.45 + 0.0675, z),
+				Basis(Vector3.RIGHT, -atan(1.0 / 0.45)), Vector3(x, (16.0 - approach_z) * 0.45, approach_z), 0.87)
+
+
+func _roof_site(surface: String, at: Vector3, facing: Basis, approach: Vector3, scale_factor := 1.0) -> void:
+	roof_door_sites.append({"surface": surface, "pose": Transform3D(facing, at), "approach": approach, "scale": scale_factor})
+
+
+func _build_break_room() -> void:
+	_box(Vector3(0, -0.12, 22), Vector3(10.2, 0.24, 8), TILE_FLOOR, true)
+	_box(Vector3(0, 3.58, 22), Vector3(10.2, 0.24, 8), CEILING, true)
+	for x: float in [-5.0, 5.0]:
+		_wall(Vector3(x, 0, 18), Vector3(x, 0, 26), 3.6)
+	_wall(Vector3(-5, 0, 26), Vector3(5, 0, 26), 3.6)
+	_box(Vector3(0, 0.22, 25.45), Vector3(6, 0.44, 0.65), WOOD, true)
+	for x: float in [-2.8, 2.8]:
+		_box(Vector3(x, 3.43, 22), Vector3(0.42, 0.06, 3), Color("fff9e5"))
+	_label("BREAK ROOM", Vector3(0, 2.4, 25.85), 38, CREAM, PI)
+	_label("MAIN FLOOR", Vector3(0, 3.1, 18.18), 38, ORANGE)
+	break_door = StaticBody3D.new()
+	break_door.collision_mask = 0
+	break_door.position = Vector3(0, 1.8, 18)
+	add_child(break_door)
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(10, 3.6, 0.18)
+	var collision := CollisionShape3D.new()
+	collision.shape = shape
+	break_door.add_child(collision)
+	var panel := MeshInstance3D.new()
+	var mesh := BoxMesh.new()
+	mesh.size = shape.size
+	var material := StandardMaterial3D.new()
+	material.albedo_color = PETROL
+	mesh.material = material
+	panel.mesh = mesh
+	break_door.add_child(panel)
+
+
+func set_break_room_open(open: bool) -> void:
+	break_door.visible = not open
+	break_door.collision_layer = 0 if open else 1
+
+
+func in_break_room(at: Vector3) -> bool:
+	var p := to_local(at)
+	return absf(p.x) <= 5.1 and p.z >= 18 and p.z <= 26.1 and p.y < 3.6
+
+
+func break_room_slot(index: int) -> Vector3:
+	return to_global(Vector3(-3.6 + (index % 4) * 2.4, 0.1, 20.0 + floorf(index / 4.0) * 3.5))
 
 
 func _chart(at: Vector3, title: String, variant: int) -> void:
@@ -276,7 +686,7 @@ func _chart(at: Vector3, title: String, variant: int) -> void:
 
 
 func _desk(at: Vector3, yaw: float = 0.0) -> int:
-	var desk_id: int = _pickup("desk", at, yaw)
+	var desk_id: int = _pickup("desk", at, yaw + PI)
 	var facing: Basis = Basis(Vector3.UP, yaw)
 	_pickup("monitor", at + facing * Vector3(-0.08, 0, -0.17), yaw + PI, desk_id)
 	_pickup("keyboard", at + facing * Vector3(0, 0, 0.25), yaw, desk_id)
@@ -304,6 +714,41 @@ func _pickup(kind: String, at: Vector3, yaw: float = 0.0, support_id: int = -1) 
 	return id
 
 
+func _accounts_bay(x: float) -> void:
+	var trim := Color("625d52")
+	# The slab shader already supplies carpet here. A second surface 2 mm
+	# above it shimmers at grazing angles.
+	_box(Vector3(x, 1.69, -17.86), Vector3(12.15, 3.38, 0.04), BAY_PAPER)
+	for side in [-1, 1]:
+		_box(Vector3(x + side*6.07, 1.69, -14), Vector3(0.04, 3.38, 7.77), BAY_PAPER)
+	_box(Vector3(x, 0.085, -17.82), Vector3(12.15, 0.17, 0.05), BAY_WOOD)
+	_archive_cases(x-0.9, 0.0, 3)
+	_box(Vector3(x, 0.62, -15.74), Vector3(3.15, 1.24, 0.10), BAY_WOOL, true)
+	_box(Vector3(x, 1.25, -15.74), Vector3(3.19, 0.04, 0.13), trim)
+	for dx in [-1.56, 0.53, 1.56]:
+		_box(Vector3(x+dx, 0.62, -15.74), Vector3(0.035, 1.24, 0.13), trim)
+
+
+func _archive_cases(first_x: float, y: float, count: int) -> void:
+	# Flush-backed bookcases, stepped rows of ragged book spines and paper labels.
+	var jackets := [Color("354953"), Color("827765"), Color("61554b"), Color("565f61"), Color("673e37")]
+	for unit in range(count):
+		var center := first_x + 1.48*unit
+		var z := -17.53
+		_box(Vector3(center, y+1.01, z), Vector3(1.40, 2.02, 0.42), BAY_WOOD, true)
+		_box(Vector3(center, y+1.02, z+0.22), Vector3(1.31, 1.92, 0.025), Color("39281e"))
+		for tier in range(5):
+			var height := y + 0.08 + tier*0.385
+			_box(Vector3(center, height, z+0.26), Vector3(1.4, 0.035, 0.13), BAY_WOOD)
+			for j in range(10):
+				if (unit + tier*2 + j/3)%5 == 0:
+					continue
+				var h := 0.20 + ((j*7+tier*3+unit)%5)*0.026
+				var bx := center-0.56+j*0.115
+				_box(Vector3(bx, height+0.018+h/2, z+0.265), Vector3(0.083, h, 0.07), jackets[(j+unit+tier*2)%5])
+				_box(Vector3(bx, height+h*0.73, z+0.303), Vector3(0.055, 0.018, 0.006), Color("bab39e"))
+
+
 func _build_department_floor(y: float, level: int) -> void:
 	var centers: Array[float] = [-18.5, -6.2, 6.2, 18.5]
 	var bounds: Array[float] = [-25, -12.4, 0, 12.4, 25]
@@ -315,9 +760,13 @@ func _build_department_floor(y: float, level: int) -> void:
 		_door(x, y, -10, departments[i])
 		if i > 0:
 			_wall(Vector3(bounds[i], y, -18), Vector3(bounds[i], y, -10))
-		_box(Vector3(x, y + 0.01, -14), Vector3(9.7, 0.015, 6.2), MINT if i % 2 == 0 else Color("cfb99a"))
-		var desk_id: int = _desk(Vector3(x, y, -15), PI)
-		_pickup("phone", Vector3(x - 0.5, y, -14.85), PI, desk_id)
+		var accounts := level == 0 and i == 1
+		if accounts:
+			_accounts_bay(x)
+		else:
+			_archive_cases(x+2.25, y, 1)
+		var desk_id: int = _desk(Vector3(x, y, -15), 0.0 if accounts else PI)
+		_pickup("phone", Vector3(x + (0.5 if accounts else -0.5), y, -14.85), PI, desk_id)
 		_pickup("plant", Vector3(x + 4.3, y, -16.8))
 		_pickup("cabinet", Vector3(x - 4, y, -16.8))
 		if i == 0:
@@ -331,28 +780,30 @@ func _build_department_floor(y: float, level: int) -> void:
 			_pickup("chair", Vector3(x - 0.8, y, -13.3))
 			_pickup("chair", Vector3(x + 0.8, y, -13.3))
 			_pickup("lamp", Vector3(x + 3.5, y, -12))
-		if level == 0:
+		if level == 0 and not accounts:
 			_poster(Vector3(x, y + 2.05, -17.85), ["TEAMWORK", "GROWTH", "COMPLIANCE", "LEADERSHIP"][i], ["BLAME IS BETTER SHARED", "DO MORE. WITH LESS.", "FUN REQUIRES APPROVAL", "TAKE ALL THE CREDIT"][i])
-		else:
+		elif level != 0:
 			_chart(Vector3(x, y + 2.1, -17.84), ["STRATEGY / ROADMAP", "DESIGN / MATERIAL STUDY", "SALES / QUARTERLY TARGETS", "SYNERGY / REPORTING LINES"][i], i)
 	# Central islands leave a generous east-west cross aisle and perimeter lanes.
 	for row in range(2):
 		for column in range(4):
 			var x: float = -8.4 + float(column) * 5.6
 			var z: float = -1.5 + float(row) * 4.6
-			_box(Vector3(x, y + 0.02, z), Vector3(3.8, 0.018, 3.6), Color("668588") if level == 0 else Color("b7ad92"))
 			_desk(Vector3(x, y, z))
-			_box(Vector3(x, y + 0.7, z - 0.85), Vector3(3.5, 1.4, 0.12), PETROL, true)
-			_box(Vector3(x - 1.7, y + 0.7, z - 0.2), Vector3(0.12, 1.4, 1.4), PETROL, true)
-			_box(Vector3(x, y + 1.43, z - 0.85), Vector3(3.6, 0.06, 0.18), ORANGE)
+			_box(Vector3(x, y + 0.7, z - 0.85), Vector3(3.5, 1.4, 0.12), BAY_WOOL, true)
+			_box(Vector3(x - 1.7, y + 0.7, z - 0.2), Vector3(0.12, 1.4, 1.4), BAY_WOOL, true)
+			_box(Vector3(x, y + 1.43, z - 0.85), Vector3(3.6, 0.06, 0.18), PETROL)
+			for dx in [-1.7, 0.53, 1.7]:
+				_box(Vector3(x+dx, y+0.7, z-0.85), Vector3(0.035, 1.4, 0.14), PETROL)
 			_box(Vector3(x + 0.8, y + 1.05, z - 0.775), Vector3(0.35, 0.28, 0.02), CREAM)
+			for line in range(4):
+				_box(Vector3(x+0.8, y+1.13-line*0.045, z-0.762), Vector3(0.23-line*0.025, 0.009, 0.003), PETROL)
 	# Meeting rooms west/east; door gaps face the central work floor.
 	for x in [-19.0, 19.0]:
 		var side: float = -13.0 if x < 0 else 13.0
 		_wall(Vector3(x - 6, y, -6), Vector3(x + 6, y, -6))
 		_wall(Vector3(side, y, -6), Vector3(side, y, -1.8))
 		_wall(Vector3(side, y, 1.8), Vector3(side, y, 7))
-		_box(Vector3(x, y + 0.01, 0), Vector3(9, 0.012, 8), Color("b7ad92"))
 		var table_spacing: float = Catalog.assembly_bounds("table", Catalog.component_ids("table")).size.x + 0.1
 		var table_id: int = _pickup("table", Vector3(x - table_spacing * 0.5, y, 0))
 		_pickup("table", Vector3(x + table_spacing * 0.5, y, 0))
@@ -378,16 +829,20 @@ func _build_department_floor(y: float, level: int) -> void:
 		var x: float = side * 19
 		_wall(Vector3(x - 6, y, 7), Vector3(x - 1.2, y, 7))
 		_wall(Vector3(x + 1.2, y, 7), Vector3(x + 6, y, 7))
-		_door(x, y, 7, ("FUEL / BREAK" if side < 0 else "REFRESH / WC") if level == 0 else ("IDEA LAB" if side < 0 else "QUIET QUITTING"))
+		_door(x, y, 7, ("FUEL / CAFE" if side < 0 else "REFRESH / WC") if level == 0 else ("IDEA LAB" if side < 0 else "QUIET QUITTING"))
 		_wall(Vector3(side * 13, y, 7), Vector3(side * 13, y, 15))
-	_box(Vector3(-19, y + 0.01, 12.5), Vector3(11.6, 0.012, 10.4), Color("d9b48c"))
+	_box(Vector3(-19, y + 0.01, 12.5), Vector3(11.6, 0.012, 10.4), TILE_FLOOR if level == 0 else BAY_CARPET)
 	for table_x in [-21.0, -17.0]:
 		_pickup("table", Vector3(table_x, y, 12))
 		for dx in [-0.65, 0.65]:
 			_pickup("chair", Vector3(table_x + dx, y, 10.85), PI)
 			_pickup("chair", Vector3(table_x + dx, y, 13.15))
-	_box(Vector3(-19, y + 0.5, 17), Vector3(9, 1, 1), PETROL, true)
+	_box(Vector3(-19, y + 0.5, 17), Vector3(9, 1, 1), BAY_WOOD, true)
 	_box(Vector3(-19, y + 1.05, 17), Vector3(9.2, 0.1, 1.1), WOOD, true)
+	for door in range(10):
+		var dx := -23.03 + door*0.895
+		_box(Vector3(dx, y+0.53, 16.48), Vector3(0.87, 0.84, 0.035), BAY_WOOD)
+		_box(Vector3(dx + (0.31 if door%2 == 0 else -0.31), y+0.80, 16.45), Vector3(0.10, 0.024, 0.035), ORANGE)
 	_pickup("coffee_machine", Vector3(-22, y + 1.1, 17))
 	_pickup("microwave", Vector3(-20, y + 1.1, 17))
 	_pickup("dispenser", Vector3(-18, y + 1.1, 17))
@@ -420,20 +875,20 @@ func _build_department_floor(y: float, level: int) -> void:
 	_box(Vector3(24, y + 1.05, 12.8), Vector3(0.65, 0.1, 0.6), WOOD, true)
 	_pickup("dispenser", Vector3(24, y + 1.1, 12.8))
 	_pickup("bin", Vector3(14.3, y, 13))
-	_box(Vector3(24.85, y + 1.9, 10), Vector3(0.04, 1.3, 4), Color("8bb9c3"))
+	_box(Vector3(24.85, y + 1.9, 10), Vector3(0.04, 1.3, 4), Color("83908e"))
 	for h in [1.22, 2.58]:
 		_box(Vector3(24.815, y + h, 10), Vector3(0.045, 0.055, 4.12), INK)
 	for z in [7.97, 12.03]:
 		_box(Vector3(24.815, y + 1.9, z), Vector3(0.045, 1.4, 0.055), INK)
-	_label("WASH / REPEAT", Vector3(24.8, y + 2.75, 10), 24, INK, -PI * 0.5)
+	_label("WASH / REPEAT", Vector3(24.8, y + 2.75, 10), 24, CREAM, -PI * 0.5)
 	# Crafted lobby desk, striped front, waiting benches and wall identity.
-	_box(Vector3(0, y + 0.012, 12.3), Vector3(16, 0.014, 7.7), PETROL)
+	_box(Vector3(0, y + 0.012, 12.3), Vector3(16, 0.014, 7.7), BAY_CARPET)
 	if level == 0:
 		# Reception counter is installed, unlike the loose office desks.
-		_box(Vector3(0, y + 0.56, 11.8), Vector3(5.2, 1.12, 1.1), ORANGE, true)
+		_box(Vector3(0, y + 0.56, 11.8), Vector3(5.2, 1.12, 1.1), BAY_WOOD, true)
 		_box(Vector3(0, y + 1.16, 11.8), Vector3(5.5, 0.12, 1.35), WOOD, true)
 		for x in range(-8, 9):
-			_box(Vector3(float(x) * 0.28, y + 0.54, 12.36), Vector3(0.04, 0.85, 0.035), CREAM)
+			_box(Vector3(float(x) * 0.28, y + 0.54, 12.36), Vector3(0.025, 0.85, 0.035), INK)
 		_pickup("monitor", Vector3(0, y + 1.22, 11.6), PI)
 		_pickup("keyboard", Vector3(0, y + 1.22, 12.15))
 		_pickup("phone", Vector3(1.1, y + 1.22, 11.8))
@@ -445,8 +900,8 @@ func _build_department_floor(y: float, level: int) -> void:
 		_pickup("chair", Vector3(-0.65, y, 11.85), PI)
 		_pickup("chair", Vector3(0.65, y, 11.85), PI)
 		_pickup("lamp", Vector3(3.2, y, 15.7))
-	_label("R / HUMAN RESOURCES" if level == 0 else "OFF THE CLOCK", Vector3(0, y + 2.45, 17.8), 64, PETROL, PI)
-	_label("WE PUT THE 'WORK' IN WORKPLACE." if level == 0 else "UNWIND. YOUR TARGETS WON'T.", Vector3(0, y + 1.8, 17.79), 28, INK, PI)
+	_label("R / HUMAN RESOURCES" if level == 0 else "OFF THE CLOCK", Vector3(0, y + 2.45, 17.8), 64, CREAM, PI)
+	_label("WE PUT THE 'WORK' IN WORKPLACE." if level == 0 else "UNWIND. YOUR TARGETS WON'T.", Vector3(0, y + 1.8, 17.79), 28, CREAM, PI)
 	for x in [-6.0, 6.0]:
 		_pickup("couch", Vector3(x if level == 0 else signf(x) * 3.8, y, 14.3), 0 if level == 0 else signf(x) * PI * 0.5)
 		_pickup("plant", Vector3(x, y, 16.7))
@@ -490,18 +945,29 @@ func _build_stairs() -> void:
 				var z: float = 15.7 - float(step) * 1.8
 				_box(Vector3(x + dx, (16 - z) * 0.45 + 0.45, z), Vector3(0.07, 0.9, 0.07), PETROL)
 		_box(Vector3(x, 4.15, 16.48), Vector3(3, 1.1, 0.08), PETROL, true)
-		_label("UP / PROMOTION", Vector3(x, 2.55, 17.8), 28, PETROL)
+		_label("UP / PROMOTION", Vector3(x, 2.55, 17.8), 28, CREAM)
 
 
 func _build_lighting() -> void:
 	var world: WorldEnvironment = WorldEnvironment.new()
 	var environment: Environment = Environment.new()
-	environment.background_mode = Environment.BG_COLOR
-	environment.background_color = Color("c4d4d4")
+	environment.background_mode = Environment.BG_SKY
+	var sky := Sky.new()
+	var haze := ProceduralSkyMaterial.new()
+	haze.sky_top_color = Color("75858e")
+	haze.sky_horizon_color = Color("c6bfb0")
+	haze.ground_horizon_color = haze.sky_horizon_color
+	haze.ground_bottom_color = Color("88877f")
+	haze.sun_angle_max = 0
+	sky.sky_material = haze
+	environment.sky = sky
+	environment.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	environment.ambient_light_color = Color("f3eee2")
 	environment.ambient_light_energy = 0.38
 	if RenderingServer.get_current_rendering_method() == "forward_plus":
+		environment.glow_enabled = true
+		environment.glow_hdr_threshold = 2.0
 		environment.ssao_enabled = true
 		environment.ssao_radius = 0.65
 		environment.ssao_intensity = 1.8
@@ -527,8 +993,8 @@ func _build_lighting() -> void:
 			for z in [-12.0, 0.0, 12.0]:
 				var light: OmniLight3D = OmniLight3D.new()
 				light.position = Vector3(x, y + 2.8, z)
-				light.light_color = Color("f3f3e9") if x < 0 else Color("fff0db")
-				light.light_energy = 2.2
+				light.light_color = Color("e4dcd4")
+				light.light_energy = 1.25
 				light.omni_range = 10
 				light.omni_attenuation = 1.2
 				light.shadow_enabled = false
@@ -607,6 +1073,8 @@ func _build_navigation() -> void:
 	_grid.clear()
 	_stairs.clear()
 	_excluded.clear()
+	# Routes describe the live arena, when the staging door is open.
+	_excluded.append(break_door.get_rid())
 	# Main may already have spawned actors/loose props. Only fixed arena geometry
 	# belongs in this graph, even if external bodies also use collision layer 1.
 	for node: Node in get_tree().root.find_children("*", "CollisionObject3D", true, false):
@@ -614,7 +1082,8 @@ func _build_navigation() -> void:
 			_excluded.append((node as CollisionObject3D).get_rid())
 	for floor_index in range(2):
 		for x in range(-24, 25):
-			for z in range(-17, 18):
+			var end_z := 26 if floor_index == 0 and absi(x) <= 4 else 18
+			for z in range(-17, end_z):
 				if absf(absf(float(x)) - 11.0) < 1.8 and z >= 8 and z <= 16:
 					continue
 				var p: Vector3 = to_global(Vector3(x, float(floor_index) * SECOND_FLOOR_Y, z))
@@ -643,7 +1112,52 @@ func _build_navigation() -> void:
 			if chain[i] >= 0 and chain[i + 1] >= 0 and _clear(_graph.get_point_position(chain[i]), _graph.get_point_position(chain[i + 1])):
 				_graph.connect_points(chain[i], chain[i + 1])
 		_stairs.append(chain)
+	_build_grounds_navigation()
 	navigation_ready = true
+
+
+func _build_grounds_navigation() -> void:
+	var entrance := _grid.get(Vector3i(8, 0, 17), -1) as int
+	if entrance < 0:
+		return
+	var walk: PackedVector3Array = [Vector3(8.1, 0, 18.8)]
+	for step in range(1, 9):
+		walk.append(walk[0].lerp(Vector3(8.1, GROUNDS_Y, 25.8), float(step) / 8.0))
+	walk.append_array(PackedVector3Array([Vector3(8.1, GROUNDS_Y, 27.5),
+		Vector3(10.25, GROUNDS_Y, 29.2), Vector3(10.25, GROUNDS_Y, 31.5)]))
+	var previous := entrance
+	for at in walk:
+		if not _clear(_graph.get_point_position(previous), at):
+			push_error("Grounds navigation blocked at the lobby: %s" % at)
+			return
+		var id := _graph.get_available_point_id()
+		_graph.add_point(id, at)
+		_graph.connect_points(previous, id)
+		previous = id
+	var exterior: Dictionary[Vector2i, int] = {}
+	var entry := walk[walk.size() - 1]
+	for x in range(-40, 41, 4):
+		for z in range(-40, 41, 4):
+			if (absi(x) < 26 and absi(z) < 19) or (x > 5 and x < 15 and z > 18 and z < 30):
+				continue
+			var at := Vector3(x, GROUNDS_Y, z)
+			if not _clear(at, at):
+				continue
+			var id := _graph.get_available_point_id()
+			_graph.add_point(id, at)
+			exterior[Vector2i(x, z)] = id
+			if at.distance_squared_to(entry) < 25.0 and _clear(entry, at):
+				_graph.connect_points(previous, id)
+	for cell: Vector2i in exterior:
+		var id := exterior[cell]
+		for offset: Vector2i in [Vector2i(4, 0), Vector2i(0, 4), Vector2i(4, 4), Vector2i(4, -4)]:
+			var neighbor := exterior.get(cell + offset, -1) as int
+			if neighbor >= 0 and _clear(_graph.get_point_position(id), _graph.get_point_position(neighbor)):
+				_graph.connect_points(id, neighbor)
+	# Omit isolated spots under the stairwell or between the building and its annex.
+	for id: int in exterior.values():
+		if _graph.get_id_path(previous, id).is_empty():
+			_graph.remove_point(id)
 
 
 func _nearest(at: Vector3) -> int:
@@ -747,7 +1261,17 @@ func get_route(from: Vector3, to: Vector3) -> PackedVector3Array:
 
 
 func room_name(at: Vector3) -> String:
+	if in_break_room(at):
+		return "BREAK ROOM"
 	var p: Vector3 = to_local(at)
+	if p.z < -20.7 and p.z > -24.35 and p.x > -23 and p.x < 19.4:
+		return "Roof stairwell"
+	if p.y >= ROOF_Y - 0.15:
+		return "Roof"
+	if p.z > 18 and p.z < 30 and p.x > 5.25 and p.x < 15.25:
+		return "Main entrance / Lobby"
+	if absf(p.x) > 25 or absf(p.z) > 18:
+		return "Grounds"
 	var upper: bool = p.y >= SECOND_FLOOR_Y - 0.3
 	var prefix: String = "L2 / " if upper else "L1 / "
 	if absf(absf(p.x) - 11) < 1.6 and p.z >= 8 and p.z <= 16.5:
@@ -758,7 +1282,7 @@ func room_name(at: Vector3) -> String:
 		return prefix + names[index]
 	if p.z > 7:
 		if p.x < -13:
-			return prefix + ("Idea Lab" if upper else "Break Room")
+			return prefix + ("Idea Lab" if upper else "Staff Cafe")
 		if p.x > 13:
 			return prefix + ("Wellness" if upper else "Restrooms")
 		return prefix + ("Management Lounge" if upper else "Reception")
@@ -869,6 +1393,8 @@ func validate_furnishings() -> bool:
 				valid = false
 		var accessible: bool = false
 		var floor_y: float = SECOND_FLOOR_Y if bounds.position.y >= SECOND_FLOOR_Y - 0.1 else 0.0
+		if bounds.position.y < -1.0:
+			floor_y = GROUNDS_Y
 		for id in _graph.get_point_ids():
 			var approach: Vector3 = _graph.get_point_position(id)
 			if absf(approach.y - floor_y) > 0.1 or approach.distance_to(bounds.get_center()) > 2.5:

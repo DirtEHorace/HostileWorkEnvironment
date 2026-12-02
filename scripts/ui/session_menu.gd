@@ -8,10 +8,11 @@ signal open_changed(open: bool)
 signal settings_changed
 
 const SETTINGS_PATH := "user://session_settings.cfg"
-const PAPER := Color("f4ecd9")
-const INK := Color("173c43")
-const ORANGE := Color("bb431d")
-const RULE := Color("c9c3af")
+const DEFAULT_SERVER_ADDRESS := "108.61.215.215"
+const PAPER := Color("ece7d8")
+const INK := Color("302628")
+const ORANGE := Color("763f48")
+const RULE := Color("b4ac98")
 const CONTROL_DEFAULTS := {
 	"move_forward": ["axis", JOY_AXIS_LEFT_Y, -1.0],
 	"move_back": ["axis", JOY_AXIS_LEFT_Y, 1.0],
@@ -49,8 +50,7 @@ var hide_lobby_shortcut: bool = false:
 		if is_instance_valid(_lobby_button):
 			_lobby_button.visible = not value and not match_active and not is_open
 var player_name: String = "Player"
-var server_address: String = "127.0.0.1"
-## A snapshot for consumers; change preferences through the UI/remember_connection.
+## A snapshot for consumers; change preferences through the UI/remember_player_name.
 var settings: Dictionary:
 	get:
 		return {
@@ -58,7 +58,7 @@ var settings: Dictionary:
 			"master_volume": master_volume, "sfx_volume": sfx_volume,
 			"ambience_volume": ambience_volume, "reduced_motion": reduced_motion,
 			"reduced_flashes": reduced_flashes, "player_name": player_name,
-			"server_address": server_address, "toggle_sprint": toggle_sprint,
+			"toggle_sprint": toggle_sprint,
 		}
 
 var _root: Control
@@ -69,11 +69,11 @@ var _resume: Button
 var _leave: Button
 var _lobby_button: Button
 var _back: Button
+var _first_setting: HSlider
 var _status: Label
 var _save_timer: Timer
 var _previous_focus: Control
 var _name_edit: LineEdit
-var _address_edit: LineEdit
 var _default_bindings: Dictionary = {}
 var _binding_buttons: Dictionary = {}
 var _capture_action: String = ""
@@ -193,15 +193,11 @@ func _on_focus_lost() -> void:
 		open_menu()
 
 
-func remember_connection(nickname: String, address: String) -> void:
+func remember_player_name(nickname: String) -> void:
 	player_name = nickname.strip_edges().left(18)
 	if player_name.is_empty():
 		player_name = "Player"
-	server_address = address.strip_edges().left(255)
-	if server_address.is_empty():
-		server_address = "127.0.0.1"
 	_name_edit.text = player_name
-	_address_edit.text = server_address
 	_changed()
 
 
@@ -209,12 +205,10 @@ func save_settings() -> void:
 	_save_timer.stop()
 	if player_name.is_empty():
 		player_name = "Player"
-	if server_address.is_empty():
-		server_address = "127.0.0.1"
 	var config := ConfigFile.new()
 	for key: String in NUMERIC_SETTINGS:
 		config.set_value("settings", key, get(key))
-	for key: String in ["reduced_motion", "reduced_flashes", "toggle_sprint", "player_name", "server_address"]:
+	for key: String in ["reduced_motion", "reduced_flashes", "toggle_sprint", "player_name"]:
 		config.set_value("settings", key, get(key))
 	for action: String in _default_bindings:
 		var events: Array = []
@@ -242,10 +236,9 @@ func _load_settings() -> void:
 		var value: Variant = config.get_value("settings", key, false)
 		if value is bool:
 			set(key, value)
-	for key: String in ["player_name", "server_address"]:
-		var value: Variant = config.get_value("settings", key, get(key))
-		if value is String and not value.strip_edges().is_empty():
-			set(key, value.strip_edges().left(18 if key == "player_name" else 255))
+	var nickname: Variant = config.get_value("settings", "player_name", player_name)
+	if nickname is String and not nickname.strip_edges().is_empty():
+		player_name = nickname.strip_edges().left(18)
 	for action: String in _default_bindings:
 		var fields: Variant = config.get_value("bindings", action, [])
 		if not fields is Array or fields.is_empty() or fields.size() > 32:
@@ -406,21 +399,20 @@ func _build_ui() -> void:
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content.add_theme_constant_override("separation", 14)
 	scroll.add_child(content)
-	var title := _label(content, "PERSONNEL SERVICES", 26)
-	title.add_theme_color_override("font_color", ORANGE)
-	_label(content, "Local preferences / session controls", 16)
 	_home = VBoxContainer.new()
 	_home.add_theme_constant_override("separation", 12)
 	content.add_child(_home)
+	_label(_home, "Game menu", 28)
 	_resume = _button(_home, "BACK TO LOBBY", close_menu)
 	_button(_home, "SETTINGS", _show_settings.bind(true))
 	_leave = _button(_home, "LEAVE SESSION", _request_leave)
 	_leave.hide()
 	_button(_home, "QUIT TO DESKTOP", _quit)
-	_label(_home, "The office keeps running while this menu is open.\nLeaving as host disconnects everyone.", 16)
+	_label(_home, "The office keeps running while this menu is open.", 16)
 	_settings = VBoxContainer.new()
 	_settings.add_theme_constant_override("separation", 10)
 	content.add_child(_settings)
+	_label(_settings, "Settings", 28)
 	_slider("Mouse sensitivity", "mouse_sensitivity", 0.0001)
 	_slider("Field of view", "fov", 1.0)
 	_slider("Master volume", "master_volume", 0.01)
@@ -436,15 +428,10 @@ func _build_ui() -> void:
 			set(key, value)
 			_changed()
 		)
-	_label(_settings, "Connection defaults (used on your next join)", 16)
+	_label(_settings, "Employee details", 16)
 	_name_edit = _text_field("Player name", player_name, 18)
-	_address_edit = _text_field("Server address", server_address, 255)
 	_name_edit.text_changed.connect(func(_value: String) -> void:
 		player_name = _name_edit.text.strip_edges()
-		_changed()
-	)
-	_address_edit.text_changed.connect(func(_value: String) -> void:
-		server_address = _address_edit.text.strip_edges()
 		_changed()
 	)
 	if not _default_bindings.is_empty():
@@ -479,6 +466,8 @@ func _build_ui() -> void:
 func _slider(caption: String, key: String, step: float) -> void:
 	var value_label := _label(_settings, "", 16)
 	var slider := HSlider.new()
+	if not _first_setting:
+		_first_setting = slider
 	var bounds: Array = NUMERIC_SETTINGS[key]
 	slider.min_value = float(bounds[0])
 	slider.max_value = float(bounds[1])
@@ -530,7 +519,7 @@ func _show_settings(enabled: bool) -> void:
 	_home.visible = not enabled
 	_settings.visible = enabled
 	if enabled:
-		(_settings.get_child(1) as Control).grab_focus()
+		_first_setting.grab_focus()
 	else:
 		_resume.grab_focus()
 

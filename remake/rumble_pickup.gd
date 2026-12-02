@@ -2,8 +2,6 @@ class_name RumblePickup
 extends RigidBody3D
 
 const Catalog = preload("res://remake/weapon_catalog.gd")
-const HOLD_MAX_FORCE := 2400.0
-const HOLD_MAX_TORQUE := 650.0
 
 var pickup_id: int = 0
 var kind: String = "chair"
@@ -14,17 +12,28 @@ var ammo: int:
 		return remaining_parts.size()
 var available: bool = true:
 	set(value):
+		if available == value:
+			return
 		available = value
 		if is_node_ready():
 			_apply_availability()
 var dynamic_drop: bool = false
 var support_id: int = -1
 var home_position := Vector3.ZERO
-var holder_id: int = 0
+var holder_id: int = 0:
+	set(value):
+		if holder_id != value:
+			holder_id = value
+			local_grip = false
+			if is_node_ready():
+				_update_collision_filters()
+				_apply_highlight()
 var simulation_enabled: bool = true:
 	set(value):
-		simulation_enabled = value
 		_simulation_explicit = true
+		if simulation_enabled == value:
+			return
+		simulation_enabled = value
 		if is_node_ready():
 			_apply_availability()
 
@@ -36,6 +45,13 @@ var _bodies: Dictionary = {}
 var _joints: Dictionary = {}
 var _exclusions: Array[RID] = []
 var _target: Dictionary = {}
+var local_grip := false:
+	set(value):
+		if local_grip != value:
+			local_grip = value
+			physics_interpolation_mode = PHYSICS_INTERPOLATION_MODE_OFF if value else PHYSICS_INTERPOLATION_MODE_INHERIT
+			reset_physics_interpolation()
+var _replica_settled := false
 var _highlighted := false
 var _selection_material: StandardMaterial3D
 var _highlighted_component := ""
@@ -97,6 +113,8 @@ func _refresh_geometry() -> void:
 		joint.free()
 	_joints.clear()
 	for body: RigidBody3D in _bodies.values():
+		_set_holder_exceptions(body, false)
+		remove_collision_exception_with(body)
 		body.free()
 	_bodies.clear()
 	for shape in _shapes:
@@ -137,8 +155,7 @@ func _refresh_geometry() -> void:
 			_set_mass(body, PackedStringArray([id]), factor)
 			body.add_collision_exception_with(self)
 			add_collision_exception_with(body)
-			for rid in _exclusions:
-				PhysicsServer3D.body_add_collision_exception(body.get_rid(), rid)
+			_set_holder_exceptions(body, true)
 			_bodies[id] = body
 			parent = body
 		parent.add_child(Catalog.make_component_model(kind, id, false))
@@ -190,22 +207,38 @@ func set_available(value: bool) -> void:
 func _apply_availability() -> void:
 	var usable := available and not remaining_parts.is_empty()
 	visible = usable
-	freeze = not usable or not simulation_enabled
-	collision_layer = 4 if usable else 0
-	collision_mask = 15 if usable else 0
+	freeze = not usable or not simulation_enabled or holder_id != 0
+	_update_collision_filters()
 	for shape in _shapes:
 		shape.disabled = not usable
 	for body: RigidBody3D in _bodies.values():
 		body.visible = usable
 		body.freeze = freeze
-		body.collision_layer = collision_layer
-		body.collision_mask = collision_mask
 	if not usable:
 		end_hold()
 		_highlighted = false
 		linear_velocity = Vector3.ZERO
 		angular_velocity = Vector3.ZERO
 	_apply_highlight()
+
+
+func _update_collision_filters() -> void:
+	var solid := available and not remaining_parts.is_empty() and holder_id == 0
+	collision_layer = 4 if solid else 0
+	collision_mask = 15 if solid else 0
+	for body: RigidBody3D in _bodies.values():
+		body.collision_layer = collision_layer
+		body.collision_mask = collision_mask
+
+
+func _set_holder_exceptions(body: RigidBody3D, enabled: bool) -> void:
+	for limb in _exclusions:
+		if enabled:
+			PhysicsServer3D.body_add_collision_exception(body.get_rid(), limb)
+			PhysicsServer3D.body_add_collision_exception(limb, body.get_rid())
+		else:
+			PhysicsServer3D.body_remove_collision_exception(body.get_rid(), limb)
+			PhysicsServer3D.body_remove_collision_exception(limb, body.get_rid())
 
 
 func begin_hold(new_holder_id: int, exclusions: Array[RID]) -> void:
@@ -215,44 +248,52 @@ func begin_hold(new_holder_id: int, exclusions: Array[RID]) -> void:
 	holder_id = new_holder_id
 	_exclusions = exclusions.duplicate()
 	for body: RigidBody3D in [self] + _bodies.values():
-		for rid in _exclusions:
-			PhysicsServer3D.body_add_collision_exception(body.get_rid(), rid)
+		_set_holder_exceptions(body, true)
 		body.sleeping = false
+		body.linear_velocity = Vector3.ZERO
+		body.angular_velocity = Vector3.ZERO
 	_apply_availability()
 
 
 func end_hold() -> void:
 	for body: RigidBody3D in [self] + _bodies.values():
-		for rid in _exclusions:
-			if rid.is_valid():
-				PhysicsServer3D.body_remove_collision_exception(body.get_rid(), rid)
+		_set_holder_exceptions(body, false)
 	_exclusions.clear()
+	var released := holder_id != 0
 	holder_id = 0
+	if released and available and not remaining_parts.is_empty() and simulation_enabled:
+		for body: RigidBody3D in [self] + _bodies.values():
+			body.freeze = false
+			body.sleeping = false
 	set_component_highlight("", false)
 
 
-func drive_hold(target: Transform3D, delta: float) -> Vector3:
-	if not simulation_enabled or freeze or holder_id == 0 or delta <= 0.0:
-		return Vector3.ZERO
-	sleeping = false
-	var error := (target * center_of_mass - global_transform * center_of_mass).limit_length(4.0)
-	var gravity := Vector3.DOWN * float(ProjectSettings.get_setting("physics/3d/default_gravity", 9.8))
-	var state := PhysicsServer3D.body_get_direct_state(get_rid())
-	if state != null:
-		gravity = state.total_gravity
-	var assembly_mass := mass
+func collision_rids() -> Array[RID]:
+	var result: Array[RID] = [get_rid()]
 	for body: RigidBody3D in _bodies.values():
-		assembly_mass += body.mass
-	var force := (assembly_mass * (error * 42.0 - linear_velocity * 13.0 - gravity)).limit_length(HOLD_MAX_FORCE)
-	apply_central_force(force)
-	var rotation_error := (target.basis.orthonormalized() * global_basis.orthonormalized().inverse()).get_rotation_quaternion()
-	if rotation_error.w < 0.0:
-		rotation_error = -rotation_error
-	var angular_acceleration := (rotation_error.get_axis() * rotation_error.get_angle() * 35.0 - angular_velocity * 12.0).limit_length(100.0)
-	var inverse_inertia := get_inverse_inertia_tensor()
-	if absf(inverse_inertia.determinant()) > 0.000001:
-		apply_torque((inverse_inertia.inverse() * angular_acceleration).limit_length(HOLD_MAX_TORQUE))
-	return force
+		result.append(body.get_rid())
+	return result
+
+
+func grip_pose(anchor: Vector3, yaw: float, pitch: float) -> Transform3D:
+	var bounds := Catalog.assembly_bounds(kind, remaining_parts)
+	var facing := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, clampf(pitch, -0.6, 0.6))
+	var basis := facing * Basis(Vector3.UP, PI - 0.3)
+	var reach := clampf(bounds.size.z * 0.5 + 0.9, 1.0, 1.9)
+	var center := anchor - facing.z * reach + facing.x * 0.3
+	return Transform3D(basis, center - basis * bounds.get_center())
+
+
+func drive_hold(target: Transform3D) -> void:
+	if holder_id == 0 or not freeze or not available:
+		return
+	var start := global_transform
+	if start.is_equal_approx(target):
+		return
+	var change := target * start.affine_inverse()
+	for body: RigidBody3D in _bodies.values():
+		body.global_transform = change * body.global_transform
+	global_transform = target
 
 
 func reset_home(pose: Transform3D, full_parts: PackedStringArray) -> void:
@@ -298,8 +339,8 @@ func _write_state(body: RigidBody3D, state: Dictionary) -> void:
 func apply_physics(state: Dictionary, snap: bool = false) -> void:
 	if simulation_enabled:
 		return
-	_target = state.duplicate(true)
-	_apply_availability()
+	_target = state
+	_replica_settled = false
 	if snap:
 		_write_state(self, state)
 		for id in _bodies:
@@ -334,9 +375,10 @@ func _physics_process(delta: float) -> void:
 			sleeping = false
 			for body: RigidBody3D in _bodies.values():
 				body.sleeping = false
-	if simulation_enabled or _target.is_empty():
+	if simulation_enabled or _target.is_empty() or local_grip or _replica_settled:
 		return
 	var weight := 1.0 - exp(-18.0 * delta)
+	_replica_settled = global_transform.is_equal_approx(_target.t)
 	global_transform = global_transform.interpolate_with(_target.get("t", global_transform), weight)
 	linear_velocity = _target.get("v", Vector3.ZERO)
 	angular_velocity = _target.get("w", Vector3.ZERO)
@@ -344,6 +386,7 @@ func _physics_process(delta: float) -> void:
 	for id in _bodies:
 		var body: RigidBody3D = _bodies[id]
 		var state: Dictionary = _target.get("joints", {}).get(id, {})
+		_replica_settled = _replica_settled and body.global_transform.is_equal_approx(state.get("t", global_transform))
 		body.global_transform = body.global_transform.interpolate_with(state.get("t", global_transform), weight)
 		body.linear_velocity = state.get("v", Vector3.ZERO)
 		body.angular_velocity = state.get("w", Vector3.ZERO)
@@ -397,7 +440,10 @@ func set_highlight(active: bool) -> void:
 
 
 func set_component_highlight(id: String, charging: bool) -> void:
-	_highlighted_component = id if id in remaining_parts else ""
+	var component := id if id in remaining_parts else ""
+	if _highlighted_component == component and _component_charging == charging:
+		return
+	_highlighted_component = component
 	_component_charging = charging
 	_apply_highlight()
 

@@ -4,29 +4,26 @@ extends CanvasLayer
 ## HUD units: health 0..100, time in seconds, charge elapsed / 0.9; ready at 1.
 ## ammo is the remaining part count; next_part is a human-readable component title.
 
-signal play_requested(bot_count: int)
-signal host_requested(bot_count: int)
-signal join_requested(address: String)
+signal join_requested
 signal leave_requested
-signal restart_requested
 signal settings_requested
 
-const PAPER := Color("f4ecd9")
-const INK := Color("173c43")
-const MUTED := Color("53696a")
-const ORANGE := Color("bb431d")
-const RULE := Color("c9c3af")
-const MAP_INK := Color("173c43")
-const MAP_PAPER := Color("f4ecd9")
+const PAPER := Color("ece7d8")
+const INK := Color("37332f")
+const MUTED := Color("605e53")
+const ORANGE := Color("763f48")
+const RULE := Color("b4ac98")
+const MAP_INK := Color("37332f")
+const MAP_PAPER := Color("ece7d8")
 
 var name_input: LineEdit
-var address_input: LineEdit
-var bot_selector: SpinBox
 
 var _root: Control
 var _lobby: Control
 var _lobby_sheet: PanelContainer
-var _title: Label
+var _title: TextureRect
+var _title_back: ColorRect
+var _diagram := preload("res://remake/part_diagram.gd").new()
 var _lobby_message: Label
 var _lobby_controls: Label
 var _hud_controls: Label
@@ -36,7 +33,6 @@ var _heavy_cue: Label
 var _attack_binding := "LMB"
 var _connect_buttons: Array[Button] = []
 var _cancel: Button
-var _connecting := false
 var _hud: Control
 var _clock: Label
 var _score: Label
@@ -59,7 +55,6 @@ var _feed: VBoxContainer
 var _notices: Array[Dictionary] = []
 var _results: PanelContainer
 var _results_title: Label
-var _restart: Button
 var _countdown: Label
 var _awards: Label
 var _results_rows: VBoxContainer
@@ -339,7 +334,7 @@ func _button(parent: Node, text: String, action: Callable, primary: bool = false
 	button.pressed.connect(action)
 	if primary:
 		button.add_theme_stylebox_override("normal", _style(ORANGE, ORANGE))
-		button.add_theme_stylebox_override("hover", _style(Color("9d3516"), INK))
+		button.add_theme_stylebox_override("hover", _style(Color("61353d"), INK))
 		button.add_theme_stylebox_override("pressed", _style(INK, INK))
 		for state: String in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
 			button.add_theme_color_override(state, PAPER)
@@ -383,93 +378,58 @@ func _screen() -> Control:
 
 func _build_lobby() -> void:
 	_lobby = _screen()
-	var gradient := Gradient.new()
-	gradient.set_color(0, Color(PAPER, 0.98))
-	gradient.set_color(1, Color(PAPER, 0.0))
-	gradient.add_point(0.44, Color(PAPER, 0.93))
-	var texture := GradientTexture2D.new()
-	texture.gradient = gradient
-	texture.fill_from = Vector2.ZERO
-	texture.fill_to = Vector2.RIGHT
-	var shade := TextureRect.new()
-	shade.texture = texture
-	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_lobby.add_child(shade)
-	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_title_back = ColorRect.new()
+	_title_back.color = Color("302628")
+	_title_back.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_lobby.add_child(_title_back)
 	_lobby_sheet = _panel(_lobby)
-	_lobby_sheet.add_theme_stylebox_override("panel", _style(Color(PAPER, 0.95), RULE, 0))
+	_lobby_sheet.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
 	var column := _box(_lobby_sheet)
-	column.add_theme_constant_override("separation", 9)
-	var eyebrow := _box(column, true)
-	var badge := _label(eyebrow, "OFFICE RUMBLE", 16, ORANGE)
-	badge.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_label(eyebrow, "FORM 01 / CLOCK IN", 11, MUTED)
-	_title = _label(column, "HOSTILE /\nWORK ENVIRONMENT", 48)
-	_title.add_theme_constant_override("line_spacing", -9)
-	_wrap(_label(column, "PHYSICAL OFFICE / Make a scene.", 20))
-	var rule := HSeparator.new()
-	rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	column.add_child(rule)
-	_label(column, "01  /  EMPLOYEE DETAILS", 12, ORANGE)
+	column.add_theme_constant_override("separation", 10)
+	_title = TextureRect.new()
+	_title.texture = preload("res://assets/office/title.svg")
+	_title.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_title.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_title.accessibility_name = "Hostile Work Environment"
+	_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	column.add_child(_title)
+	var gap := Control.new()
+	gap.custom_minimum_size.y = 20
+	column.add_child(gap)
+	_connect_buttons.append(_button(column, "Join game", func() -> void: join_requested.emit(), true))
+	_connect_buttons.append(_button(column, "Settings", func() -> void: settings_requested.emit()))
 	var identity := _box(column, true)
-	var name_column := _box(identity)
-	name_column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_label(name_column, "NAME", 11, MUTED)
+	_label(identity, "Playing as", 14, PAPER)
 	name_input = LineEdit.new()
 	name_input.placeholder_text = "Your name"
 	name_input.text = "Player"
 	name_input.max_length = 18
 	name_input.custom_minimum_size.y = 38
 	name_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	name_column.add_child(name_input)
-	var bots := _box(identity)
-	_label(bots, "BOT COLLEAGUES", 11, MUTED)
-	bot_selector = SpinBox.new()
-	bot_selector.min_value = 1
-	bot_selector.max_value = 7
-	bot_selector.step = 1
-	bot_selector.value = 5
-	bot_selector.custom_minimum_size = Vector2(142, 38)
-	bots.add_child(bot_selector)
-	var actions := _box(column, true)
-	_connect_buttons.append(_button(actions, "SOLO  /  CLOCK IN", func() -> void: play_requested.emit(int(bot_selector.value)), true))
-	_connect_buttons.append(_button(actions, "HOST", func() -> void: host_requested.emit(int(bot_selector.value))))
-	_label(column, "02  /  JOIN AN EXISTING DISPUTE", 12, ORANGE)
-	var connection := _box(column, true)
-	address_input = LineEdit.new()
-	address_input.placeholder_text = "Server address"
-	address_input.text = "127.0.0.1"
-	address_input.max_length = 255
-	address_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	connection.add_child(address_input)
-	_connect_buttons.append(_button(connection, "JOIN", _join))
-	_connect_buttons.back().size_flags_horizontal = Control.SIZE_FILL
-	_connect_buttons.back().custom_minimum_size.x = 84
-	address_input.text_submitted.connect(func(_text: String) -> void: _join())
-	var footer := _box(column, true)
-	_connect_buttons.append(_button(footer, "SETTINGS", func() -> void: settings_requested.emit()))
-	_cancel = _button(footer, "CANCEL CONNECTION", func() -> void: leave_requested.emit())
+	name_input.accessibility_name = "Player name"
+	var field := _style(Color("413639"), Color("625457"))
+	name_input.add_theme_stylebox_override("normal", field)
+	name_input.add_theme_stylebox_override("read_only", field)
+	name_input.add_theme_color_override("font_color", PAPER)
+	name_input.add_theme_color_override("font_uneditable_color", Color("b9aaa9"))
+	identity.add_child(name_input)
+	_cancel = _button(column, "Cancel connection", func() -> void: leave_requested.emit())
+	var idle := _style(Color.TRANSPARENT, INK, 0)
+	var selected := _style(Color("48373a"), Color("e3a482"), 0)
+	selected.border_width_left = 3
+	for button: Button in _connect_buttons + [_cancel]:
+		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		button.add_theme_font_size_override("font_size", 24)
+		for state in ["normal", "disabled"]:
+			button.add_theme_stylebox_override(state, idle)
+		for state in ["hover", "focus", "pressed"]:
+			button.add_theme_stylebox_override(state, selected)
+		for state in ["font_color", "font_hover_color", "font_focus_color", "font_pressed_color"]:
+			button.add_theme_color_override(state, PAPER)
+		button.add_theme_color_override("font_disabled_color", Color("b9aaa9"))
 	_cancel.hide()
-	_lobby_message = _wrap(_label(column, "", 13, ORANGE))
-	_lobby_message.custom_minimum_size.y = 34
+	_lobby_message = _wrap(_label(column, "", 14, PAPER))
 	_lobby_message.max_lines_visible = 2
-	_wrap(_label(column, "EVERY PIECE COUNTS", 11, ORANGE))
-	_lobby_controls = _wrap(_label(column, "", 12, MUTED))
-	var settings := ConfigFile.new()
-	if settings.load("user://session_settings.cfg") == OK:
-		name_input.text = str(settings.get_value("settings", "player_name", "Player")).left(18)
-		address_input.text = str(settings.get_value("settings", "server_address", "127.0.0.1")).left(255)
-
-
-func _join() -> void:
-	if _connecting:
-		return
-	var address := address_input.text.strip_edges()
-	if address.is_empty():
-		_lobby_message.text = "Enter a server address before joining."
-		address_input.grab_focus()
-		return
-	join_requested.emit(address)
 
 
 func _binding(action: String, fallback: String) -> String:
@@ -510,10 +470,10 @@ func _refresh_bindings() -> void:
 	var grab := _binding("interact", "E")
 	var standings := _binding("scoreboard", "TAB")
 	var movement := "/".join([_binding("move_forward", "W"), _binding("move_left", "A"), _binding("move_back", "S"), _binding("move_right", "D")])
-	_lobby_controls.text = "Toilets: lids, seats. Furniture: legs, drawers.\nTAP %s / one part   HOLD .9s / same part, harder\n%s timed counter   /   %s killstreak or shove   /   %s BRACE: stronger, slower\n%s grabs / drops physical bodies, including resting debris.\n%s move   /   %s jump   /   %s standings" % [_attack_binding, counter, shove, slide, grab, movement, _binding("jump", "SPACE"), standings]
-	_hud_controls.text = "%s TIMED COUNTER   /   %s KILLSTREAK / SHOVE   /   %s BRACE: STRONGER, SLOWER\n%s GRAB / DROP BODY OR RESTING DEBRIS   /   %s STANDINGS   /   %s MENU" % [counter, shove, slide, grab, standings, _binding("ui_cancel", "ESC")]
+	_lobby_controls.text = "%s move     %s jump     %s killstreak / shove" % [movement, _binding("jump", "SPACE"), shove]
+	_hud_controls.text = "%s GRAB / DROP     %s TIMED COUNTER     %s KILLSTREAK / SHOVE     %s BRACE     %s STANDINGS" % [grab, counter, shove, slide, standings]
 	_board_controls.text = "%s / BACK TO WORK" % standings
-	_counter.text = "%s / COUNTER READY" % counter
+	_counter.text = "%s  Counter" % counter
 	_weapon_hint.text = "TAP %s / ONE PART\nHOLD .9s / SAME PART, HARDER" % _attack_binding
 
 
@@ -530,13 +490,14 @@ func _bar(parent: Node, maximum: float) -> ProgressBar:
 func _build_hud() -> void:
 	_hud = _screen()
 	var top := _panel(_hud)
-	_place(top, Vector2(0.5, 0), Vector2(0.5, 0), Vector4(-160, 20, 160, 96))
+	top.add_theme_stylebox_override("panel", _style(Color("302628df"), INK, 0))
+	_place(top, Vector2(0.5, 0), Vector2(0.5, 0), Vector4(-80, 12, 80, 12))
 	var top_column := _box(top)
 	var numbers := _box(top_column, true)
-	_clock = _label(numbers, "03:00", 30)
+	_clock = _label(numbers, "03:00", 22, PAPER)
 	_clock.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_score = _label(numbers, "0 PTS", 30, ORANGE)
-	_phase = _label(top_column, "ON THE CLOCK", 11, MUTED)
+	_score = _label(numbers, "0 PTS", 14, Color("e3a482"))
+	_phase = _label(top_column, "", 11, PAPER)
 	_phase.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_room = _label(_hud, "", 14, PAPER)
 	_room.add_theme_color_override("font_shadow_color", INK)
@@ -545,36 +506,38 @@ func _build_hud() -> void:
 	_place(_room, Vector2.ZERO, Vector2.ZERO, Vector4(24, 24, 220, 64))
 	_room.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	var personnel := _panel(_hud)
-	_place(personnel, Vector2(0, 1), Vector2(0, 1), Vector4(24, -190, 264, -58))
+	personnel.add_theme_stylebox_override("panel", _style(Color("302628df"), INK, 0))
+	_place(personnel, Vector2(0, 1), Vector2(0, 1), Vector4(22, -106, 198, -20))
 	var personnel_column := _box(personnel)
-	_label(personnel_column, "PERSONNEL / VITALS", 11, MUTED)
 	var health_row := _box(personnel_column, true)
-	_health = _label(health_row, "100", 32)
-	var hp := _label(health_row, "HP", 13, MUTED)
+	_health = _label(health_row, "100", 28, PAPER)
+	var hp := _label(health_row, "HP", 13, PAPER)
 	hp.size_flags_vertical = Control.SIZE_SHRINK_END
-	_status = _label(health_row, "ACTIVE", 12, ORANGE)
+	_status = _label(health_row, "", 12, Color("e3a482"))
 	_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_health_bar = _bar(personnel_column, 100)
-	_counter = _label(personnel_column, "", 11, ORANGE)
+	_counter = _label(personnel_column, "", 11, PAPER)
 	_counter.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	var equipment := _panel(_hud)
-	_place(equipment, Vector2(1, 1), Vector2(1, 1), Vector4(-302, -190, -24, -58))
+	_place(equipment, Vector2(1, 1), Vector2(1, 1), Vector4(-262, -120, -22, -20))
 	var equipment_column := _box(equipment)
 	equipment_column.add_theme_constant_override("separation", 4)
-	_label(equipment_column, "COMPANY PROPERTY / EQUIPPED", 11, MUTED)
-	_weapon = _label(equipment_column, "BARE HANDS", 22)
+	var held_row := _box(equipment_column, true)
+	_diagram.custom_minimum_size = Vector2(66, 50)
+	_diagram.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	held_row.add_child(_diagram)
+	_weapon = _label(held_row, "Bare hands", 16, PAPER)
+	equipment.add_theme_stylebox_override("panel", _style(Color("302628ed"), INK, 0))
 	_weapon.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_weapon.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	var parts_row := _box(equipment_column, true)
 	parts_row.add_theme_constant_override("separation", 4)
-	_next_part = _label(parts_row, "NEXT: --", 14)
+	_next_part = _label(parts_row, "", 14, PAPER)
 	_next_part.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_next_part.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_ammo = _label(parts_row, "/ 0 PARTS", 14, MUTED)
+	_ammo = _label(parts_row, "", 14, Color("e3a482"))
 	_charge = _bar(equipment_column, 1)
-	_weapon_hint = _wrap(_label(equipment_column, "", 11, MUTED))
-	_weapon_hint.max_lines_visible = 2
 	_heavy_cue = _label(_hud, "READY: POWER THROW\nRELEASE ONE PART", 14, PAPER)
 	_heavy_cue.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_heavy_cue.add_theme_color_override("font_outline_color", INK)
@@ -601,17 +564,11 @@ func _build_hud() -> void:
 	_killstreak_bar.name = "KillstreakBar"
 	_hud.add_child(_killstreak_bar)
 	_place(_killstreak_bar, Vector2(1, 1), Vector2(1, 1), Vector4(-302, -252, -24, -196))
-	_hud_controls = _wrap(_label(_hud, "", 12, PAPER))
-	_hud_controls.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_hud_controls.add_theme_color_override("font_outline_color", INK)
-	_hud_controls.add_theme_constant_override("outline_size", 4)
-	_place(_hud_controls, Vector2(0, 1), Vector2(1, 1), Vector4(16, -46, -16, -6))
 
 
 func _build_reports() -> void:
 	_results = _panel(_root)
 	var column := _box(_results)
-	_label(column, "HUMAN RESOURCES / INCIDENT REPORT", 12, ORANGE)
 	_results_title = _label(column, "PERFORMANCE REVIEW", 30)
 	_results_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_results_rows = _table(column)
@@ -619,17 +576,15 @@ func _build_reports() -> void:
 	_awards.custom_minimum_size.y = 42
 	_countdown = _label(column, "", 13, MUTED)
 	var actions := _box(column, true)
-	_restart = _button(actions, "RESTART", func() -> void:
-		if bool(get_meta("is_host", true)):
-			restart_requested.emit()
-	, true)
 	_button(actions, "LEAVE", func() -> void: leave_requested.emit())
 	_button(actions, "SETTINGS", func() -> void: settings_requested.emit())
 	_scoreboard = _panel(_root)
 	var board := _box(_scoreboard)
-	_label(board, "LIVE / PERFORMANCE LEDGER", 26)
-	_label(board, "EMPLOYEE STANDINGS", 12, ORANGE)
+	_label(board, "Standings", 26)
 	_scoreboard_rows = _table(board)
+	_lobby_controls = _wrap(_label(board, "", 12, MUTED))
+	_hud_controls = _wrap(_label(board, "", 12, MUTED))
+	_weapon_hint = _wrap(_label(board, "", 12, MUTED))
 	_board_controls = _label(board, "", 11, MUTED)
 
 
@@ -693,10 +648,11 @@ func _fill_rows(rows: VBoxContainer, entries: Array[Dictionary]) -> void:
 func _resize() -> void:
 	var viewport_size := _root.size
 	var compact := viewport_size.x < 1000 or viewport_size.y < 680
-	var width := minf(580.0 if not compact else 490.0, viewport_size.x - 32.0)
-	_title.add_theme_font_size_override("font_size", 42 if compact else 50)
-	_lobby_sheet.get_child(0).add_theme_constant_override("separation", 4 if compact else 9)
-	_place(_lobby_sheet, Vector2.ZERO, Vector2.ZERO, Vector4(20 if compact else 40, 16 if compact else 36, width + (20 if compact else 40), 16 if compact else 36))
+	var width := minf(viewport_size.x, clampf(viewport_size.x * 0.38, 310, 590))
+	var inset := 22.0 if compact else 38.0
+	_place(_title_back, Vector2.ZERO, Vector2(0,1), Vector4(0,0,width,0))
+	_title.custom_minimum_size.y = (width-2*inset)*0.32
+	_place(_lobby_sheet, Vector2(0,0.5), Vector2(0,0.5), Vector4(inset,-(width*0.16+87),width-inset,0))
 	var report_width := minf(700, viewport_size.x - 48)
 	var report_height := minf(510, viewport_size.y - 48)
 	for report: PanelContainer in [_results, _scoreboard]:
@@ -725,17 +681,17 @@ func show_lobby(message: String = "") -> void:
 	_crosshair.clear()
 	set_connecting(false)
 	_lobby_message.text = message
+	_lobby_message.visible = not message.is_empty()
+	_connect_buttons[0].grab_focus.call_deferred()
 
 
 func set_connecting(connecting: bool) -> void:
-	_connecting = connecting
 	for button: Button in _connect_buttons:
 		button.disabled = connecting
 	name_input.editable = not connecting
-	address_input.editable = not connecting
-	bot_selector.editable = not connecting
 	_cancel.visible = connecting
-	_lobby_message.text = "Connecting. Your desk is being assigned..." if connecting else ""
+	_lobby_message.text = "Connecting…" if connecting else ""
+	_lobby_message.visible = connecting
 	if connecting and _lobby.is_visible_in_tree():
 		_cancel.grab_focus()
 
@@ -765,16 +721,21 @@ func update_hud(state: Dictionary) -> void:
 	_clock.text = "%02d:%02d" % [seconds / 60, seconds % 60]
 	_score.text = "%s PTS" % str(state.get("score", 0))
 	_phase.text = str(state.get("phase", "ON THE CLOCK")).to_upper()
+	_phase.visible = _phase.text not in ["RUNNING", "ON THE CLOCK"]
 	_room.text = str(state.get("room", "OFFICE FLOOR")).to_upper()
 	_health.text = str(health)
 	_health_bar.value = health
 	_status.text = "OFFLINE" if not alive else ("PROTECTED" if protected else ("CRITICAL" if health <= 25 else ("BRACED" if bool(state.get("brace", false)) else "ACTIVE")))
-	_weapon.text = str(state.get("weapon", "BARE HANDS")).to_upper()
+	_status.visible = _status.text != "ACTIVE"
+	_diagram.update_parts(state.get("kind", ""), state.get("parts", PackedStringArray()))
+	_diagram.visible = not _diagram.kind.is_empty()
+	_weapon.text = str(state.get("weapon", "Bare hands")).capitalize()
 	var parts := maxi(0, int(state.get("ammo", 0)))
 	var next_part := str(state.get("next_part", "")).strip_edges()
-	_next_part.text = "NEXT: " + (next_part.to_upper() if parts > 0 and not next_part.is_empty() else "--")
-	_ammo.text = "/ %d %s" % [parts, "PART" if parts == 1 else "PARTS"]
+	_next_part.text = "Next: " + next_part if parts > 0 else ""
+	_ammo.text = "%d left" % parts if parts > 0 else ""
 	_charge.value = charge
+	_charge.visible = charge > 0.0
 	_crosshair.set_charge(charge)
 	_crosshair.visible = alive
 	var status: Array[String] = []
@@ -799,6 +760,17 @@ func update_hud(state: Dictionary) -> void:
 	_counter.visible = alive and not status.is_empty()
 	_heavy_cue.visible = alive and charge >= 1.0
 	_weapon_hint.text = "READY: POWER THROW\nRELEASE ONE PART" if charge >= 1.0 else "TAP %s / ONE PART\nHOLD .9s / SAME PART, HARDER" % _attack_binding
+	var pilot_status := str(state.get("pilot_status", ""))
+	if state.get("phase") == "setup":
+		_weapon_hint.text = "Grab an object when the doors open."
+	if not pilot_status.is_empty():
+		_weapon.text = "Gunship"
+		_next_part.text = pilot_status
+		_weapon_hint.text = "MOVE TO FLY / LOOK TO AIM"
+		_counter.hide()
+		var reload := clampf(float(state.get("missile_reload", 0.0)), 0.0, 1.0)
+		_charge.value = 1.0 - reload
+		_charge.visible = reload > 0.0
 	_prompt.text = str(state.get("prompt", ""))
 	_prompt.visible = not _prompt.text.is_empty()
 	_event.text = str(state.get("event", ""))
@@ -815,16 +787,26 @@ func update_minimap(arena: RumbleArena, position: Vector3, yaw: float, enemy_pin
 	_minimap.update_map(arena.minimap_obstacles(floor_y), floor_y, local_position, yaw, enemy_pings)
 
 
+func place_prompt(point: Vector2) -> void:
+	var w := minf(280, _root.size.x-32)
+	var x := clampf(point.x-w*0.5, 16, _root.size.x-w-16)
+	var y := clampf(point.y+16, 84, _root.size.y-160)
+	_place(_prompt, Vector2.ZERO, Vector2.ZERO, Vector4(x,y,x+w,y+46))
+
+
 func show_results(entries: Array, headline: String, countdown: float) -> void:
 	_lobby.hide()
 	_hud.hide()
 	_scoreboard.hide()
 	_feed.hide()
+	var entering := not _results.visible
 	_results.show()
+	if entering:
+		var actions := _results.find_children("*", "Button", true, false)
+		if not actions.is_empty():
+			actions.back().grab_focus()
 	_results_title.text = headline
-	_restart.disabled = not bool(get_meta("is_host", true))
-	_restart.text = "WAITING FOR HOST" if _restart.disabled else "RESTART"
-	_countdown.text = "NEXT SHIFT IN %ds" % maxi(0, ceili(countdown)) if countdown >= 0.0 else "SHIFT COMPLETE / AWAITING NEXT ROUND"
+	_countdown.text = "Next round in %ds" % maxi(0, ceili(countdown)) if countdown >= 0.0 else "Waiting for the next round"
 	var ordered := _ordered_entries(entries)
 	var signature := JSON.stringify(ordered)
 	if signature == _results_signature:

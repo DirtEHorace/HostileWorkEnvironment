@@ -66,7 +66,7 @@ func acquire(kind: String) -> Node3D:
 			await wait_real(0.15)
 			game.perform_action(1, "pickup", {"id": prop.pickup_id})
 			if game.held_bodies.get(1, -1) == prop.pickup_id:
-				check(prop.holder_id == 1 and not prop.freeze, "actual " + kind + " body held and simulated")
+				check(prop.holder_id == 1 and prop.freeze, "actual " + kind + " body fixed in grip")
 				await wait_real(3.0)
 				check(not actor._world_carry.visible and not actor._view_carry.visible, "no fake duplicate " + kind)
 				print("PHYSICS HOLD ", kind, " actor=", actor.global_position, " prop=", prop.global_position, " camera=", actor.camera.global_position)
@@ -87,7 +87,7 @@ func _run() -> void:
 	game = load("res://remake/Rumble.tscn").instantiate()
 	root.add_child(game)
 	current_scene = game
-	if not check(game.has_method("start_game"), "Rumble main compiles"):
+	if not check(game.has_method("join_game"), "Rumble main compiles"):
 		await finish()
 		return
 	game.set_process_input(false)
@@ -96,7 +96,7 @@ func _run() -> void:
 	if root.focus_exited.is_connected(game.menu._on_focus_lost):
 		root.focus_exited.disconnect(game.menu._on_focus_lost)
 	await capture("lobby")
-	game.start_game(2, true)
+	preload("res://tests/match_fixture.gd").stage(game)
 	game.menu.close_menu()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	for employee: Node in game.actors.values():
@@ -106,7 +106,7 @@ func _run() -> void:
 	await wait_real(3.0)
 	game.phase = "running"
 	game.remaining = 120.0
-	check(game.actors.size() == 3, "player plus two non-AI physical actors")
+	check(game.actors.size() == 5, "five physical actors")
 	for kind: String in ["chair", "toilet"]:
 		var prop := await acquire(kind)
 		if prop != null:

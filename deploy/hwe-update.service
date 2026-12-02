@@ -1,0 +1,12 @@
+[Unit]
+Description=Pull master and deploy the game server locally
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=hwe-deploy
+ExecStart=/usr/local/bin/hwe-update
+Nice=5
+CPUWeight=25
+TimeoutStartSec=45min

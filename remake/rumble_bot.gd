@@ -5,7 +5,7 @@ const Catalog = preload("res://remake/weapon_catalog.gd")
 const RumbleActor = preload("res://remake/rumble_actor.gd")
 const RumblePickup = preload("res://remake/rumble_pickup.gd")
 
-var skill: float = randf_range(0.55, 0.85)
+var skill: float = randf_range(0.45, 0.75)
 var _enemy_id: int = 0
 var _pickup_id: int = -1
 var _choose_at: float = 0.0
@@ -75,12 +75,23 @@ func think(delta: float, actor: RumbleActor, game: Node3D) -> Dictionary:
 			if score < best:
 				best = score
 				_enemy_id = enemy.actor_id
+		# Walking CRT bots are fair game too, unless they belong to this employee.
+		var minions: Dictionary = game.get("minions") if "minions" in game else {}
+		for minion: Node3D in minions.values():
+			if not is_instance_valid(minion) or int(minion.get("owner_id")) == actor.actor_id or float(minion.get("health")) <= 0.0:
+				continue
+			var score: float = feet.distance_to(minion.global_position)
+			if absf(feet.y - minion.global_position.y) > 1.8:
+				score += 8.0
+			if score < best:
+				best = score
+				_enemy_id = int(minion.get("actor_id"))
 		var old_pickup: int = _pickup_id
 		_pickup_id = -1
 		if not armed:
 			best = INF
 			for pickup: RumblePickup in game.pickups.values():
-				if not is_instance_valid(pickup) or not pickup.available or pickup.holder_id != 0 or pickup.remaining_parts.is_empty():
+				if not is_instance_valid(pickup) or not pickup.available or pickup.holder_id != 0 or pickup.remaining_parts.is_empty() or pickup.kind == "helicopter_key":
 					continue
 				if float(_unreachable.get(pickup.pickup_id, 0.0)) > now:
 					continue
@@ -92,11 +103,13 @@ func think(delta: float, actor: RumbleActor, game: Node3D) -> Dictionary:
 					_pickup_id = pickup.pickup_id
 		if old_pickup != _pickup_id:
 			_route.clear()
-	var enemy: RumbleActor = game.actors.get(_enemy_id)
+	# An actor or a walking CRT bot; both expose health, dead_until, protected_until and velocity.
+	var enemy = game.combatant(_enemy_id) if game.has_method("combatant") else game.actors.get(_enemy_id)
 	var pickup: RumblePickup = game.pickups.get(_pickup_id)
-	var has_enemy: bool = is_instance_valid(enemy) and enemy.health > 0.0 and enemy.dead_until <= now
+	var has_enemy: bool = is_instance_valid(enemy) and float(enemy.health) > 0.0 and float(enemy.dead_until) <= now
 	var has_pickup: bool = not armed and is_instance_valid(pickup) and pickup.available and pickup.holder_id == 0
-	var visible_enemy: bool = has_enemy and _visible(actor, eye, enemy.global_position + Vector3.UP)
+	var target_height: float = float(enemy.get("aim_height")) if has_enemy and "aim_height" in enemy else 1.05
+	var visible_enemy: bool = has_enemy and _visible(actor, eye, enemy.global_position + Vector3.UP * minf(target_height, 1.0))
 	if visible_enemy:
 		_last_sight_at = now
 	elif _charge_started >= 0.0 and now - _last_sight_at > 1.0:
@@ -113,7 +126,7 @@ func think(delta: float, actor: RumbleActor, game: Node3D) -> Dictionary:
 			# Tabletop origins and tall bounds must not select an upstairs graph node.
 			var local_goal: Vector3 = game.arena.to_local(goal)
 			var base_height: float = game.arena.to_local(pickup.global_position).y
-			local_goal.y = floorf((base_height + 0.1) / game.arena.SECOND_FLOOR_Y) * game.arena.SECOND_FLOOR_Y
+			local_goal.y = game.arena.GROUNDS_Y if base_height < -0.6 else floorf((base_height + 0.1) / game.arena.SECOND_FLOOR_Y) * game.arena.SECOND_FLOOR_Y
 			goal = game.arena.to_global(local_goal)
 	elif has_enemy:
 		goal = enemy.global_position
@@ -173,7 +186,7 @@ func think(delta: float, actor: RumbleActor, game: Node3D) -> Dictionary:
 			move = Vector3.ZERO
 	if not armed and now >= _pickup_at:
 		for nearby: RumblePickup in game.pickups.values():
-			if not is_instance_valid(nearby) or not nearby.available or nearby.holder_id != 0 or nearby.remaining_parts.is_empty():
+			if not is_instance_valid(nearby) or not nearby.available or nearby.holder_id != 0 or nearby.remaining_parts.is_empty() or nearby.kind == "helicopter_key":
 				continue
 			if float(_unreachable.get(nearby.pickup_id, 0.0)) > now:
 				continue
@@ -189,8 +202,8 @@ func think(delta: float, actor: RumbleActor, game: Node3D) -> Dictionary:
 				break
 		if actor.remaining_parts.is_empty() and now >= _pickup_at:
 			for id: int in game.projectiles:
-				var piece: RigidBody3D = game.projectiles[id] as RigidBody3D
-				if not is_instance_valid(piece) or bool(piece.get("armed")) or not piece.sleeping:
+				var piece: RumbleProjectile = game.projectiles[id]
+				if not is_instance_valid(piece) or piece.armed or not piece.sleeping or piece.kind == "helicopter_key":
 					continue
 				if eye.distance_to(piece.global_position) <= 2.2 and _visible(actor, eye, piece.global_position, piece):
 					game.perform_action(actor.actor_id, "pickup_piece", {"id": id})
@@ -201,11 +214,14 @@ func think(delta: float, actor: RumbleActor, game: Node3D) -> Dictionary:
 		if now >= _aim_at:
 			_aim_at = now + randf_range(0.25, 0.5)
 			_aim_error = Vector3(randf_range(-1.0, 1.0), randf_range(-0.5, 0.5), randf_range(-1.0, 1.0)) * (1.0 - skill)
+		# CRT bots: aim true and lead fully; the game's 50% landing roll sets the hit rate.
+		var crt_target: bool = _enemy_id <= -1000
 		var flight: float = 0.0
 		if armed:
 			var charge_factor: float = 1.45 if _hold >= 0.9 else 1.0
 			flight = minf(distance / (float(component.speed) * charge_factor), 1.5)
-		aim = enemy.global_position + Vector3.UP * 1.05 + enemy.velocity * flight * skill + _aim_error - eye
+		var lead: float = 1.0 if crt_target else skill
+		aim = enemy.global_position + Vector3.UP * target_height + enemy.velocity * flight * lead + (Vector3.ZERO if crt_target else _aim_error) - eye
 	if aim.length_squared() > 0.001:
 		var yaw: float = atan2(-aim.x, -aim.z)
 		var pitch: float = atan2(aim.y, Vector2(aim.x, aim.z).length())

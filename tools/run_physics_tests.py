@@ -23,6 +23,7 @@ SUITES = {
     "replication": ("physics_replication.gd", rb"PHYSICS REPLICATION: PASS \(0 failures\)"),
     "minimap": ("minimap_geometry.gd", rb"MINIMAP GEOMETRY: PASS \(0 failures\)"),
     "killstreaks": ("killstreaks.gd", rb"KILLSTREAKS: PASS \(0 failures\)"),
+    "roof": ("roof_access.gd", rb"ROOF ACCESS: 0 failures"),
 }
 ERROR = re.compile(rb"\b(?:ERROR|SCRIPT ERROR|Parse Error)\b", re.IGNORECASE)
 

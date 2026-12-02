@@ -99,6 +99,10 @@ func run() -> void:
 	var probe_start := actor._rig.bodies[0].global_transform
 	check(actor.test_motion(Vector3.RIGHT * 3.0) and not actor.test_motion(Vector3.LEFT), "steering capsule detects wall and excludes own rig")
 	check(actor._rig.bodies[0].global_transform == probe_start, "steering query never moves body")
+	# Drive diagonally into the panel, slide along it and clear its end.
+	await frames(100, {"move": Vector2(1, 0.6), "yaw": 0.0, "sprint": true})
+	check(actor.global_position.z > -37.0 and actor.global_position.x > 2.5, "sprint slides past wall end without snagging")
+	await frames(50)
 	actor.set_weapon("keyboard")
 	var inventory := actor.remaining_parts.duplicate()
 	actor.set_meta("physical_hold", true)
@@ -113,6 +117,19 @@ func run() -> void:
 	replica.simulate(1.0 / 60.0, {"move": Vector2.ONE, "jump": true})
 	await frames(20)
 	check(replica.capture_physics()[0][0].is_equal_approx(frozen[0][0]), "client input cannot simulate gameplay")
+	var platform := RumblePickup.new()
+	platform.kind = "keyboard"
+	platform.simulation_enabled = false
+	platform.position = Vector3(0, 4, -55)
+	root.add_child(platform)
+	replica.set_pose(platform.position + Vector3.UP * 0.1, 0, 0)
+	replica._rig.held_pickup = platform
+	await frames(2)
+	check(not replica.is_on_floor(), "own held item cannot provide midair support")
+	replica._rig.held_pickup = null
+	await frames(2)
+	check(replica.is_on_floor(), "released item is valid support again")
+	platform.queue_free()
 	replica.queue_free()
 	actor.queue_free()
 	await process_frame

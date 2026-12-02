@@ -5,6 +5,8 @@ extends Node3D
 const WeaponCatalog = preload("res://remake/weapon_catalog.gd")
 const WALK_SPEED := 5.2
 const RUN_SPEED := 8.2
+const VIEW_LEAD_SECONDS := 0.075
+const MAX_VIEW_LEAD := 0.4
 const ActiveRagdoll = preload("res://remake/active_ragdoll.gd")
 
 var actor_id: int = 0
@@ -26,12 +28,13 @@ var aim_yaw: float = 0.0
 var aim_pitch: float = 0.0
 var camera: Camera3D
 var motor_enabled: bool = true
+var piloting := false
 var simulation_enabled: bool = true:
 	set(value):
 		simulation_enabled = value
 		_simulation_explicit = true
 		if is_instance_valid(_rig):
-			_rig.set_authoritative(value)
+			_rig.set_authoritative(value and not piloting)
 var velocity: Vector3:
 	get:
 		return _rig.bodies[0].linear_velocity if is_instance_valid(_rig) else Vector3.ZERO
@@ -42,6 +45,10 @@ var _simulation_explicit := false
 var _rig: ActiveRagdoll
 var _motor_input: Dictionary = {}
 var _camera_position := Vector3.ZERO
+var _eye_shape := SphereShape3D.new()
+var _eye_history := false
+var _normal_cull_mask := 0
+var _view_lead := Vector3.ZERO
 
 var _avatar: Node3D
 var _head: Node3D
@@ -79,21 +86,30 @@ func _ready() -> void:
 	_bind_physical_art()
 	_camera_position = global_position + Vector3.UP * 1.53
 	camera = Camera3D.new()
+	camera.top_level = true
 	camera.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	camera.position.y = 1.53
 	camera.near = 0.035
 	camera.fov = _base_fov
 	add_child(camera)
+	camera.global_position = _camera_position
+	_normal_cull_mask = camera.cull_mask
 	if is_local:
 		camera.make_current()
 	_view = Node3D.new()
 	camera.add_child(_view)
-	var shirt := _material(Color.from_hsv(fposmod(float(actor_id) * 0.173, 1.0), 0.43, 0.76))
+	var shirt := _shirt_material()
 	var skin := _material(Color(0.82, 0.59, 0.40))
 	for side: float in [-1.0, 1.0]:
-		var sleeve := _rounded(_view, Vector3(0.24 + side * 0.14, -0.36, -0.61), Vector3(0.095, 0.105, 0.40), shirt)
-		sleeve.rotation = Vector3(-0.35, side * 0.18, -side * 0.12)
-		_rounded(_view, Vector3(0.24 + side * 0.13, -0.30, -0.79), Vector3(0.08, 0.085, 0.10), skin)
+		var wrist := Vector3(side*0.23, -0.305, -0.61)
+		var elbow := Vector3(side*0.39, -0.52, -0.16)
+		var axis := (wrist-elbow).normalized()
+		_sleeve(elbow, wrist, 0.084, 0.057, shirt)
+		_sleeve(wrist-axis*0.015, wrist+axis*0.026, 0.061, 0.060, _material(shirt.albedo_color.lightened(0.2)))
+		var palm := wrist + axis*0.066
+		var hand := _rounded(_view, palm, Vector3(0.102,0.082,0.14), skin)
+		hand.rotation.x = 0.22
+		_rounded(_view, palm+Vector3(-side*0.040,0.017,-0.026), Vector3(0.051,0.046,0.077), skin)
 	_view_carry = Node3D.new()
 	_view_carry.position = Vector3(0.24, -0.18, -0.84)
 	_view.add_child(_view_carry)
@@ -111,22 +127,54 @@ func simulate(delta: float, input: Dictionary) -> void:
 	aim_pitch = clampf(float(input.get("pitch", aim_pitch)), -1.45, 1.45)
 	rotation.y = aim_yaw
 	if is_instance_valid(camera):
-		camera.rotation.x = aim_pitch
+		camera.rotation = Vector3(aim_pitch, aim_yaw, 0.0)
 	if simulation_enabled:
 		_motor_input = input.duplicate()
+	elif is_local:
+		# Preview horizontal input only. The replicated rig still owns the
+		# head position, vertical motion, hits and interactions on the server.
+		_view_lead = (_wish_velocity(input) * VIEW_LEAD_SECONDS).limit_length(MAX_VIEW_LEAD)
+		if piloting or not motor_enabled or health <= 0.0 or (not _view_lead.is_zero_approx() and test_motion(_view_lead)):
+			_view_lead = Vector3.ZERO
+
+
+var grapple_target := 0
+var grapple_holder := 0
+var escape_time := 0.0
+
+
+func grapple_eye() -> Vector3:
+	return _rig.bodies[2].global_position + Vector3.UP * 0.05
+
+
+func drive_grapple(target: RumbleActor, punching: bool = false) -> void:
+	var chest: RigidBody3D = target._rig.bodies[1]
+	var hand: RigidBody3D = _rig.bodies[6 if punching else 4]
+	var offset := chest.global_position - hand.global_position
+	if punching:
+		hand.apply_central_impulse(offset.normalized() * 7.0)
+	else:
+		var force := (offset * 230.0 + (chest.linear_velocity - hand.linear_velocity) * 18.0).limit_length(250.0)
+		hand.apply_central_force(force)
+		chest.apply_central_force(-force)
+
+
+func _wish_velocity(input: Dictionary) -> Vector3:
+	if grapple_holder != 0:
+		return Vector3.ZERO
+	var move: Vector2 = input.get("move", Vector2.ZERO)
+	move = move.limit_length()
+	var wish := Basis(Vector3.UP, aim_yaw) * Vector3(move.x, 0, move.y)
+	wish *= RUN_SPEED if bool(input.get("sprint", false)) else WALK_SPEED
+	return wish * 0.45 if grapple_target != 0 or bool(input.get("slide", false)) else wish
 
 
 func _physics_process(delta: float) -> void:
 	if simulation_enabled:
-		var move: Vector2 = _motor_input.get("move", Vector2.ZERO)
-		move = move.limit_length()
-		var wish := Basis(Vector3.UP, aim_yaw) * Vector3(move.x, 0, move.y)
-		wish *= RUN_SPEED if bool(_motor_input.get("sprint", false)) else WALK_SPEED
+		var wish := _wish_velocity(_motor_input)
 		var brace := bool(_motor_input.get("slide", false))
-		if brace:
-			wish *= 0.45
-		var jump: bool = _motor_input.get("jump", false)
-		_rig.step(delta, wish, aim_yaw, jump and not _jump_held, motor_enabled and health > 0.0 and dead_until <= Time.get_ticks_msec() * 0.001, brace)
+		var jump: bool = grapple_holder == 0 and grapple_target == 0 and _motor_input.get("jump", false)
+		_rig.step(delta, wish, aim_yaw, jump and not _jump_held, not piloting and motor_enabled and health > 0.0 and dead_until <= Time.get_ticks_msec() * 0.001, brace)
 		_jump_held = jump
 	else:
 		# Replica floor queries serve UI/bots only; no client forces or integration.
@@ -158,7 +206,7 @@ func test_motion(motion: Vector3) -> bool:
 	query.transform = Transform3D(Basis.IDENTITY, global_position + Vector3.UP * 0.86)
 	query.motion = motion
 	query.collision_mask = 1 | 2 | 4 | 8
-	query.exclude = collision_rids()
+	query.exclude = _rig.movement_exclusions()
 	return get_world_3d().direct_space_state.cast_motion(query)[0] < 1.0
 
 
@@ -176,6 +224,20 @@ func apply_physics(states: Array, snap: bool = false) -> void:
 		_rig.receive(states, snap)
 		if snap:
 			_sync_root()
+			_view_lead = Vector3.ZERO
+			_eye_history = false
+			_camera_position = _guard_eye(_rig.bodies[2].global_position + Vector3.UP * 0.05)
+			camera.global_position = _camera_position
+
+
+func set_piloting(value: bool) -> void:
+	if piloting == value:
+		return
+	piloting = value
+	_rig.set_authoritative(simulation_enabled and not value)
+	for body in _rig.bodies:
+		body.collision_layer = 0 if value else 2
+		body.collision_mask = 0 if value else 1 | 2 | 4 | 8 | 16
 
 
 func get_aim_direction() -> Vector3:
@@ -190,8 +252,10 @@ func set_pose(pos: Vector3, yaw: float, pitch: float) -> void:
 	if is_instance_valid(_rig):
 		_rig.teleport(pos, yaw)
 	_camera_position = pos + Vector3.UP * 1.53
+	_eye_history = false
 	if is_instance_valid(camera):
-		camera.rotation = Vector3(aim_pitch, 0.0, 0.0)
+		camera.rotation = Vector3(aim_pitch, aim_yaw, 0.0)
+		camera.global_position = _camera_position
 	reset_physics_interpolation()
 
 
@@ -333,6 +397,43 @@ func impact_feedback(strength: float) -> void:
 	_impact = clampf(_impact + maxf(strength, 0.0), 0.0, 1.0)
 
 
+func _guard_eye(desired: Vector3) -> Vector3:
+	if not is_local:
+		return desired
+	# Enclose all four corners of the near plane, even at wide aspect ratios.
+	var viewport_size := get_viewport().get_visible_rect().size
+	var half_height := camera.near * tan(deg_to_rad(camera.fov * 0.5))
+	var half_width := half_height * viewport_size.aspect()
+	_eye_shape.radius = maxf(0.12, Vector3(half_width, half_height, camera.near).length() + 0.025)
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = _eye_shape
+	query.collision_mask = 1 | 4
+	query.exclude = _rig.movement_exclusions()
+	var space := get_world_3d().direct_space_state
+	# Sweep from the body as well as the last clear eye; a head or its online
+	# lead can already be on the far side of a thin panel.
+	var anchors := [_rig.bodies[0].global_position]
+	# Large server corrections may put the whole rig on a different floor.
+	# Re-anchor there rather than trapping the eye below the old ceiling.
+	if _eye_history and _camera_position.distance_squared_to(_rig.bodies[0].global_position) < 4.0:
+		anchors.append(_camera_position)
+	var clear := false
+	for anchor: Vector3 in anchors:
+		query.transform = Transform3D(Basis.IDENTITY, anchor)
+		query.motion = Vector3.ZERO
+		if not space.intersect_shape(query, 1).is_empty():
+			continue
+		clear = true
+		query.motion = desired - anchor
+		if not query.motion.is_zero_approx():
+			desired = anchor + query.motion * space.cast_motion(query)[0]
+	# If a closing door encloses both anchors, hide the world until a clear
+	# origin returns rather than rendering a frame from inside the geometry.
+	camera.cull_mask = _normal_cull_mask if clear else 0
+	_eye_history = clear
+	return desired
+
+
 func _process(delta: float) -> void:
 	if not simulation_enabled:
 		_rig.interpolate(1.0 - exp(-delta * 18.0))
@@ -361,10 +462,19 @@ func _process(delta: float) -> void:
 	var shove := action if _action == "shove" else 0.0
 	var countering := counter_until > Time.get_ticks_msec() * 0.001 or (_action == "counter" and _action_left > 0.0)
 	var motion := 0.0 if _reduced_motion else 1.0
-	_camera_position = _camera_position.lerp(_rig.bodies[2].global_position + Vector3.UP * 0.05, 1.0 - exp(-delta * 16.0))
+	var eye := _rig.bodies[2].global_position + Vector3.UP * 0.05
+	if is_local and not simulation_enabled and motor_enabled and health > 0.0:
+		eye += _view_lead
+	# A replica's head has already been smoothed against network updates.
+	_camera_position = _guard_eye(eye if not simulation_enabled else _camera_position.lerp(eye, 1.0 - exp(-delta * 16.0)))
 	camera.global_position = _camera_position
+	# Move the local replica with the final rendered eye, not last tick's pelvis.
+	var held := _rig.held_pickup
+	if is_local and not simulation_enabled and is_instance_valid(held) and held.holder_id == actor_id:
+		held.local_grip = true
+		held.drive_hold(held.grip_pose(_camera_position - Vector3.UP * 0.33, aim_yaw, aim_pitch))
 	# Feedback never modifies authoritative aim, and settles to the exact aim pose.
-	camera.rotation = Vector3(aim_pitch, 0.0, sin(_impact * 15.0) * _impact * 0.025 * motion)
+	camera.rotation = Vector3(aim_pitch, aim_yaw, sin(_impact * 15.0) * _impact * 0.025 * motion)
 	camera.fov = lerpf(camera.fov, clampf(_base_fov + maxf(speed - WALK_SPEED, 0.0) * 1.1 * motion, 60.0, 120.0), 1.0 - exp(-delta * 8.0))
 	_view.position = Vector3(wave * 0.012, absf(cos(_phase)) * stride * 0.012, _impact * 0.045) * motion
 	_view.rotation = Vector3(0.0, 0.0, wave * 0.015 * motion)
@@ -391,15 +501,16 @@ func _process(delta: float) -> void:
 
 func _update_visibility() -> void:
 	var alive := health > 0.0 and dead_until <= Time.get_ticks_msec() * 0.001
-	_avatar.visible = not is_local or not alive
+	_avatar.visible = not piloting and (not is_local or not alive)
 	for body: RigidBody3D in _rig.bodies:
 		for child: Node in body.get_children():
 			if child is Node3D and not child is CollisionShape3D:
-				child.visible = not is_local or not alive
-	_view.visible = alive and is_local
+				var show_fist := grapple_target != 0 and body in [_rig.bodies[4], _rig.bodies[6]]
+				child.visible = not piloting and (not is_local or not alive or show_fist)
+	_view.visible = alive and is_local and not piloting
 	_world_carry.visible = alive and not is_local and not bool(get_meta("physical_hold", false))
 	_view_carry.visible = alive and not bool(get_meta("physical_hold", false))
-	_nameplate.visible = alive and not is_local
+	_nameplate.visible = alive and not is_local and not piloting
 	_nameplate.text = nickname
 	_protection_ring.visible = alive and protected_until > Time.get_ticks_msec() * 0.001
 	# The same collidable rig remains visible during KO; main owns respawn timing.
@@ -418,12 +529,12 @@ func _update_settings() -> void:
 func _build_avatar() -> void:
 	_avatar = Node3D.new()
 	add_child(_avatar)
-	var shirt := _material(Color.from_hsv(fposmod(float(actor_id) * 0.173, 1.0), 0.43, 0.76))
+	var shirt := _shirt_material()
 	var pants := _material(Color(0.10, 0.14, 0.21))
 	var skin := _material(Color(0.82, 0.59, 0.40))
 	var dark := _material(Color(0.035, 0.045, 0.055))
 	var white := _material(Color(0.95, 0.94, 0.84))
-	var accent := _material(Color(1.0, 0.53, 0.19))
+	var accent := _material(Color("78464d"))
 	_rounded(_avatar, Vector3(0, 1.02, 0), Vector3(0.58, 0.62, 0.34), shirt)
 	_rounded(_avatar, Vector3(0, 0.71, 0), Vector3(0.46, 0.19, 0.30), pants)
 	_rounded(_avatar, Vector3(0, 1.05, -0.185), Vector3(0.075, 0.33, 0.035), accent)
@@ -502,6 +613,32 @@ func _bind_physical_art() -> void:
 		shin.position.y = -0.49
 		for child: Node in leg.get_children():
 			child.reparent(_rig.bodies[7 + i * 2 + (1 if child.position.y < -0.3 else 0)], true)
+
+
+func _sleeve(start: Vector3, end: Vector3, lower: float, upper: float, cloth: Material) -> void:
+	var mesh := CylinderMesh.new()
+	mesh.radial_segments = 8
+	mesh.rings = 0
+	mesh.bottom_radius = lower
+	mesh.top_radius = upper
+	mesh.height = start.distance_to(end)
+	var piece := MeshInstance3D.new()
+	piece.mesh = mesh
+	piece.material_override = cloth
+	piece.transform = Transform3D(Basis(Quaternion(Vector3.UP, (end-start).normalized())), (start+end)*0.5)
+	_view.add_child(piece)
+
+
+func _shirt_material() -> StandardMaterial3D:
+	var colors := [Color("8795a5"), Color("b6ada0"), Color("8b7985"), Color("8d9885"),
+		Color("b59a85"), Color("6d7c90"), Color("9c8e71"), Color("818e8b")]
+	var shirt := _material(colors[posmod(actor_id, colors.size())])
+	var region := WeaponCatalog.OfficeArt._region("twill")
+	shirt.albedo_texture = WeaponCatalog.OfficeArt.SURFACES
+	shirt.uv1_scale = Vector3(region.size.x, region.size.y, 1)
+	shirt.uv1_offset = Vector3(region.position.x, region.position.y, 0)
+	shirt.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS
+	return shirt
 
 
 func _material(color: Color) -> StandardMaterial3D:

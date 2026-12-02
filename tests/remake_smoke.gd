@@ -30,15 +30,17 @@ func _run() -> void:
 	game = scene.instantiate()
 	root.add_child(game)
 	current_scene = game
-	if not game.has_method("start_game"):
+	if not game.has_method("join_game"):
 		push_error("Remake test: main script did not compile")
 		quit(1)
 		return
 	var args := OS.get_cmdline_user_args()
 	if "--test-client" in args:
 		await network_client()
-	elif "--test-server" in args:
+	elif "--dedicated-server" in args:
 		await network_server()
+	elif "--test-bots" in args:
+		await bots()
 	else:
 		await gameplay()
 	if failures == 0:
@@ -50,8 +52,8 @@ func _run() -> void:
 
 
 func gameplay() -> void:
-	game.start_game(3, true)
-	check(current_scene == game and game.actors.size() == 4, "current scene and three bots")
+	preload("res://tests/match_fixture.gd").stage(game)
+	check(current_scene == game and game.actors.size() == 5, "current scene and four bots")
 	# Stop scheduling only; tests call the real authoritative methods themselves.
 	game.set_physics_process(false)
 	game.set_process(false)
@@ -160,7 +162,7 @@ func gameplay() -> void:
 	var previous_round: int = game.round_number
 	game.remaining = 0.0
 	game._process(0.0)
-	check(game.phase == "warmup" and game.round_number == previous_round + 1, "results automatically reset round")
+	check(game.phase == "setup" and game.round_number == previous_round + 1, "results automatically reset round")
 	for employee in game.actors.values():
 		check(employee.score == 0 and employee.deaths == 0 and employee.health == 100 and employee.ammo == 5, "round restores employee state")
 	check(game.counter_scores.is_empty() and game.attack_ready.is_empty(), "round resets combat bookkeeping")
@@ -199,7 +201,6 @@ func sweep_tests() -> void:
 
 
 func network_server() -> void:
-	game.start_game(3, false)
 	for employee in game.actors.values():
 		employee.is_bot = false
 	var deadline := Time.get_ticks_msec() + 25000
@@ -240,7 +241,7 @@ func network_client() -> void:
 	# Headless input is inactive; don't let its neutral commands overwrite the test RPC.
 	game.set_physics_process(false)
 	var id: int = game.multiplayer.get_unique_id()
-	check(game.actors.has(id) and game.actors.size() == 5, "snapshot includes local client, host and bots")
+	check(game.actors.has(id) and game.actors.size() == 5, "snapshot includes local client and filler bots")
 	for index in 40:
 		game.input_command.rpc_id(1, {"move": Vector2.RIGHT, "yaw": 0.0, "pitch": 1.0})
 		await wait_real(0.02)
@@ -254,4 +255,11 @@ func network_client() -> void:
 		for shot in game.projectiles.values():
 			heavy_seen = heavy_seen or (shot.owner_id == id and shot.charged >= 0.99 and shot.component_id == "left_arm" and not shot.heavy)
 	check(heavy_seen, "charged light component replicated to client")
-	check(game.phase == "lobby" and game.actors.is_empty() and not game.connecting, "host disconnect recovers client to lobby")
+	check(game.phase == "lobby" and game.actors.is_empty() and not game.connecting, "server disconnect recovers client to lobby")
+
+
+func bots() -> void:
+	preload("res://tests/match_fixture.gd").stage(game)
+	game.remaining = 5.0
+	await wait_real(17.0)
+	check(game.actors.size() == 5 and game.projectile_serial >= 5, "filler bots leave setup and engage")

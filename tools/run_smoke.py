@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Run headless Godot smoke suites, retaining all process output in memory.
 
-Usage: python3 tools/run_smoke.py [spawns map-layout audio chaos listen dedicated polish]
-Network smoke flags select fixed UDP ports 7778 (listen) and 7779 (dedicated).
+Usage: python3 tools/run_smoke.py [spawns map-layout audio chaos dedicated polish]
+Dedicated network smoke uses UDP port 7779.
 Exit codes: 0 passed, 1 suite failure, 2 invalid arguments, 130 interrupted.
 """
 
@@ -23,7 +23,6 @@ SUITES = {
     "map-layout": ("--smoke-map-layout", "Map layout smoke reached four stalls, sealed office corners, and validated 32 removable lights"),
     "audio": ("--smoke-audio", "Audio smoke test loaded the library and exercised local, spatial, and looping playback"),
     "chaos": ("--smoke-chaos", "Chaos smoke applied and restored blackout, sprinklers, low gravity, and mass policy"),
-    "listen": ("--host-network-smoke", "Network round smoke synchronized recap, reset, countdown, and automatic restart"),
     "dedicated": ("--dedicated-network-smoke", "Dedicated network smoke passed without a local server player"),
     "polish": (None, "Polish smoke passed"),
 }
@@ -60,8 +59,8 @@ def run_suite(name, godot, timeout, verbose):
                     selector.unregister(key.fileobj)
 
         try:
-            paired = name in ("listen", "dedicated")
-            launch("host" if paired else "standalone", ["--", flag] if flag else ["--script", "res://tests/polish_smoke.gd"])
+            paired = name == "dedicated"
+            launch("server" if paired else "standalone", ["res://Main.tscn", "--", flag] if flag else ["--script", "res://tests/polish_smoke.gd"])
             while True:
                 drain(0.05)
                 if any(ERROR.search(data) for data in output.values()):
@@ -71,11 +70,11 @@ def run_suite(name, godot, timeout, verbose):
                     failure = f"wall-clock timeout ({timeout:g}s)"
                     break
                 if paired and len(processes) == 1:
-                    ready = b"Hosting Hostile Work Environment listen server on UDP" if name == "listen" else b"Dedicated server ready on"
-                    if ready in output["host"]:
-                        join = "--join-network-smoke=127.0.0.1" if name == "listen" else "--join-dedicated-network-smoke=127.0.0.1"
-                        launch("client", ["--", join])
-                role = "host" if name == "dedicated" else "client" if paired else "standalone"
+                    ready = b"Dedicated server ready on"
+                    if ready in output["server"]:
+                        join = "--join-dedicated-network-smoke=127.0.0.1"
+                        launch("client", ["res://Main.tscn", "--", join])
+                role = "server" if paired else "standalone"
                 marker_seen = success.encode() in output.get(role, b"")
                 if name == "dedicated":
                     marker_seen = marker_seen and b"Dedicated smoke client highlighted and picked up an authoritative prop" in output.get("client", b"")

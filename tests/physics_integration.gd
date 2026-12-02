@@ -55,7 +55,7 @@ func _run() -> void:
 	root.add_child(game)
 	current_scene = game
 	var api_ok := true
-	for method in ["start_game", "perform_action", "_give_starter", "_drive_holds", "_release_hold", "_snapshot"]:
+	for method in ["join_game", "perform_action", "_give_starter", "_drive_holds", "_release_hold", "_snapshot"]:
 		api_ok = check(game.has_method(method), "required Main helper " + method) and api_ok
 	if not api_ok:
 		await finish()
@@ -64,7 +64,7 @@ func _run() -> void:
 		await finish()
 		return
 	await world_stability()
-	game.start_game()
+	preload("res://tests/match_fixture.gd").stage(game)
 	# Keep Main's physics, timers, holds, projectiles, and respawn loop enabled.
 	# Only autonomous input is disabled for reproducible action fixtures.
 	for employee in game.actors.values():
@@ -93,6 +93,7 @@ func _run() -> void:
 	actor.set_weapon("")
 	if is_instance_valid(starter):
 		starter.reset_home(Transform3D(Basis.IDENTITY, Vector3(30, 50.05, 20)), starter.remaining_parts)
+	furniture_impact(actor)
 	await hold_and_fire(actor)
 	await debris_and_damage(actor, victim)
 	await knockout(actor, victim)
@@ -100,7 +101,7 @@ func _run() -> void:
 
 
 func world_stability() -> void:
-	check(game.pickups.size() == 277, "initial scene has exactly 277 authored world props, got %d" % game.pickups.size())
+	check(game.pickups.size() == 293, "initial scene has exactly 293 authored world props, got %d" % game.pickups.size())
 	var identities := {}
 	for id in game.pickups:
 		var prop = game.pickups[id]
@@ -132,7 +133,7 @@ func world_stability() -> void:
 		max_final_speed = maxf(max_final_speed, prop.linear_velocity.length())
 	check(finite and bounded, "full world remains finite and inside arena bounds for 15s")
 	check(max_final_speed < 5.0, "settled world has no explosive motion: max %.3f m/s" % max_final_speed)
-	print("PHYSICS WORLD elapsed_ms=%d physics_ticks=%d sleeping=%d/277 peak_speed=%.3f final_speed=%.3f raw_snapshot_bytes=%d" % [
+	print("PHYSICS WORLD elapsed_ms=%d physics_ticks=%d sleeping=%d/293 peak_speed=%.3f final_speed=%.3f raw_snapshot_bytes=%d" % [
 		Time.get_ticks_msec() - started, Engine.get_physics_frames() - frames_before, asleep, max_speed, max_final_speed, var_to_bytes(game._snapshot()).size()])
 
 
@@ -153,10 +154,10 @@ func hold_and_fire(actor: Node) -> void:
 	if not check(game.held_bodies.get(1, -1) == prop.pickup_id, "pickup registers the actual rigid identity"):
 		return
 	check(prop.global_transform.is_equal_approx(pose), "pickup does not teleport")
-	check(prop.visible and not prop.freeze and prop.holder_id == 1, "held pickup remains visible and simulated")
+	check(prop.visible and prop.freeze and prop.holder_id == 1, "held pickup remains visible and gripped")
 	check(not actor._world_carry.visible and not actor._view_carry.visible, "no duplicate held meshes")
-	game._drive_holds(1.0 / Engine.physics_ticks_per_second)
-	check(prop.global_transform.is_equal_approx(pose), "Main hold driver applies forces, not transforms")
+	game._drive_holds()
+	check(prop.linear_velocity.is_zero_approx(), "grip does not impart momentum")
 	await wait_real(0.8)
 	pose = prop.global_transform
 	game.perform_action(1, "drop")
@@ -166,12 +167,13 @@ func hold_and_fire(actor: Node) -> void:
 	game.perform_action(1, "pickup", {"id": prop.pickup_id})
 	if not check(game.held_bodies.get(1, -1) == prop.pickup_id, "same body can be reacquired"):
 		return
-	# Explicit fixture reset, then only the live Main spring acts against this wall.
-	prop.reset_home(Transform3D(Basis.IDENTITY, Vector3(0, 50.3, -0.65)), ids)
+	# A displaced grip must recover across an obstacle without an automatic drop.
+	prop.reset_home(Transform3D(Basis.IDENTITY, Vector3(0, 50.3, -7)), ids)
 	prop.begin_hold(1, actor.collision_rids())
 	var wall := box(Vector3(0, 52, -1.3), Vector3(8, 4, 0.15))
 	await wait_real(1.2)
-	check(prop.global_position.z > -1.3, "blocked Main spring cannot teleport furniture through wall")
+	game._drive_holds()
+	check(game.held_bodies.get(1, -1) == prop.pickup_id and prop.global_transform.is_equal_approx(game._hold_pose(actor, prop)), "wall cannot dislodge a held item")
 	wall.free()
 	await wait_real(0.5)
 	for index in ids.size():
@@ -191,7 +193,7 @@ func hold_and_fire(actor: Node) -> void:
 		check(shot.component_id == ids[index] and shot.global_transform.is_equal_approx(expected), "source component detaches at physical pose, not camera: " + ids[index])
 		check(prop.get_instance_id() == identity and prop.remaining_parts == ids.slice(index + 1), "same body loses exactly one component: " + ids[index])
 		if index + 1 < ids.size():
-			check(prop.visible and not prop.freeze and game.held_bodies.get(1, -1) == prop.pickup_id, "partial assembly stays physically held")
+			check(prop.visible and prop.freeze and game.held_bodies.get(1, -1) == prop.pickup_id, "partial assembly stays physically held")
 		if index == 0:
 			pose = prop.global_transform
 			game.perform_action(1, "drop")
@@ -202,6 +204,28 @@ func hold_and_fire(actor: Node) -> void:
 				break
 	check(actor.ammo == 0 and actor.remaining_parts.is_empty() and prop.remaining_parts.is_empty(), "full dismantling reaches zero without regenerated parts")
 	check(not game.held_bodies.has(1) and (not prop.visible or prop.is_queued_for_deletion()), "depletion releases hold and removes ghost geometry")
+
+
+func furniture_impact(actor: Node) -> void:
+	var parts := Catalog.component_ids("chair")
+	var pose := Transform3D(Basis.IDENTITY, Vector3(25, 50.05, 8))
+	var prop: RumblePickup = game._new_pickup("chair", parts, pose)
+	game.projectile_serial += 1
+	var launch := pose.translated(Vector3(0, 0.6, 3))
+	var shot: RumbleProjectile = game._spawn_shot(game.projectile_serial, actor.actor_id,
+		"chair", "base", 0.0, launch, Vector3.FORWARD * 25.0)
+	var debris_id := shot.projectile_id + 1
+	shot.contacted.emit(shot, prop, prop.global_position, Vector3.BACK)
+
+	var debris: RumbleProjectile = game.projectiles.get(debris_id)
+	if check(is_instance_valid(debris), "furniture impact registers detached debris"):
+		check(debris.owner_id == 0 and not debris.armed and not debris.freeze,
+			"impact debris stays physical without an owner or damage")
+		check(debris.component_id == parts[0] and prop.remaining_parts == parts.slice(1),
+			"impact removes exactly the component spawned as debris")
+		game._remove_shot(debris)
+	game._remove_shot(shot)
+	game._remove_drop(prop.pickup_id)
 
 
 func debris_and_damage(actor: Node, victim: Node) -> void:

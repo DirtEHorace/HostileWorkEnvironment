@@ -10,9 +10,9 @@ var release := ""
 
 
 func physics_checks(authoritative: bool) -> void:
-	check(game.PROTOCOL == 6, "PROTOCOL6 physics contract")
+	check(game.PROTOCOL == 11, "Protocol 11: break-room supplies")
 	var state: Dictionary = game._snapshot()
-	check(state.frame is int and state.supplies.size() == 277 and state.planes.is_empty(), "frame, supplies, and empty plane state")
+	check(state.frame is int and state.supplies.size() == 293 and state.planes.is_empty(), "frame, supplies, and empty plane state")
 	for data: Dictionary in state.actors:
 		var actor = game.actors[int(data.id)]
 		check(actor is Node3D and not actor is PhysicsBody3D, "actor root is Node3D, not a fake physics body")
@@ -34,10 +34,12 @@ func physics_checks(authoritative: bool) -> void:
 	for data: Dictionary in state.supplies + state.drops:
 		var prop = game.pickups[int(data.id)]
 		check(prop.simulation_enabled == authoritative, "explicit furniture simulation_enabled authority")
-		check(prop.freeze == (not authoritative or not prop.available or prop.remaining_parts.is_empty()), "actual furniture freeze follows authority/availability")
+		check(prop.freeze == (not authoritative or not prop.available or prop.holder_id != 0 or prop.remaining_parts.is_empty()), "actual furniture freeze follows authority/grip/availability")
 		check(data.t is Transform3D and data.v is Vector3 and data.w is Vector3 and data.sleep is bool, "furniture t/v/w/sleep schema")
 		for key in prop._bodies:
-			check(prop._bodies[key].freeze == prop.freeze and prop._joints[key] is Joint3D, "real articulated body authority, frozen client proxy")
+			var slider: bool = WeaponCatalog.joint_spec(prop.kind, key).type == "slider"
+			var joint = prop._joints[key]
+			check(prop._bodies[key].freeze == prop.freeze and (joint is SliderJoint3D if slider else joint is HingeJoint3D), "articulated body authority and correct joint type")
 			check(data.joints.has(key), "articulated physics included in snapshot")
 		if chair_id < 0 and not prop.dynamic_drop and prop.kind == "chair" and prop.holder_id == 0:
 			chair_id = prop.pickup_id
@@ -81,7 +83,7 @@ func _run() -> void:
 	game = load("res://remake/Rumble.tscn").instantiate()
 	root.add_child(game)
 	current_scene = game
-	if not game.has_method("start_game"):
+	if not game.has_method("join_game"):
 		quit(1)
 		return
 	if "--dedicated-server" in args:
@@ -101,20 +103,10 @@ func _run() -> void:
 func server() -> void:
 	await process_frame
 	check(game.dedicated and game.multiplayer.is_server(), "dedicated authority")
-	check(game.actors.size() == 7 and humans().is_empty(), "seven bots and no Player1 at startup")
+	check(game.actors.is_empty() and game.phase == "setup" and game.round_number == 1, "server starts one round before any joins")
 	check(game.ui == null and game.menu == null, "dedicated skips UI")
-	check(game.pickups.size() == 284, "277 originals plus seven dynamic held starter chairs")
-	# An explicit node property must override the server's default authority.
-	var explicit_actor = game.actors.values()[0]
-	explicit_actor.simulation_enabled = false
-	for body: RigidBody3D in explicit_actor._rig.bodies:
-		check(body.freeze, "explicit simulation_enabled=false freezes server rig")
-	explicit_actor.simulation_enabled = true
-	for body: RigidBody3D in explicit_actor._rig.bodies:
-		check(not body.freeze and not body.sleeping, "explicit simulation_enabled=true wakes authoritative rig")
+	check_match_rules()
 	physics_checks(true)
-	for actor in game.actors.values():
-		check(actor.is_bot and not actor.is_local, "only nonlocal bots at startup")
 	game.multiplayer.peer_disconnected.connect(func(id: int) -> void: departed.append(id))
 	print("DEDICATED READY")
 	var deadline := Time.get_ticks_msec() + 60000
@@ -127,33 +119,67 @@ func server() -> void:
 	var stable_roster := ""
 	var chair_motion := false
 	var chair_tilt := false
+	var active_round := -1
+	var rolling := false
+	var sprint_speed := 0.0
 	while Time.get_ticks_msec() < deadline:
 		await physics_frame
 		check(not game.actors.has(1), "actor 1 is never reserved")
 		if not rejected_clean and not departed.is_empty():
-			check(humans().is_empty() and game.actors.size() == 7, "version mismatch leaves bot roster unchanged")
+			check(humans().is_empty() and game.actors.is_empty(), "version mismatch leaves bot roster unchanged")
 			check(game.pending_peers.is_empty(), "rejected peer removed from pending registrations")
 			rejected_clean = true
 			print("REJECTION CLEAN")
+		if rejected_clean and active_round < 0 and humans().size() == 1 and game.phase == "running":
+			active_round = game.round_number
+			game.actors[humans()[0]].score = 7
+			game.remaining = 90.0
+			game.active_round_play = 60.0
+			game.roof.step(0.0)
+			game.roof.breached.append(0)
+			game.arena.set_breaches(game.roof.breached)
+			print("ACTIVE ROUND")
 		if not full and humans().size() == expected:
 			full = true
 			joined = humans()
+			check(game.round_number == active_round and game.phase == "running" and game.remaining <= 90, "late join preserves running round")
 			stable_roster = roster()
-			check(game.actors.size() == 8, "real clients fill eight slots and replace bots")
-			check(game.brains.size() == 8 - expected, "replaced bot brains removed")
+			check(game.actors.size() == maxi(5, expected), "real clients replace filler bots")
+			check(game.brains.size() == maxi(0, 5 - expected), "replaced bot brains removed")
 			print("ROSTER " + roster())
 		if full and humans().size() == expected:
 			if full_at == 0:
 				if not FileAccess.file_exists(release + ".begin"):
 					continue
 				full_at = Time.get_ticks_msec()
+				# An open runway isolates an actual sprinting client from arena obstacles.
+				var floor_body := StaticBody3D.new()
+				var collision := CollisionShape3D.new()
+				var shape := BoxShape3D.new()
+				shape.size = Vector3(40, 1, 40)
+				collision.shape = shape
+				floor_body.add_child(collision)
+				game.add_child(floor_body)
+				floor_body.position = Vector3(0, 49.5, 0)
+				var runner = game.actors[joined.back()]
+				runner.reset_at(Vector3(0, 50.1, 8))
+				game._give_starter(runner)
 			check(roster() == stable_roster, "names and slots persist through lifecycle")
+			if Time.get_ticks_msec() - full_at < 1800:
+				var id: int = joined.back()
+				var yaw := (Time.get_ticks_msec() - full_at) * 0.0005
+				game.commands[id] = {"move": Vector2.UP, "sprint": true, "yaw": yaw}
+				game.command_times[id] = game._now()
+				if game.held_bodies.has(id):
+					var v: Vector3 = game.actors[id].velocity
+					sprint_speed = maxf(sprint_speed, Vector2(v.x, v.z).length())
 			if exercised:
 				var motion: Dictionary = game.pickups[chair_id].capture_physics()
 				chair_motion = chair_motion or motion.v.length() > 0.3
 				chair_tilt = chair_tilt or motion.t.basis.y.normalized().dot(Vector3.UP) < 0.98
 			if not exercised and Time.get_ticks_msec() - full_at >= 2000:
 				exercised = true
+				check(sprint_speed > 6.0, "runner reaches sprint speed carrying articulated chair: %.2f" % sprint_speed)
 				var chair: RigidBody3D = game.pickups[chair_id]
 				check(chair.holder_id == 0 and not chair.dynamic_drop, "impulse selects unheld original chair")
 				chair.sleeping = false
@@ -161,6 +187,11 @@ func server() -> void:
 				var victim = game.actors[joined[0]]
 				game.phase = "running"
 				game.remaining = 60.0
+				# Deliver a fresh announcement after both clients have finished
+				# loading, independent of how long the late join took.
+				game._broadcast("announce", [game.RoofAccess.REVEAL_BANNER, "roof_reveal"])
+				game.roof.health = 0.0
+				victim.reset_at(Vector3(5, 0.1, 9))
 				victim.protected_until = 0.0
 				victim.counter_until = game._now() + 0.75
 				game.counter_ready[victim.actor_id] = game._now() + 4.0
@@ -175,11 +206,24 @@ func server() -> void:
 				revived = true
 				check(game.actors[joined[0]].health > 0.0 and game.actors[joined[0]].motor_enabled, "server respawn restores health and motors")
 				print("LIFECYCLE CLEAN")
+				var holder: RumbleActor = game.actors[joined.back()]
+				var defender: RumbleActor = game.actors[joined.front()]
+				for employee in [holder, defender]:
+					game._release_hold(employee.actor_id)
+				holder.set_pose(Vector3(0, 50.04, 0), 0.0, 0.0)
+				defender.set_pose(Vector3(0, 50.04, -0.8), PI, 0.0)
+				defender.protected_until = 0.0
+				FileAccess.open(release + ".grapple", FileAccess.WRITE).close()
+			if revived and not rolling and FileAccess.file_exists(release):
+				rolling = true
+				game.remaining = 0.0
+			if rolling and game.phase == "results":
+				game.remaining = 0.0
 		if full and humans().is_empty():
 			check(exercised and revived, "physics lifecycle completed before disconnect")
 			check(chair_motion and chair_tilt, "server selected chair captures velocity and tilted rotation")
 			check(rejected_clean, "wrong-version disconnect observed")
-			check(game.actors.size() == 7 and game.brains.size() == 7, "disconnects refill configured seven bots")
+			check(game.actors.is_empty() and game.brains.is_empty() and game.round_number == active_round + 1 and game.remaining > 0.0, "empty server keeps the shared next round")
 			check(game.pending_peers.is_empty(), "no pending peers after disconnects")
 			for id in joined:
 				check(id in departed, "real peer disconnect observed")
@@ -190,7 +234,45 @@ func server() -> void:
 	check(false, "server timed out waiting for joins/disconnects")
 
 
+func check_match_rules() -> void:
+	var before: float = game.remaining
+	game._process(0.25)
+	check(game.remaining == before - 0.25, "clock advances without players")
+	for id in range(2, 8):
+		game._add_human(id, "Employee %d" % id)
+		check(game.actors.size() == maxi(5, id - 1) and game.brains.size() == maxi(0, 6 - id), "balance on each join")
+		if id == 2:
+			game._process(1.0)
+		check(game.phase == "setup" and game.remaining == before - 1.25, "joining does not restart setup")
+		for actor in game.actors.values():
+			check(game.arena.in_break_room(actor.position), "setup stages every actor")
+			check(actor.weapon_kind.is_empty() and not game.held_bodies.has(actor.actor_id), "setup stages everyone empty-handed")
+	var target = game.actors[2]
+	game._damage(target, 3, 10, Vector3.ZERO, "chair")
+	check(target.health == 100, "countdown blocks damage")
+	check(game.arena.break_door.visible and game.arena.break_door.collision_layer == 1, "setup door blocks exit")
+	check(game.SETUP_SECONDS == 30.0, "30-second break room")
+	game._process(game.remaining - 0.1)
+	check(game.phase == "setup" and game.arena.break_door.visible, "door stays closed until the countdown ends")
+	game._process(game.remaining)
+	check(game.phase == "running" and game.remaining == game.match_duration - 30.0, "setup consumes regulation time")
+	check(not game.arena.break_door.visible and game.arena.break_door.collision_layer == 0, "round opens exit")
+	game._damage(target, 3, 10, Vector3.ZERO, "chair")
+	check(target.health == 90, "break-room occupants take damage when the door opens")
+	game._add_human(8, "Late")
+	check(not game.arena.in_break_room(game.actors[8].position), "late human joins on floor")
+	for id in range(8, 1, -1):
+		game._peer_left(id)
+		var count := id - 2
+		check(game.brains.size() == (maxi(0, 5 - count) if count else 0), "balance on each departure")
+	check(game.actors.is_empty() and game.phase == "running" and not game.arena.break_door.visible, "empty arena stays in same running round")
+
+
 func bad_version() -> void:
+	# Even with the retired --host flag, a player launch stays in the join lobby.
+	await process_frame
+	check(game.phase == "lobby" and game.multiplayer.multiplayer_peer is OfflineMultiplayerPeer and game.actors.is_empty(), "client launch never opens a server")
+	check(game.ui.join_requested.is_connected(game.join_game), "lobby join action connects to the server")
 	# Keep the real node path and RPC table, replacing only automatic registration.
 	for connection in game.multiplayer.connected_to_server.get_connections():
 		game.multiplayer.connected_to_server.disconnect(connection.callable)
@@ -214,8 +296,15 @@ func client() -> void:
 	if game.connecting or humans().size() != expected:
 		return
 	var id: int = game.multiplayer.get_unique_id()
+	var active_round: int = game.round_number
+	check(game.phase == "running" and game.remaining > 0 and game.remaining <= 90 and game.standings()[0].score == 7, "clients share active clock and existing leader's score")
+	if "--late" in OS.get_cmdline_user_args():
+		check(not game.arena.in_break_room(game.actors[id].position), "late client starts on the arena floor")
+		check(game.roof.door_index >= 0 and game.roof._door.visible, "late client sees the already revealed door")
+		check(not game.arena.exterior_panels[0].visible and game.arena.exterior_panels[0].collision_layer == 0,
+			"late client receives the existing breach")
 	check(id > 1 and game.actors.has(id) and not game.actors.has(1), "own actor exists, no dedicated Player1")
-	check(game.actors.size() == 8, "eight replicated employees")
+	check(game.actors.size() == maxi(5, expected), "balanced replicated roster")
 	print("ROSTER " + roster())
 	physics_checks(false)
 	var stable_roster := roster()
@@ -228,6 +317,11 @@ func client() -> void:
 	var saw_counter := false
 	var saw_motion := false
 	var saw_tilt := false
+	var saw_reveal := false
+	var requested_grapple := false
+	var punched := false
+	var saw_punch := false
+	var saw_release := false
 	print("CLIENT READY")
 	deadline = Time.get_ticks_msec() + 15000
 	while not FileAccess.file_exists(release + ".begin") and Time.get_ticks_msec() < deadline:
@@ -235,12 +329,49 @@ func client() -> void:
 	check(FileAccess.file_exists(release + ".begin"), "all clients ready before physics exercise")
 	var initial_frame: int = game.last_snapshot
 	var observed_frame := initial_frame
+	var complete_frames := 0
+	var last_arrival := Time.get_ticks_msec()
+	var worst_gap := 0
+	var grip_samples := 0
 	var end := Time.get_ticks_msec() + 10000
 	while Time.get_ticks_msec() < end:
 		await physics_frame
+		if id == humans().back() and not requested_grapple and FileAccess.file_exists(release + ".grapple"):
+			requested_grapple = true
+			game.local_yaw = 0.0
+			game.action_request.rpc_id(1, "grapple", {"yaw": 0.0, "pitch": 0.0})
+		if victim.grapple_holder == humans().back() and game.actors[humans().back()].grapple_target == victim_id:
+			if id == humans().back() and not punched:
+				punched = true
+				game.action_request.rpc_id(1, "bare_attack", {})
+				game.action_request.rpc_id(1, "bare_attack", {})
+			if victim.health == 90:
+				saw_punch = true
+				if id == victim_id:
+					# A headless viewport can't capture the mouse. Send the
+					# same continuous brace command as a playing client.
+					game.set_physics_process(false)
+					game.input_command.rpc_id(1, {"move": Vector2.ZERO, "slide": true})
+		elif saw_punch:
+			saw_release = true
+			if id == victim_id:
+				game.set_physics_process(true)
+		if id == humans().back() and Time.get_ticks_msec() < end - 8200:
+			game.local_yaw += 0.008
+			var runner: RumbleActor = game.actors[id]
+			var held := runner._rig.held_pickup
+			if is_instance_valid(held) and held.local_grip and runner.camera.global_position.y > 50.0 and Vector2(runner.velocity.x, runner.velocity.z).length() > 5.0:
+				var pose := held.grip_pose(runner.camera.global_position - Vector3.UP * 0.33, runner.aim_yaw, runner.aim_pitch)
+				check(held.global_position.distance_to(pose.origin) < 0.08, "chair tracks sprinting, turning client's camera")
+				grip_samples += 1
+		saw_reveal = saw_reveal or game.ui._event.text == game.RoofAccess.REVEAL_BANNER
 		if game.last_snapshot == observed_frame:
 			continue
 		observed_frame = game.last_snapshot
+		complete_frames += 1
+		var arrival := Time.get_ticks_msec()
+		worst_gap = maxi(worst_gap, arrival - last_arrival)
+		last_arrival = arrival
 		check(roster() == stable_roster, "full roster names persist during observation")
 		var target: Dictionary = game.pickups[chair_id]._target
 		if not target.is_empty() and Time.get_ticks_msec() > end - 8500:
@@ -258,19 +389,32 @@ func client() -> void:
 			saw_revive = true
 			check(victim.motor_enabled and victim.get_instance_id() == victim_instance, "respawn reuses actor and restores motors")
 	check(game.last_snapshot > initial_frame + 10, "snapshots continue during ten-second observation")
+	if id == humans().back():
+		check(grip_samples >= 5, "observed moving local grip over network")
 	check(saw_ko and saw_revive and saw_counter, "client lifecycle KO=%s revive=%s counter=%s" % [saw_ko, saw_revive, saw_counter])
 	check(saw_motion and saw_tilt, "selected chair snapshot motion=%s tilt=%s" % [saw_motion, saw_tilt])
+	check(saw_reveal, "Both clients display the reveal banner during the round")
+	check(saw_punch and saw_release and victim.health == 90, "replicated grapple punch=%s released=%s health=%.1f" % [saw_punch, saw_release, victim.health])
+	check(game.roof.door_index >= 0 and game.roof._door.visible, "Server-selected door replicated")
+	check(game.roof.health == 0.0 and not game.roof.get_node("Helicopter").visible, "Helicopter destruction replicated")
+	check(not game.arena.exterior_panels[0].visible and game.arena.exterior_panels[0].collision_layer == 0,
+		"Wall breach removes the replicated mesh and collision")
 	physics_checks(false)
 	print("PHYSICS CLEAN chair=%d victim=%d" % [chair_id, victim_id])
 	for shot in game.projectiles.values():
 		check(not shot.simulation_enabled and shot.component_id in game.Catalog.component_ids(shot.kind), "dedicated client projectiles retain component type without authority simulation")
 		check(shot.heavy == bool(game.Catalog.component(shot.kind, shot.component_id).heavy), "replicated physical weight derives from component metadata")
-	check(game.phase in ["warmup", "running", "overtime"], "client remains in live match")
-	print("SNAPSHOTS %d" % (game.last_snapshot - initial_frame))
+	check(game.phase in ["setup", "running", "overtime"], "client remains in live match")
+	print("SNAPSHOTS %d complete of %d, longest observed gap %d ms" % [complete_frames, game.last_snapshot - initial_frame, worst_gap])
 	print("OBSERVED")
 	deadline = Time.get_ticks_msec() + 15000
 	while not FileAccess.file_exists(release) and Time.get_ticks_msec() < deadline:
 		await physics_frame
 	check(FileAccess.file_exists(release), "all clients finish observation before any disconnect")
+	while game.round_number == active_round and Time.get_ticks_msec() < deadline:
+		await physics_frame
+	check(game.round_number == active_round + 1 and game.phase == "setup", "client enters shared next round")
+	for human in humans():
+		check(game.arena.in_break_room(game.actors[human].position), "connected human staged in break room")
 	game.leave_session()
 	check(game.actors.is_empty() and game.remote_targets.is_empty() and game.snapshot_parts.is_empty(), "client leave clears replicated state")

@@ -16,12 +16,14 @@ func _run() -> void:
 	root.add_child(game)
 	current_scene = game
 	await process_frame
-	game.start_game(4, true)
+	game._add_human(1, "Test Employee")
+	game._begin_round()
+	game._enter_match()
 	await process_frame
 	game.phase = "running"
 	var player = game.actors[1]
 	var victim = game.actors[-1]
-	check(game.PROTOCOL == 6, "killstreaks share protocol 6 snapshots")
+	check(game.PROTOCOL == 11, "killstreaks share protocol 11 snapshots")
 	check(game.KILLSTREAK_PLANE == 3 and game.KILLSTREAK_RADAR == 6 and game.KILLSTREAK_HR == 9 and game.KILLSTREAK_RIFLE == 12, "killstreak thresholds")
 	check(game.PLANE_SECONDS == 20.0 and game.RIFLE_ROUNDS == 60 and is_equal_approx(game.RIFLE_DAMAGE, 50.0), "killstreak contract constants")
 	grant_kills(player, victim, 12)
@@ -50,7 +52,7 @@ func grant_kills(player, victim, count: int) -> void:
 		victim.dead_until = 0.0
 		victim.motor_enabled = true
 		game.ui._clear_notices()
-		game._damage(victim, 1, 1000.0, Vector3.ZERO, "test")
+		game._damage(victim, 1, 1000.0, Vector3.ZERO, "chair")
 		var notices := notices_text()
 		var kills := index + 1
 		match kills:

@@ -156,8 +156,8 @@ func _run() -> void:
 	current_scene = game
 	await wait_real(0.3)
 	bindings(KEY_TAB)
-	game.start_game(1, true)
-	check(current_scene == game and game.solo and game.actors.size() == 2, "current scene starts solo with one bot")
+	preload("res://tests/match_fixture.gd").stage(game)
+	check(current_scene == game and game.actors.size() == 5, "staged scene has the test employee and four bots")
 	for actor: Node in game.actors.values():
 		actor.is_bot = false
 	game.phase = "running"
@@ -281,7 +281,7 @@ func _run() -> void:
 	while game.round_number == previous_round and Time.get_ticks_msec() < deadline:
 		await process_frame
 	await wait_real(0.1)
-	check(game.round_number == previous_round + 1 and game.phase == "warmup", "12-second results automatically start next round")
+	check(game.round_number == previous_round + 1 and game.phase == "setup", "12-second results automatically start next round")
 	check(game.ui._hud.is_visible_in_tree() and not game.ui._results.visible and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED, "automatic round restores HUD and capture: hud=%s results=%s mouse=%s menu=%s focus=%s" % [game.ui._hud.visible, game.ui._results.visible, Input.mouse_mode, game.menu.is_open, root.has_focus()])
 	actor.position = Vector3(0, 0.1, -8)
 	await wait_real(0.2)

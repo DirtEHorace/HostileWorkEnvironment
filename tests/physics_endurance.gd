@@ -90,7 +90,7 @@ func sample(new_round: bool) -> void:
 		if game.held_bodies.has(id):
 			check(is_instance_valid(held), "no dangling held reference %s" % id)
 			if is_instance_valid(held):
-				check(held.holder_id == id and held.available and not held.freeze and held.visible and not held.remaining_parts.is_empty(), "physical held body %s" % id)
+				check(held.holder_id == id and held.available and held.freeze and held.visible and not held.remaining_parts.is_empty(), "physical held body %s" % id)
 				check(actor.weapon_kind == held.kind and actor.remaining_parts == held.remaining_parts, "no phantom held components %s" % id)
 				check(not actor._world_carry.visible and not actor._view_carry.visible, "no duplicate carry %s" % id)
 				if data.held != held.get_instance_id() and not new_round:
@@ -113,7 +113,7 @@ func sample(new_round: bool) -> void:
 			check(game.actors.has(prop.holder_id) and game.held_bodies.get(prop.holder_id, -1) == id, "reverse held graph")
 		for body in [prop] + prop._bodies.values():
 			body_state(body, "pickup")
-			check(body.freeze == (not prop.available or prop.remaining_parts.is_empty()), "pickup/components remain real physics")
+			check(body.freeze == (prop.holder_id != 0 or not prop.available or prop.remaining_parts.is_empty()), "pickup/components freeze only when held or unavailable")
 		for part in prop._bodies:
 			check(part in prop.remaining_parts and prop._bodies[part].get_meta("pickup_ref") == prop and prop._joints.has(part), "articulated component graph")
 	for shot in game.projectiles.values():
@@ -146,7 +146,7 @@ func census() -> void:
 	var snapshot: Dictionary = game._snapshot()
 	var raw := var_to_bytes(snapshot).size()
 	check(raw <= 262144, "raw snapshot budget", "bytes=%d" % raw)
-	check(snapshot.actors.size() == 8 and snapshot.supplies.size() == 277 and snapshot.drops.size() <= 32 and snapshot.shots.size() <= 64, "snapshot entity budgets")
+	check(snapshot.actors.size() == 8 and snapshot.supplies.size() == 293 and snapshot.drops.size() <= 32 and snapshot.shots.size() <= 64, "snapshot entity budgets")
 	for person in snapshot.actors:
 		check(person.rig.size() == 11, "snapshot eleven limbs")
 	peaks.bodies = maxi(peaks.bodies, bodies.size())
@@ -174,18 +174,21 @@ func _run() -> void:
 	game = scene.instantiate()
 	root.add_child(game)
 	current_scene = game
-	if not game.has_method("start_game"):
+	if not game.has_method("join_game"):
 		push_error("PHYSICS ENDURANCE: Main failed to compile")
 		quit(1)
 		return
-	game.match_duration = 20.0
-	game.start_game(7, true)
+	game.match_duration = game.SETUP_SECONDS + 15.0
+	preload("res://tests/match_fixture.gd").stage(game)
+	# Exercise the full eight-rig simulation budget.
+	for index in range(4, 7):
+		game._spawn_actor(-index - 1, game.BOT_NAMES[index], true)
 	game.actors[1].is_bot = true
 	game.brains[1] = Bot.new()
 	for id in game.pickups:
 		if not game.pickups[id].dynamic_drop:
 			supplies[id] = game.pickups[id].get_instance_id()
-	check(supplies.size() == 277, "277 authored supplies")
+	check(supplies.size() == 293, "293 authored indoor and outdoor supplies")
 	for id in game.actors:
 		var actor = game.actors[id]
 		stats[id] = {"identity": actor.get_instance_id(), "rids": actor.collision_rids(), "last": actor.position, "health": actor.health, "score": 0, "shots": 0, "kos": 0, "pickups": 0, "held": 0, "distance": 0.0, "routes": 0}
@@ -204,8 +207,8 @@ func _run() -> void:
 		var new_round: bool = game.round_number != previous_round
 		if new_round:
 			restarts += 1
-			check(game.round_number == previous_round + 1 and previous_phase == "results" and game.phase == "warmup", "automatic next round")
-			check(game.remaining > 4.8 and game.remaining <= 5.0, "actual five second warmup")
+			check(game.round_number == previous_round + 1 and previous_phase == "results" and game.phase == "setup", "automatic next round")
+			check(game.remaining > 29.8 and game.remaining <= 30.0, "actual 30 second warmup")
 			check(game.projectiles.is_empty() and game.pickup_returns.is_empty() and game.charge_starts.is_empty(), "reset transient registries")
 			for identity in old_drops:
 				check(not is_instance_id_valid(identity), "old dynamic identities freed at reset")
@@ -215,6 +218,8 @@ func _run() -> void:
 			await process_frame
 			check(game.ui._hud.visible and not game.ui._results.visible, "restart UI after deferred frame")
 		sample(new_round)
+		if game.phase == "setup":
+			game.remaining = minf(game.remaining, 5.0)
 		if game.phase == "results" and previous_phase != "results":
 			results += 1
 			await process_frame

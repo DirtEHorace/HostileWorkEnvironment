@@ -1,0 +1,50 @@
+#!/bin/bash
+set -euo pipefail
+cd /opt/hwe
+exec 9>.update.lock
+flock -n 9 || exit 0
+export GIT_TERMINAL_PROMPT=0
+if [[ ! -d source/.git ]]; then
+  git clone --single-branch --branch master https://github.com/f-prime/HostileWorkEnvironment.git source
+else
+  git -C source pull --ff-only origin master
+fi
+sha=$(git -C source rev-parse HEAD)
+target=releases/$sha
+previous=$(readlink current || true)
+[[ $previous != "$target" ]] || exit 0
+if [[ ! -x $target/hwe-server ]]; then
+  tmp=$(mktemp -d "$PWD/releases/.build.XXXXXXXX")
+  trap 'rm -rf "$tmp"' EXIT
+  mkdir "$tmp/project" "$tmp/release"
+  git -C source archive HEAD | tar -x -C "$tmp/project"
+  # Limit import concurrency on the small game server.
+  printf '\n[threading]\nworker_pool/max_threads=2\n\n[editor]\nimport/use_multiple_threads=false\n' >> "$tmp/project/project.godot"
+  godot --headless --path "$tmp/project" --import
+  git -C source show HEAD:project.godot > "$tmp/project/project.godot"
+  godot --headless --path "$tmp/project" --export-release 'Linux Server' "$tmp/release/hwe-server"
+  chmod 755 "$tmp/release" "$tmp/release/hwe-server"
+  mv -T "$tmp/release" "$target"
+fi
+activate() {
+  ln -sfn "$1" current.next
+  mv -Tf current.next current
+  sudo -n /usr/bin/systemctl restart hwe.service
+}
+if activate "$target"; then
+  for _ in {1..20}; do
+    if systemctl is-active --quiet hwe.service && ss -Huln 'sport = :7777' | grep -q .; then
+      echo "Deployed $sha"
+      # Keep the previous working build for rollback.
+      for old in releases/*; do
+        [[ ${old##*/} =~ ^[0-9a-f]{40}$ && -O $old ]] || continue
+        [[ $old == "$previous" || $old == "$target" || ! -d $old ]] || rm -rf "$old"
+      done
+      exit 0
+    fi
+    sleep 1
+  done
+fi
+echo "Startup failed for $sha" >&2
+if [[ -n $previous ]]; then activate "$previous"; else rm -f current; fi
+exit 1

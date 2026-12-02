@@ -48,11 +48,11 @@ func _run() -> void:
 	game = scene.instantiate()
 	root.add_child(game)
 	current_scene = game
-	if not game.has_method("start_game"):
+	if not game.has_method("join_game"):
 		push_error("Component integration: main script did not compile")
 		quit(1)
 		return
-	game.start_game(1, true)
+	preload("res://tests/match_fixture.gd").stage(game)
 	game.set_process(false)
 	game.set_physics_process(false)
 	game.phase = "running"
@@ -152,7 +152,7 @@ func late_join(snapshot: Dictionary, drop_id: int) -> void:
 	set_multiplayer(api, replica.get_path())
 	var state: Dictionary = bytes_to_var(var_to_bytes(snapshot))
 	replica._apply_snapshot(state)
-	check(state.supplies.size() == 277, "late join carries every authored supply, including IDs above 44")
+	check(state.supplies.size() == 293, "late join carries every authored indoor and outdoor supply")
 	var drop = replica.pickups[drop_id]
 	check(drop.dynamic_drop and drop.remaining_parts == Catalog.component_ids("toilet").slice(2), "late join reconstructs partial toilet drop")
 	for data: Dictionary in state.shots:
