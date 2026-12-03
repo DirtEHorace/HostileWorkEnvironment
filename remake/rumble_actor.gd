@@ -52,6 +52,7 @@ var _motor_input: Dictionary = {}
 var _camera_position := Vector3.ZERO
 var _eye_shape := SphereShape3D.new()
 var _eye_history := false
+var _eye_snap := false
 var _normal_cull_mask := 0
 var _view_lead := Vector3.ZERO
 var _view_inputs: Array = []
@@ -348,6 +349,7 @@ func set_pose(pos: Vector3, yaw: float, pitch: float) -> void:
 	_view_inputs.clear()
 	_view_age = INF
 	_eye_history = false
+	_eye_snap = true
 	if is_instance_valid(camera):
 		camera.rotation = Vector3(aim_pitch, aim_yaw, 0.0)
 		camera.global_position = _camera_position
@@ -580,8 +582,13 @@ func _process(delta: float) -> void:
 	var head := _rig.bodies[2]
 	var eye := head.global_position + Vector3.UP * 0.05
 	if is_local and simulation_enabled:
-		eye = head.get_global_transform_interpolated().origin + Vector3.UP * 0.05
-		eye.y = lerpf(_camera_position.y, eye.y, 1.0 - exp(-delta * 16.0))
+		if _eye_snap:
+			# A teleport must not leave the camera interpolating from the old spot.
+			eye = head.global_position + Vector3.UP * 0.05
+			_eye_snap = false
+		else:
+			eye = head.get_global_transform_interpolated().origin + Vector3.UP * 0.05
+			eye.y = lerpf(_camera_position.y, eye.y, 1.0 - exp(-delta * 16.0))
 	if is_local and not simulation_enabled:
 		var blend := 1.0 - exp(-24.0 * delta)
 		if _can_predict_view():
