@@ -705,6 +705,8 @@ func _build_break_room() -> void:
 	_wall(Vector3(-5, 0, 26), Vector3(5, 0, 26), 3.6)
 	_label("BREAK ROOM  /  SAFE ZONE", Vector3(0, 2.4, 25.85), 38, CREAM, PI)
 	_label("MAIN FLOOR", Vector3(0, 3.1, 18.18), 38, ORANGE)
+	_box(Vector3(0, 0.48, 25.35), Vector3(1.35, 0.96, 0.75), BAY_WOOD, true)
+	_pickup("sandwich", Vector3(0, 0.97, 25.28))
 	break_door = StaticBody3D.new()
 	break_door.collision_mask = 0
 	break_door.position = Vector3(0, 1.8, 18)
@@ -853,6 +855,8 @@ func _pickup(kind: String, at: Vector3, yaw: float = 0.0, support_id: int = -1) 
 	var bounds: AABB = Transform3D(Basis(Vector3.UP, world_yaw), feet) * shape_node.transform * AABB(-size * 0.5, size)
 	shape_node.free()
 	_furnishing_bounds.append(bounds)
+	if Catalog.FOOD.has(kind):
+		return id
 	# Reserve authored envelopes, not duplicate bodies. Include small chairs and
 	# appliances so initial routes are valid with every actual prop instantiated.
 	_navigation_bounds.append(AABB(bounds.position - Vector3(ACTOR_RADIUS, ACTOR_HEIGHT, ACTOR_RADIUS), bounds.size + Vector3(ACTOR_RADIUS * 2, ACTOR_HEIGHT, ACTOR_RADIUS * 2)))
@@ -893,6 +897,7 @@ func _build_department_floor(y: float, level: int) -> void:
 		else:
 			_archive_cases(x+2.25, y, 1)
 		_pickup("phone", Vector3(x + (0.5 if accounts else -0.5), y, -14.85), PI, desk_id)
+		_pickup("apple", Vector3(x + (-0.52 if accounts else 0.52), y, -14.99), 0.0, desk_id)
 		_pickup("plant", Vector3(x + 4.3, y, -16.8))
 		_pickup("cabinet", Vector3(x - 4, y, -16.8))
 		if i == 0:
@@ -981,6 +986,8 @@ func _build_department_floor(y: float, level: int) -> void:
 		_pickup("sink", Vector3(24, y, z), PI * 0.5)
 	var stand := _pickup("washstand", Vector3(24, y, 12.8))
 	_pickup("dispenser", Vector3(24, y, 12.8), 0, stand)
+	if level == 0:
+		_pickup("rotten_banana", Vector3(24.0, y, 12.55), 0.0, stand)
 	_pickup("bin", Vector3(14.3, y, 13))
 	_pickup("mirror", Vector3(24.83, y + 1.24, 10), -PI/2)
 	_label("WASH / REPEAT", Vector3(24.8, y + 2.75, 10), 24, CREAM, -PI * 0.5)

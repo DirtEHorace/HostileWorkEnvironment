@@ -131,6 +131,21 @@ func run() -> void:
 	kit.speeds[1] = Vector3.LEFT * 9
 	kit.step(0.03, game.actors[1], game.actors)
 	check(kit.impacts > 0 and kit.speeds[1].x > 0 and victim.health == 100 and victim.velocity.is_zero_approx(), "prank bounces off a coworker without damage or knockback")
+	var spitballs: int = kit.SPITBALLS
+	toward = kit.items[spitballs].global_position + Vector3.UP * 0.035 - view.eye.global_position
+	view.yaw = atan2(-toward.x, -toward.z)
+	view.pitch = asin(toward.normalized().y)
+	view.update_eye(0.0)
+	root.push_input(interact, true)
+	check(kit.modes[spitballs] == kit.IN_HAND, "Interact equips the spitballs from the desk")
+	root.push_input(attack, true)
+	check(kit.modes[spitballs] == kit.IN_FLIGHT and game.projectiles.is_empty(), "Attack shoots a harmless spitball")
+	var impacts: int = kit.impacts
+	kit.items[spitballs].global_position = head + Vector3.RIGHT * 0.30
+	kit.speeds[spitballs] = Vector3.LEFT * 24.0
+	kit.step(0.025, game.actors[1], game.actors)
+	check(kit.impacts > impacts and kit.modes[spitballs] == kit.ON_DESK and victim.health == 100,
+		"spitballs register an impact and return to the desk without damage")
 	Input.action_release("jump")
 	game._process(game.remaining)
 	check(game.desk_kits.is_empty() and not is_instance_valid(kit), "buzzer removes even airborne stationery")

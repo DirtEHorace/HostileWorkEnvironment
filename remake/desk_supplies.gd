@@ -1,13 +1,14 @@
 extends Node3D
 ## One employee's setup-only props. No rigid bodies, combat callbacks or impulses.
 const Catalog = preload("res://remake/weapon_catalog.gd")
-const NAMES := ["keyboard", "stapler", "blue pen", "red pen"]
-const OFFSETS := [Vector3.ZERO, Vector3(-0.48, 0, -0.10), Vector3(0.40, 0, 0.04), Vector3(0.55, 0, -0.11)]
+const NAMES := ["keyboard", "stapler", "blue pen", "red pen", "spitballs"]
+const OFFSETS := [Vector3.ZERO, Vector3(-0.48, 0, -0.10), Vector3(0.40, 0, 0.04), Vector3(0.55, 0, -0.11), Vector3(0.48, 0, 0.25)]
+const SPITBALLS := 4
 enum { ON_DESK, IN_HAND, IN_FLIGHT }
 var items: Array[Node3D] = []
-var modes := [ON_DESK, ON_DESK, ON_DESK, ON_DESK]
-var speeds := [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]
-var ages := [0.0, 0.0, 0.0, 0.0]
+var modes: Array[int] = []
+var speeds: Array[Vector3] = []
+var ages: Array[float] = []
 var keyboard: RumblePickup
 var chair: Vector3
 var rise := 0.0
@@ -27,12 +28,20 @@ func build(key: RumblePickup, seat: Vector3) -> void:
 		var prop := Node3D.new()
 		add_child(prop)
 		items.append(prop)
+		modes.append(ON_DESK)
+		speeds.append(Vector3.ZERO)
+		ages.append(0.0)
 		if i == 0:
 			prop.add_child(Catalog.make_model("keyboard"))
 		elif i == 1:
 			_box(prop, Vector3(0.08, 0.018, 0.20), Vector3(0, 0.009, 0), Color("34353a"))
 			_box(prop, Vector3(0.056, 0.028, 0.16), Vector3(0, 0.033, 0), Color.SILVER)
 			_box(prop, Vector3(0.075, 0.035, 0.19), Vector3(0, 0.057, 0), Color("913d36")).rotation.x = 0.10
+		elif i == SPITBALLS:
+			_box(prop, Vector3(0.11, 0.006, 0.09), Vector3(0, 0.003, 0), Color("a6b4a0"))
+			for at in [Vector3(-0.02, 0.022, -0.02), Vector3(0.02, 0.022, 0), Vector3(-0.01, 0.022, 0.02)]:
+				_box(prop, Vector3(0.031, 0.030, 0.029), at, Color("f1eee2")).rotation.y = at.x * 30.0
+			_box(prop, Vector3(0.043, 0.037, 0.039), Vector3.ZERO, Color("f1eee2")).rotation = Vector3(0.45, 0.6, 0.17)
 		else:
 			var ink := Color("294e93") if i == 2 else Color("a33e43")
 			_box(prop, Vector3(0.016, 0.016, 0.16), Vector3(0, 0.009, 0), ink)
@@ -57,9 +66,17 @@ func _box(parent: Node, size: Vector3, at: Vector3, color: Color) -> MeshInstanc
 func _rest(i: int) -> void:
 	modes[i] = ON_DESK
 	items[i].global_transform = Transform3D(Basis(Vector3.UP, 0.35 * i), keyboard.home_position + OFFSETS[i])
+	if i == SPITBALLS:
+		_spitball_art(false)
 	if i == 0:
 		items[i].hide()
 		keyboard.show()
+
+
+func _spitball_art(in_flight: bool) -> void:
+	var prop := items[SPITBALLS]
+	for child: Node3D in prop.get_children():
+		child.visible = (child == prop.get_child(-1)) == in_flight
 
 
 func _exit_tree() -> void:
@@ -113,7 +130,12 @@ func toss() -> void:
 	_hold(i)
 	modes[i] = IN_FLIGHT
 	ages[i] = 0.0
-	speeds[i] = -aim().z * 10.0 + Vector3.UP * 2.0
+	if i == SPITBALLS:
+		_spitball_art(true)
+		items[i].global_position = eye() + aim() * Vector3(0.04, -0.05, -0.28)
+		speeds[i] = -aim().z * 24.0
+	else:
+		speeds[i] = -aim().z * 10.0 + Vector3.UP * 2.0
 
 
 func step(delta: float, owner_actor: RumbleActor, employees: Dictionary) -> void:
@@ -131,7 +153,8 @@ func step(delta: float, owner_actor: RumbleActor, employees: Dictionary) -> void
 				_rest(i)
 				continue
 			var from := items[i].global_position
-			var speed: Vector3 = speeds[i] + Vector3.DOWN * 9.8 * delta
+			var gravity := 3.0 if i == SPITBALLS else 9.8
+			var speed: Vector3 = speeds[i] + Vector3.DOWN * gravity * delta
 			var to := from + speed * delta
 			var query := PhysicsRayQueryParameters3D.create(from, to, 1 | 4)
 			query.exclude = keyboard.collision_rids()
@@ -154,6 +177,9 @@ func step(delta: float, owner_actor: RumbleActor, employees: Dictionary) -> void
 					impacts += 1
 					last_impact = to
 					thunk.emit(to)
+				if i == SPITBALLS:
+					_rest(i)
+					continue
 				speed = speed.bounce(normal) * 0.38
 				to += normal * 0.025
 			speeds[i] = speed
@@ -177,6 +203,8 @@ func apply(data: Array, fresh: bool) -> void:
 		modes[i] = entry[1]
 		items[i].global_transform = entry[2]
 		items[i].show()
+		if i == SPITBALLS:
+			_spitball_art(modes[i] == IN_FLIGHT)
 		if i == 0:
 			keyboard.hide()
 	if not fresh and impacts < int(data[1]):

@@ -65,6 +65,8 @@ func _ready() -> void:
 	if component_id not in ids:
 		component_id = ids[0]
 	var descriptor: Dictionary = Catalog.component(kind, component_id)
+	if Catalog.FOOD.has(kind):
+		life = float(Catalog.FOOD[kind].throw_life)
 	var bounds: AABB = descriptor["bounds"]
 	mass = maxf(0.001, float(descriptor["mass"]))
 	radius = bounds.size.length() * 0.5
@@ -159,7 +161,8 @@ func arm(new_owner: int, owner_rids: Array[RID]) -> void:
 	_throw_origin = global_position if is_inside_tree() else position
 	_slow_time = 0.0
 	_expired = false
-	life = MAX_LIFE
+	if not Catalog.FOOD.has(kind):
+		life = MAX_LIFE
 	armed = true
 	sleeping = false
 	_previous_velocity = linear_velocity
@@ -177,7 +180,7 @@ func record_hit(actor_id: int) -> void:
 func simulate(delta: float) -> void:
 	if not simulation_enabled or _expired or delta <= 0.0 or not is_inside_tree():
 		return
-	life = maxf(0.0, minf(life, MAX_LIFE) - delta)
+	life = maxf(0.0, life - delta)
 	_throw_age += delta
 	if _throw_age >= 0.3 and global_position.distance_to(_throw_origin) > radius + 0.5:
 		for rid in _owner_rids:

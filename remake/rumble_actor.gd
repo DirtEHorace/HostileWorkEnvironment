@@ -19,6 +19,8 @@ var nickname: String = ""
 var is_bot: bool = false
 var is_local: bool = false
 var health: float = 100.0
+var poisoned := false
+var poison_doses: Array[float] = []
 var score: int = 0
 var deaths: int = 0
 var weapon_kind: String = ""
@@ -419,6 +421,9 @@ func desk_posture(rise: float, yaw: float, pitch: float) -> void:
 			pose = pose.interpolate_with(Transform3D(Basis.IDENTITY, standing), rise / PEEK_RISE)
 		if i == 2:
 			pose.basis = Basis.from_euler(Vector3(pitch, yaw, 0), EULER_ORDER_YXZ)
+		elif i == 1:
+			var turn := clampf(wrapf(yaw, -PI, PI) * 0.3, -0.48, 0.48)
+			pose.basis = Basis(Vector3.UP, turn) * pose.basis
 		_rig.bodies[i].global_transform = pose
 
 
@@ -433,6 +438,8 @@ func leave_workstation(chair: Vector3) -> void:
 
 func reset_at(pos: Vector3) -> void:
 	health = 100.0
+	poison_doses.clear()
+	poisoned = false
 	motor_enabled = true
 	_motor_input.clear()
 	dead_until = 0.0

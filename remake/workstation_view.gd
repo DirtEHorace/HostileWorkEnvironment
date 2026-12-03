@@ -115,7 +115,9 @@ func update_eye(delta: float) -> void:
 	if is_instance_valid(kit):
 		var index := kit.target(eye.global_position, forward)
 		if kit.modes.has(DeskSupplies.IN_HAND):
-			hint += "     %s   •   Toss %s" % [ui._binding("attack", "LMB"), DeskSupplies.NAMES[kit.modes.find(DeskSupplies.IN_HAND)]]
+			var held: int = kit.modes.find(DeskSupplies.IN_HAND)
+			var verb := "Shoot" if held == DeskSupplies.SPITBALLS else "Toss"
+			hint += "     %s   •   %s %s" % [ui._binding("attack", "LMB"), verb, DeskSupplies.NAMES[held]]
 		elif index >= 0:
 			hint += "     %s   •   Pick up %s" % [ui._binding("interact", "E"), DeskSupplies.NAMES[index]]
 		elif aligned:

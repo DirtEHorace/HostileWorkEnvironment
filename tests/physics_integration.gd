@@ -109,8 +109,9 @@ func world_stability() -> void:
 	for id in game.pickups:
 		var prop = game.pickups[id]
 		identities[id] = prop.get_instance_id()
-		check(prop is RigidBody3D and prop.simulation_enabled and prop.freeze == (prop.kind in Catalog.MOUNTED) and prop.gravity_scale > 0.0,
-			"world prop %s simulates gravity unless mounted (%s)" % [id, prop.kind])
+		var dormant_food: bool = Catalog.FOOD.has(prop.kind)
+		check(prop is RigidBody3D and prop.simulation_enabled and prop.freeze == (prop.kind in Catalog.MOUNTED or dormant_food) and prop.gravity_scale > 0.0,
+			"world prop %s simulates gravity unless mounted or dormant food (%s)" % [id, prop.kind])
 	var initial: Dictionary = game._snapshot()
 	print("PHYSICS WORLD initial raw_snapshot_bytes=%d props=%d" % [var_to_bytes(initial).size(), game.pickups.size()])
 	var started := Time.get_ticks_msec()

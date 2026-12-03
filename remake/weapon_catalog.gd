@@ -8,10 +8,15 @@ const KINDS := ["chair", "keyboard", "monitor", "cushion", "extinguisher", "copi
 	"water_cooler", "coffee_machine", "microwave", "fridge", "sink", "dispenser", "phone", "server_rack",
 	"shrub", "fence_board", "garden_rock", "helicopter_key", "cuck_chair", "helicopter_wreck", "rpg", "chainsaw", "felled_tree", "leaf_blower",
 	"bookcase", "cubicle_panel", "cubicle_return", "accounts_panel", "stall_partition", "stall_door", "reception_counter", "cafe_counter", "washstand", "mirror",
-	"poster", "chart", "locker", "bench", "strip_light", "outlet", "ceiling_light"]
+	"poster", "chart", "locker", "bench", "strip_light", "outlet", "ceiling_light", "apple", "sandwich", "rotten_banana"]
 const MOUNTED := ["mirror", "poster", "chart", "strip_light", "outlet", "ceiling_light"]
 const FULL_CHARGE_SECONDS := 0.5
 const OBJECTIVE_ITEMS := ["helicopter_key", "cuck_chair"]
+const FOOD := {
+	"apple": {"heal": 20.0, "damage": 20.0, "respawn": 20.0, "throw_life": 30.0},
+	"sandwich": {"heal": 75.0, "damage": 10.0, "respawn": 45.0, "throw_life": 10.0},
+	"rotten_banana": {"heal": 0.0, "damage": 10.0, "respawn": 15.0, "throw_life": 15.0},
+}
 const OBJECTIVE_GLOW := Color.WHITE
 const OBJECTIVE_GLOW_ENERGY := 3.5
 ## Right first-person fist in camera space: the carried prop's nearest surface
@@ -398,7 +403,7 @@ static func make_component_model(kind: String, id: String, centered: bool = true
 	var center: Vector3 = data.bounds.get_center() if centered else Vector3.ZERO
 	for index in entry.geometry.size():
 		var descriptor: Dictionary = entry.geometry[index]
-		var art := descriptor if descriptor.material.emission_enabled else OfficeArt.finish(kind, id, data.material, descriptor, index)
+		var art := descriptor if FOOD.has(kind) or descriptor.material.emission_enabled else OfficeArt.finish(kind, id, data.material, descriptor, index)
 		var mesh := MeshInstance3D.new()
 		mesh.name = descriptor.name
 		mesh.mesh = art.mesh
@@ -430,6 +435,45 @@ static func _build_recipe(kind: String) -> Dictionary:
 	var material := "plastic"
 	var parts: Array = []
 	match kind:
+		"apple":
+			title = "Apple"
+			paint = Color("aa252c")
+			material = "food"
+			parts.append(_part(kind, title, material, 0.18, [
+				_s("Body", Vector3(0, 0.061, 0), Vector3(0.124, 0.124, 0.119), paint),
+				_s("Shoulder", Vector3(-0.021, 0.085, 0.012), Vector3(0.073, 0.071, 0.084), Color("bd3234")),
+				_rod("Stem", Vector3(0, 0.112, 0), Vector3(0.014, 0.15, -0.005), 0.005, Color("583a23"))]))
+		"sandwich":
+			title = "Sandwich"
+			paint = Color("c08346")
+			material = "food"
+			var layers := []
+			for level in 3:
+				var y := 0.012 + level * 0.048
+				layers.append(_b("ToastCrust", Vector3(0, y, 0), Vector3(0.208, 0.024, 0.176), paint))
+				layers.append(_b("Toast", Vector3(0, y + 0.009, 0), Vector3(0.191, 0.009, 0.161), Color("e5bd80")))
+				if level == 2:
+					for stripe in range(-2, 3):
+						layers.append(_b("GrillMark", Vector3(stripe * 0.032, y + 0.014, 0), Vector3(0.005, 0.002, 0.148), Color("9b6230")))
+				else:
+					layers.append(_b("Cheese", Vector3(0, y + 0.017, 0), Vector3(0.194, 0.005, 0.159), Color("f5b947"), Vector3(0, 0.15, 0)))
+					layers.append(_b("Lettuce", Vector3(0, y + 0.025, 0), Vector3(0.217, 0.009, 0.166), Color("62943a"), Vector3(0, -0.08, 0)))
+					for side in [-1, 1]:
+						layers.append(_c("Tomato", Vector3(side * 0.046, y + 0.034, 0.026), 0.046, 0.011, Color("ba3a2c")))
+			parts.append(_part(kind, title, material, 0.32, layers))
+		"rotten_banana":
+			title = "Rotten Banana"
+			paint = Color("85813a")
+			material = "food"
+			var curve := []
+			for i in 9:
+				var t := (float(i) - 4.0) / 4.0
+				var at := Vector3(t * 0.108, 0.024 + t * t * 0.054, 0)
+				var width := lerpf(0.056, 0.023, absf(t))
+				curve.append(_s("Peel", at, Vector3(0.049, width, width), paint.darkened(0.14 * (i % 3))))
+				curve.append(_s("Bruise", at + Vector3(0, 0, width * 0.41), Vector3(0.019, 0.014, 0.009), Color("443d25")))
+			curve.append(_rod("Stem", Vector3(-0.106, 0.074, 0), Vector3(-0.13, 0.104, 0), 0.009, Color("52492b")))
+			parts.append(_part(kind, title, material, 0.16, curve))
 		"poster", "chart", "locker", "bench", "strip_light", "outlet", "ceiling_light":
 			var size: Vector3 = {"poster":Vector3(2.6,1.75,0.08), "chart":Vector3(3.4,1.8,0.045),
 				"locker":Vector3(0.5,2,1.2), "bench":Vector3(2,0.44,0.65),
@@ -1036,6 +1080,10 @@ static func _finish(title: String, color: Color, material: String, parts: Array)
 		elif title == "Cuck Chair":
 			data.damage = 99.0
 			data.speed = 29.0
+		elif FOOD.has(part.id):
+			data.damage = FOOD[part.id].damage
+			data.speed = 24.0
+			data.knockback = 1.0
 		data.make_read_only()
 		part.geometry.make_read_only()
 		var entry := {"spec": data, "geometry": part.geometry}

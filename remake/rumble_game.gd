@@ -13,7 +13,9 @@ const Effects = preload("res://remake/rumble_effects.gd")
 const RoofAccess = preload("res://remake/roof_access.gd")
 const Minion = preload("res://remake/rumble_minion.gd")
 const LoadoutRules = preload("res://remake/loadouts.gd")
-const PROTOCOL := 22
+const PROTOCOL := 23
+const FOOD_POISON_SECONDS := 5.0
+const FOOD_POISON_PER_SECOND := 4.0
 const CHAT_LIMIT := 40
 const MESSAGE_LENGTH := 240
 const POWER_TOOLS := ["chainsaw", "leaf_blower"]
@@ -107,6 +109,10 @@ var phase := "lobby":
 				if value == "running" and not menu.is_open and DisplayServer.get_name() != "headless":
 					Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		phase = value
+		if value == "running" and multiplayer.is_server():
+			for prop: RumblePickup in pickups.values():
+				if not prop.dynamic_drop and Catalog.FOOD.has(prop.kind):
+					_restore_supply(prop, true)
 		if music and not dedicated and DisplayServer.get_name() != "headless":
 			if value in ["setup", "running", "overtime"]:
 				if not music.playing:
@@ -194,6 +200,8 @@ func _ready() -> void:
 		prop.rotation.y = float(entry.get("yaw", 0.0))
 		prop.name = "Supply%d" % index
 		add_child(prop)
+		if Catalog.FOOD.has(prop.kind):
+			prop.set_available(false)
 		pickups[index] = prop
 		arena.track_pickup(prop)
 	pickup_serial = arena.pickup_spawns.size()
@@ -1087,6 +1095,12 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 		return
 	match action:
 		"killstreak":
+			if Catalog.FOOD.has(actor.weapon_kind):
+				if not planes.has(id):
+					_consume_food(actor)
+				else:
+					_use_active_killstreak(id, payload)
+				return
 			if _use_active_killstreak(id, payload):
 				return
 			if _activate_killstreak(id, actor):
@@ -1184,11 +1198,20 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 				var loose := _new_pickup(prop.kind, PackedStringArray([book]), prop.global_transform)
 				prop.set_parts(remaining)
 				prop = loose
+			if Catalog.FOOD.has(prop.kind) and not prop.dynamic_drop:
+				if not _make_body_room():
+					_action_notice(id, "Too many loose items nearby.")
+					return
+				var serving := _new_pickup(prop.kind, prop.remaining_parts, prop.global_transform)
+				serving.walk_through = true
+				prop.set_available(false)
+				pickup_returns[prop.pickup_id] = now + float(Catalog.FOOD[prop.kind].respawn)
+				prop = serving
 			_take_hold(actor, prop)
 			_broadcast("combat_event", ["pickup", id, 0, actor.position, prop.kind])
 		"pickup_piece":
 			var piece: RumbleProjectile = projectiles.get(int(payload.get("id", -1)))
-			if not piece or piece.armed or actor.position.distance_to(piece.position) > 3.4:
+			if not piece or piece.armed or Catalog.FOOD.has(piece.kind) or actor.position.distance_to(piece.position) > 3.4:
 				return
 			if not _line_clear(actor.camera.global_position, piece.global_position):
 				return
@@ -1627,7 +1650,7 @@ func _blow(actor: RumbleActor, tool: RumblePickup) -> void:
 		prop.blow_loose(actor.actor_id, flow, speed)
 		_settle_supported_props(prop)
 	for piece: RumbleProjectile in projectiles.values():
-		if piece.armed or piece.is_office_rocket() or not _gust_reaches(eye, aim, piece.position, exclusions):
+		if piece.armed or piece.is_office_rocket() or Catalog.FOOD.has(piece.kind) or not _gust_reaches(eye, aim, piece.position, exclusions):
 			continue
 		piece.linear_velocity = flow * _gust_object_speed(piece.mass, eye.distance_to(piece.position))
 		var spec := Catalog.component(piece.kind, piece.component_id)
@@ -1774,6 +1797,34 @@ func _take_hold(actor: RumbleActor, prop: RumblePickup) -> void:
 	_settle_supported_props(prop)
 
 
+func _consume_food(actor: RumbleActor) -> void:
+	var prop: RumblePickup = pickups.get(int(held_bodies.get(actor.actor_id, -1)))
+	if not prop or not prop.dynamic_drop or prop.holder_id != actor.actor_id or not Catalog.FOOD.has(prop.kind):
+		return
+	var food: Dictionary = Catalog.FOOD[prop.kind]
+	if prop.kind == "rotten_banana":
+		actor.poison_doses.append(FOOD_POISON_SECONDS)
+		actor.poisoned = true
+		_action_notice(actor.actor_id, "That banana was rotten.")
+	else:
+		actor.health = minf(100.0, actor.health + float(food.heal))
+	_remove_drop(prop.pickup_id)
+
+
+func _update_food_poison(delta: float) -> void:
+	for actor: RumbleActor in actors.values():
+		if actor.poison_doses.is_empty():
+			continue
+		var seconds := 0.0
+		for i in range(actor.poison_doses.size() - 1, -1, -1):
+			seconds += minf(delta, actor.poison_doses[i])
+			actor.poison_doses[i] -= delta
+			if actor.poison_doses[i] <= 0.000001:
+				actor.poison_doses.remove_at(i)
+		actor.poisoned = not actor.poison_doses.is_empty()
+		_damage(actor, 0, seconds * FOOD_POISON_PER_SECOND, Vector3.ZERO, "food_poison")
+
+
 func _clear_release(actor: RumbleActor, prop: RumblePickup, pose: Transform3D) -> bool:
 	var center := pose * Catalog.assembly_bounds(prop.kind, prop.remaining_parts).get_center()
 	return _line_clear(actor.position + Vector3.UP * 1.2, center) and prop.release_is_clear(pose)
@@ -1861,6 +1912,9 @@ func _restore_supply(prop: RumblePickup, force: bool = false) -> bool:
 	if not force and (prop.available or prop.holder_id != 0):
 		return true
 	var pose: Transform3D = prop.get_meta("home_pose", Transform3D(Basis.IDENTITY, prop.home_position))
+	if prop.kind == "apple":
+		pose.origin.x += randf_range(-0.11, 0.11)
+		pose.origin.z += randf_range(-0.07, 0.07)
 	var parts := prop.remaining_parts if prop.dynamic_drop else Catalog.component_ids(prop.kind)
 	if not force:
 		var query := PhysicsShapeQueryParameters3D.new()
@@ -1874,6 +1928,8 @@ func _restore_supply(prop: RumblePickup, force: bool = false) -> bool:
 	prop.support_id = int(prop.get_meta("home_support", -1))
 	prop.simulation_enabled = multiplayer.is_server() and phase != "idle"
 	prop.reset_home(pose, parts)
+	if Catalog.FOOD.has(prop.kind) and phase not in ["running", "overtime"]:
+		prop.set_available(false)
 	return true
 
 
@@ -1965,7 +2021,7 @@ func _spawn_shot(serial: int, owner: int, kind: String, component_id: String, ch
 	shot.velocity = motion
 	var spec := Catalog.component(kind, component_id)
 	shot.heavy = bool(spec.heavy)
-	shot.damage = float(spec.damage) if kind in Catalog.OBJECTIVE_ITEMS else float(spec.damage) * lerpf(1.0, 1.5, charge)
+	shot.damage = float(spec.damage) if kind in Catalog.OBJECTIVE_ITEMS or Catalog.FOOD.has(kind) else float(spec.damage) * lerpf(1.0, 1.5, charge)
 	shot.knockback = float(spec.knockback) * lerpf(1.0, 1.4, charge)
 	shot.simulation_enabled = multiplayer.is_server()
 	shot.contacted.connect(_shot_contact)
@@ -2147,7 +2203,8 @@ func _shot_contact(shot: RumbleProjectile, collider: Object, at: Vector3, _norma
 		return
 	if not target:
 		_part_impact(shot, collider, supply, at, _normal)
-	if supply and supply.available and not _reserved_tool(supply) and supply.kind not in Catalog.OBJECTIVE_ITEMS and projectiles.size() < 64:
+	if supply and supply.available and not _reserved_tool(supply) and not Catalog.FOOD.has(supply.kind) \
+			and supply.kind not in Catalog.OBJECTIVE_ITEMS and projectiles.size() < 64:
 		var momentum := shot.mass * shot.impact_velocity.length()
 		var part := supply.break_candidate(momentum)
 		if not part.is_empty() and momentum > 45.0:
@@ -2277,9 +2334,15 @@ func _thrown_hit(target: RumbleActor, shot: RumbleProjectile, at: Vector3) -> vo
 
 
 func _damage(target: RumbleActor, attacker: int, amount: float, impulse: Vector3, weapon: String, at: Vector3 = Vector3.INF, component: String = "", can_stagger := true) -> void:
-	if weapon != "crash" and not _can_damage(target, attacker):
+	var food_poison := attacker == 0 and weapon == "food_poison"
+	if food_poison:
+		if phase not in ["running", "overtime"] or target.health <= 0.0:
+			return
+	elif weapon != "crash" and not _can_damage(target, attacker):
 		return
 	target.health = maxf(0.0, target.health - amount)
+	if food_poison and target.health > 0.0:
+		return
 	if impulse.length_squared() > 0.0001:
 		target.apply_impulse(impulse.limit_length(20.0) * 8.0 + Vector3.UP * 12.0, at, can_stagger)
 	var lethal := target.health <= 0.0
@@ -2297,6 +2360,8 @@ func _damage(target: RumbleActor, attacker: int, amount: float, impulse: Vector3
 		victim_streak["kills"] = 0
 		killstreaks[target.actor_id] = victim_streak
 		burn_effects.erase(target.actor_id)
+		target.poison_doses.clear()
+		target.poisoned = false
 		if planes.has(target.actor_id):
 			_remove_plane(target.actor_id)
 		_release_hold(target.actor_id)
@@ -2660,6 +2725,7 @@ func _process(delta: float) -> void:
 		if phase in ["running", "overtime"]:
 			_update_radar_pings()
 			_update_burn_effects(delta)
+			_update_food_poison(delta)
 		for id: int in pending_peers.keys():
 			if _now() > float(pending_peers[id]):
 				pending_peers.erase(id)
@@ -2695,7 +2761,7 @@ func _process(delta: float) -> void:
 				event_name = "SUPPLY DROP IN 5 / FIND YOUR NEXT WEAPON"
 			if next_event <= 0.0:
 				for prop: RumblePickup in pickups.values():
-					if not prop.dynamic_drop:
+					if not prop.dynamic_drop and not Catalog.FOOD.has(prop.kind):
 						if not _restore_supply(prop):
 							pickup_returns[prop.pickup_id] = _now() + 2.0
 				next_event = 45.0
@@ -2724,6 +2790,9 @@ func _finish_round() -> void:
 	remaining = 12.0
 	charge_starts.clear()
 	burn_effects.clear()
+	for actor: RumbleActor in actors.values():
+		actor.poison_doses.clear()
+		actor.poisoned = false
 	for id: int in planes.keys():
 		_remove_plane(id)
 	for shot: RumbleProjectile in projectiles.values():
@@ -2802,7 +2871,7 @@ func _update_local_ui(delta: float) -> void:
 		if selected:
 			hovered_book = _shelved_book(selected, hit)
 		hovered_piece = hit.get("collider") as RumbleProjectile
-		if hovered_piece and hovered_piece.armed:
+		if hovered_piece and (hovered_piece.armed or Catalog.FOOD.has(hovered_piece.kind)):
 			hovered_piece = null
 	if selected != hovered:
 		if is_instance_valid(hovered):
@@ -2896,16 +2965,21 @@ func _update_local_ui(delta: float) -> void:
 	var ride_prompt := phase in ["running", "overtime"] and (actor.riding or segway.can_board(actor))
 	if ride_prompt:
 		prompt = "%s  %s SEGWAY" % [interact_key, "DISMOUNT" if actor.riding else "RIDE"]
+	var food_prompt := held and Catalog.FOOD.has(held.kind) and not active_plane and not grapple_prompt and roof_action.is_empty() and not ride_prompt
+	if food_prompt:
+		prompt = "%s  EAT %s" % [killstreak_binding, Catalog.spec(held.kind).title]
+		if not arena.in_break_room(actor.position):
+			prompt += "  /  %s THROW" % attack_binding
 	ui.update_killstreaks(available_tiers, active_tiers, next_tier)
 	ui.update_hud({"kind": actor.weapon_kind, "parts": actor.remaining_parts, "pilot_status": pilot_status, "missile_reload": missile_reload, "gusts_left": held.gusts_left if held and held.kind == "leaf_blower" else -1,
-		"health": actor.health, "score": actor.score, "time": clock, "phase": phase, "room": arena.room_name(actor.position), "weapon": actor.weapon_kind.replace("_", " ") if not actor.weapon_kind.is_empty() else "Bare hands", "ammo": actor.ammo, "next_part": next_part, "charge": charge, "protected": actor.protected_until > _now() or phase == "setup" or arena.in_break_room(actor.position), "prompt": prompt, "event": event, "alive": actor.health > 0.0, "streak": streak, "radar_remaining": radar_remaining})
+		"health": actor.health, "poisoned": actor.poisoned, "score": actor.score, "time": clock, "phase": phase, "room": arena.room_name(actor.position), "weapon": actor.weapon_kind.replace("_", " ") if not actor.weapon_kind.is_empty() else "Bare hands", "ammo": actor.ammo, "next_part": next_part, "charge": charge, "protected": actor.protected_until > _now() or phase == "setup" or arena.in_break_room(actor.position), "prompt": prompt, "event": event, "alive": actor.health > 0.0, "streak": streak, "radar_remaining": radar_remaining})
 	var map_pings: Array[Vector3] = []
 	if _now() < local_radar_until:
 		map_pings = local_radar_pings
 	else:
 		local_radar_pings.clear()
 	ui.update_minimap(arena, actor.position, actor.aim_yaw, map_pings)
-	if ride_prompt or not roof_action.is_empty() or grapple_prompt:
+	if food_prompt or ride_prompt or not roof_action.is_empty() or grapple_prompt:
 		ui.place_prompt(get_viewport().get_visible_rect().size * Vector2(0.5, 0.6))
 	elif hovered_piece or hovered:
 		var target := hovered_piece.global_position if hovered_piece else hovered.interaction_point()
@@ -2933,6 +3007,7 @@ func _snapshot(incremental: bool = false) -> Dictionary:
 		streak["radar_remaining"] = maxf(0.0, float(streak.get("radar_until", 0.0)) - now)
 		people.append({"id": actor.actor_id, "name": actor.nickname, "bot": actor.is_bot, "rig": actor.capture_physics(), "held": int(held_bodies.get(actor.actor_id, -1)), "y": actor.aim_yaw, "a": actor.aim_pitch, "hp": actor.health, "s": actor.score, "d": actor.deaths, "w": actor.weapon_kind, "parts": actor.remaining_parts.duplicate(), "protect": maxf(0.0, actor.protected_until - now), "dead": maxf(0.0, actor.dead_until - now), "charging": charge_starts.has(actor.actor_id), "charge": _charge_fraction(float(charge_starts.get(actor.actor_id, now))), "alts": PackedStringArray(loadouts.get(actor.actor_id, PackedStringArray())), "seat": maxf(0.0, actor.seated_until - now), "ks": streak})
 		people.back()["roof_warp"] = int(actor.get_meta("roof_warp", 0))
+		people.back()["poisoned"] = actor.poisoned
 		if phase == "setup":
 			people.back()["desk_slot"] = desk_slots.get(actor.actor_id, -1)
 			if desk_kits.has(actor.actor_id):
@@ -3138,6 +3213,7 @@ func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
 			actor.aim_yaw = data.y
 			actor.aim_pitch = data.a
 		actor.health = data.hp
+		actor.poisoned = bool(data.get("poisoned", false))
 		actor.grapple_target = int(data.grip)
 		actor.grapple_holder = int(data.grabbed)
 		actor.motor_enabled = float(data.hp) > 0.0

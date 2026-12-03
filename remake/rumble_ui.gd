@@ -49,6 +49,7 @@ var _phase: Label
 var _room: Label
 var _health: Label
 var _health_bar: ProgressBar
+var _poison_fill := StyleBoxFlat.new()
 var _status: Label
 var _weapon: Label
 var _next_part: Label
@@ -596,6 +597,7 @@ func _build_hud() -> void:
 	_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_health_bar = _bar(personnel_column, 100)
+	_poison_fill.bg_color = Color("65ad44")
 	_status_strip = _label(personnel_column, "", 11, PAPER)
 	_status_strip.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	var equipment := _panel(_hud)
@@ -1065,7 +1067,12 @@ func update_hud(state: Dictionary) -> void:
 	_room.text = str(state.get("room", "OFFICE FLOOR")).to_upper()
 	_health.text = str(health)
 	_health_bar.value = health
-	_status.text = "OFFLINE" if not alive else ("PROTECTED" if protected else ("CRITICAL" if health <= 25 else "ACTIVE"))
+	var poisoned := alive and bool(state.get("poisoned", false))
+	if poisoned and not _health_bar.has_theme_stylebox_override("fill"):
+		_health_bar.add_theme_stylebox_override("fill", _poison_fill)
+	elif not poisoned and _health_bar.has_theme_stylebox_override("fill"):
+		_health_bar.remove_theme_stylebox_override("fill")
+	_status.text = "OFFLINE" if not alive else ("POISONED" if poisoned else ("PROTECTED" if protected else ("CRITICAL" if health <= 25 else "ACTIVE")))
 	_status.visible = _status.text != "ACTIVE"
 	_diagram.update_parts(state.get("kind", ""), state.get("parts", PackedStringArray()))
 	_diagram.visible = not _diagram.kind.is_empty()

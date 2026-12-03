@@ -217,8 +217,9 @@ func _run() -> void:
 	check(not held.visible and held.freeze and held.collision_layer == 0, "removed body hidden and frozen")
 	# Isolated non-overlapping startup population; map placement is main's responsibility.
 	var population: Array[RumblePickup] = []
+	var floor_kinds := Array(Catalog.kinds()).filter(func(kind: String) -> bool: return kind not in Catalog.MOUNTED)
 	for i in range(277):
-		population.append(prop(Catalog.kinds()[i % Catalog.kinds().size()], Vector3(-70 + (i % 28) * 3, 0.02, 10 + (i / 28) * 3)))
+		population.append(prop(floor_kinds[i % floor_kinds.size()], Vector3(-70 + (i % 28) * 3, 0.02, 10 + (i / 28) * 3)))
 	await ticks(360)
 	var asleep := 0
 	for body in population:
