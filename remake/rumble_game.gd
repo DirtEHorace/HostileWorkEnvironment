@@ -821,7 +821,8 @@ func _physics_process(delta: float) -> void:
 	if _input_active():
 		# The existing power_tool input bit carries the held Attack button.
 		input.power_tool = Input.is_action_pressed("attack")
-		if menu.toggle_sprint and Input.is_action_just_pressed("sprint"):
+		var flying := roof.pilot == local_id
+		if not flying and menu.toggle_sprint and Input.is_action_just_pressed("sprint"):
 			sprint_latched = not sprint_latched
 		for device in Input.get_connected_joypads():
 			var look := Vector2(Input.get_joy_axis(device, JOY_AXIS_RIGHT_X), Input.get_joy_axis(device, JOY_AXIS_RIGHT_Y))
@@ -829,7 +830,7 @@ func _physics_process(delta: float) -> void:
 				look = look.normalized() * (look.length() - 0.18) / 0.82
 				local_yaw -= look.x * delta * 2.8
 				local_pitch = clampf(local_pitch - look.y * delta * 2.3, -1.45, 1.45)
-		input.merge({"move": Input.get_vector("move_left", "move_right", "move_forward", "move_back"), "yaw": local_yaw, "pitch": local_pitch, "sprint": sprint_latched if menu.toggle_sprint else Input.is_action_pressed("sprint"), "jump": Input.is_action_pressed("jump"), "slide": Input.is_action_pressed("slide")}, true)
+		input.merge({"move": Input.get_vector("move_left", "move_right", "move_forward", "move_back"), "yaw": local_yaw, "pitch": local_pitch, "sprint": sprint_latched if menu.toggle_sprint and not flying else Input.is_action_pressed("sprint"), "jump": Input.is_action_pressed("jump"), "slide": Input.is_action_pressed("slide")}, true)
 		var local_plane: PaperPlane = planes.get(local_id)
 		if local_plane:
 			input.merge({"move": Vector2.ZERO, "jump": false, "slide": false, "sprint": false, "plane_move": Input.get_vector("move_left", "move_right", "move_forward", "move_back"), "plane_yaw": local_yaw, "plane_pitch": local_pitch}, true)
@@ -2091,7 +2092,14 @@ func _shot_contact(shot: RumbleProjectile, collider: Object, at: Vector3, _norma
 		return
 	if shot.is_office_rocket():
 		roof.hit_helicopter(shot, collider)
-		_detonate_memo(shot, at + _normal * 0.08)
+		var origin := at + _normal * 0.08
+		if collider.has_meta("exterior_panel"):
+			var panel := int(collider.get_meta("exterior_panel"))
+			if panel not in roof.breached:
+				roof.breached.append(panel)
+				arena.set_breaches(roof.breached)
+				origin = at - _normal * 0.26
+		_detonate_memo(shot, origin)
 		return
 	if roof.hit_helicopter(shot, collider):
 		shot.armed = false
@@ -2174,13 +2182,23 @@ func _detonate_memo(shot: RumbleProjectile, at: Vector3, shielded_id: int = 0, p
 		var force := 1.0 - at.distance_to(center) / RPG_BLAST_RADIUS
 		if force <= 0 or not _line_clear(at, center):
 			continue
-		var outward := at.direction_to(center) * 9.0 + Vector3.UP * 3.0
+		var outward := (at.direction_to(center) * 19.0 + Vector3.UP * 8.0) / clampf(pow(prop.mass / 8.0, 0.25), 0.65, 1.8)
 		for part in prop.remaining_parts.slice(0, ceili(3 * force)):
 			if projectiles.size() >= 64:
 				break
 			_break_piece(prop, part, (outward + Vector3.RIGHT.rotated(Vector3.UP, randf() * TAU) * 2.0) * force)
-		if prop.available:
+		if prop.available and not prop.freeze:
+			prop.sleeping = false
 			prop.apply_central_impulse(outward * prop.mass * force)
+			prop.angular_velocity += Vector3(2.0, -1.0, 3.0).rotated(Vector3.UP, randf() * TAU) * force
+	for piece: RumbleProjectile in projectiles.values():
+		if piece.armed or piece.is_office_rocket():
+			continue
+		var force := 1.0 - at.distance_to(piece.position) / RPG_BLAST_RADIUS
+		if force > 0 and _line_clear(at, piece.position):
+			piece.sleeping = false
+			piece.apply_central_impulse((at.direction_to(piece.position) * 9 + Vector3.UP * 4) * force * piece.mass)
+			piece.angular_velocity += Vector3(4, 2, -7).rotated(Vector3.UP, randf() * TAU) * force
 	_broadcast("combat_event", ["memo_delivered", shot.owner_id, 0, at, "rpg"])
 	if scored_ko:
 		_check_overtime_lead()
@@ -2255,7 +2273,7 @@ func _thrown_hit(target: RumbleActor, shot: RumbleProjectile, at: Vector3) -> vo
 
 
 func _damage(target: RumbleActor, attacker: int, amount: float, impulse: Vector3, weapon: String, at: Vector3 = Vector3.INF, component: String = "", can_stagger := true) -> void:
-	if not _can_damage(target, attacker):
+	if weapon != "crash" and not _can_damage(target, attacker):
 		return
 	target.health = maxf(0.0, target.health - amount)
 	if impulse.length_squared() > 0.0001:
@@ -2824,9 +2842,10 @@ func _update_local_ui(delta: float) -> void:
 			missile_reload = cooldown / RoofAccess.MISSILE_COOLDOWN
 			pilot_status = "MISSILE RELOADING  %.1fs" % cooldown if cooldown > 0.0 else "MISSILE READY  /  %s FIRE" % ui._binding("attack", "LMB")
 			if roof.lift < 0.97:
-				pilot_status = "TAKING OFF"
-			prompt = "%s ASCEND  /  %s DESCEND\n%s EXIT  /  %d AIRFRAME" % [
-				ui._binding("jump", "Space"), ui._binding("slide", "Ctrl"), interact_key, ceili(roof.health)]
+				pilot_status = "ROTOR SPIN-UP"
+			prompt = "MOVE: TILT  /  %s + LEFT/RIGHT: YAW\n%s / %s COLLECTIVE  /  %s  /  %d HP" % [
+				ui._binding("sprint", "Shift"), ui._binding("jump", "Space"), ui._binding("slide", "Ctrl"),
+				interact_key + " EXIT" if roof.grounded else "LAND TO EXIT", ceili(roof.health)]
 
 	var active_plane: PaperPlane = planes.get(actor.actor_id)
 	var streak := _get_killstreak(actor.actor_id)
@@ -3104,9 +3123,10 @@ func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
 		var warped := int(actor.get_meta("roof_warp", 0)) != int(data.roof_warp)
 		actor.set_meta("roof_warp", int(data.roof_warp))
 		actor.simulation_enabled = false
+		var boarding := roof.pilot == id and not actor.piloting
 		actor.set_piloting(roof.pilot == id)
 		actor.riding = segway.rider == id
-		if force_snap or fresh or new_round or revived:
+		if force_snap or fresh or new_round or revived or boarding:
 			if actor.is_local:
 				local_yaw = data.y
 				local_pitch = data.a

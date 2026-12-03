@@ -66,10 +66,21 @@ func run() -> void:
 		var behind: RumbleActor = game.actors[-2]
 		behind.set_pose(at + Vector3.RIGHT * 2 - Vector3.UP, 0, 0)
 		behind.protected_until = 0
+		game.projectile_serial += 1
+		var debris: RumbleProjectile = game._spawn_shot(game.projectile_serial, 0, "fence_board", "board", 0,
+			Transform3D(Basis.IDENTITY, at + Vector3.LEFT * 3), Vector3.ZERO)
+		debris.armed = false
+		game.projectile_serial += 1
+		var sheltered: RumbleProjectile = game._spawn_shot(game.projectile_serial, 0, "fence_board", "board", 0,
+			Transform3D(Basis.IDENTITY, at + Vector3.RIGHT * 3), Vector3.ZERO)
+		sheltered.armed = false
 		await physics_frame
 		await physics_frame
 		game._shot_contact(shot, wall, at, Vector3.LEFT)
 		check(not shot.armed and not game.projectiles.has(shot.projectile_id), "first impact consumes memo")
+		await physics_frame
+		check(debris.linear_velocity.x < -3 and debris.angular_velocity.length() > 2, "Blast flings and tumbles loose debris")
+		check(absf(sheltered.linear_velocity.x) < 0.1, "Solid wall shields loose debris from impulse")
 		check(victim.health == 0 and behind.health == 100, "blast kills only the exposed employee")
 		check(outer.health > 0 and outer.health < 100 and outside.health == 100, "same impact deals falloff damage to a second employee and stops at the radius")
 		check(victim._rig.scattered and victim._rig.find_children("*", "ConeTwistJoint3D", false, false).is_empty(), "rocket KO separates the physical limbs")

@@ -1,5 +1,5 @@
 extends Node3D
-## Round-local roof objectives, vehicle, and authoritative missile flight.
+## Round-local roof objectives and authoritative rotorcraft flight.
 
 const Catalog = preload("res://remake/weapon_catalog.gd")
 const Yard = preload("res://remake/grounds_finishes.gd")
@@ -9,13 +9,7 @@ const REVEAL_BANNER := "ROOF ACCESS REVEALED\nFIND THE GLOWING DOOR AND KEY"
 const HELICOPTER_HEALTH := 150.0
 const HELICOPTER_LAYER := 16
 const MISSILE_COOLDOWN := 3.2
-const MISSILE_SPEED := 36.0
-const MISSILE_RANGE := 105.0
-const MISSILE_BLAST := 5.0
-const MISSILE_DIRECT_DAMAGE := 10.0
-const MISSILE_BLAST_DAMAGE_PER_METRE := 10.0
 const PAD := Vector3(-19, RumbleArena.ROOF_Y, 2)
-const HOVER := Vector3(-30, 11.5, 2)
 const SEAT := Vector3(0, 3.15, -2.85)
 const DISEMBARK := PAD + Vector3(4.1, 0.08, -2.0)
 const FLIGHT_SPEED := 12.0
@@ -40,20 +34,20 @@ var health := HELICOPTER_HEALTH
 var lift := 0.0
 var flight_at := PAD
 var flight_yaw := 0.0
+var tilt := Vector2.ZERO # Pitch, bank.
+var airspeed := Vector3.ZERO
+var collective := 0.0 # Relative to hover power.
+var grounded := true
+var _cockpit: Node3D
+var _local_seated := false
 var _returning_home := false
 var missile_ready := 0.0
 var breached := PackedInt32Array()
-var _missile_owner := 0
-var _missile_at := Vector3.ZERO
-var _missile_heading := Vector3.FORWARD
-var _missile_left := 0.0
 var _door: Node3D
 var _return: Node3D
 var _helicopter: StaticBody3D
 var _rotor: Node3D
 var _tail_rotor: Node3D
-var _missile_art: Node3D
-var _missile_render_at := Vector3.ZERO
 
 
 func _ready() -> void:
@@ -61,13 +55,7 @@ func _ready() -> void:
 	_return = _make_door("Return to Office")
 	_return.transform = Transform3D(Basis(Vector3.UP, PI / 2), RumbleArena.STAIRWELL_RETURN)
 	_build_helicopter()
-	_missile_art = Node3D.new()
-	add_child(_missile_art)
-	_model_box(_missile_art, Vector3.ZERO, Vector3(0.23, 0.23, 1.15), Color("e3dfce"))
-	_model_box(_missile_art, Vector3(0, 0, -0.63), Vector3(0.16, 0.16, 0.22), Color("b54e39"))
-	_model_box(_missile_art, Vector3(0, 0, 0.41), Vector3(0.44, 0.07, 0.25), Color("53605c"))
-	_model_box(_missile_art, Vector3(0, 0, 0.41), Vector3(0.07, 0.44, 0.25), Color("53605c"))
-	_model_box(_missile_art, Vector3(0, 0, 1.32), Vector3(0.14, 0.14, 1.42), Color("ffb34d"), 4.0)
+	process_priority = 10 # Place the pilot camera after the ordinary actor camera update.
 	_sync_art()
 
 
@@ -84,7 +72,10 @@ func reset() -> void:
 	flight_yaw = 0.0
 	_returning_home = false
 	missile_ready = 0.0
-	_missile_left = 0.0
+	tilt = Vector2.ZERO
+	airspeed = Vector3.ZERO
+	collective = 0.0
+	grounded = true
 	breached.clear()
 	arena.set_breaches(breached)
 	_sync_art()
@@ -119,8 +110,6 @@ func step(delta: float, command: Dictionary = {}) -> void:
 		var prop := items[kind]
 		if is_instance_valid(prop) and prop.holder_id == 0 and outside(prop.position):
 			prop.reset_home(_home(kind), prop.remaining_parts)
-	if combat and _missile_left > 0.0:
-		_move_missile(delta)
 	_sync_art()
 
 
@@ -128,6 +117,7 @@ func _step_flight(delta: float, command: Dictionary) -> void:
 	if health <= 0.0 or delta <= 0.0:
 		return
 	if pilot == 0:
+		tilt = tilt.move_toward(Vector2.ZERO, delta)
 		if lift <= 0.0:
 			return
 		var above_pad := Vector3(PAD.x, maxf(flight_at.y, MIN_ALTITUDE), PAD.z)
@@ -144,26 +134,50 @@ func _step_flight(delta: float, command: Dictionary) -> void:
 				_returning_home = false
 		return
 	var actor: RumbleActor = game.actors.get(pilot)
-	var old_seat := _seat_position()
-	if lift < 1.0:
-		lift = move_toward(lift, 1.0, delta / 1.5)
-		flight_at = PAD.lerp(HOVER, smoothstep(0.0, 1.0, lift))
+	lift = move_toward(lift, 1.0, delta / 1.5)
+	var move: Vector2 = command.get("move", Vector2.ZERO)
+	var pedals := bool(command.get("sprint", false))
+	var climb := int(bool(command.get("jump", false))) - int(bool(command.get("slide", false)))
+	collective = move_toward(collective, float(climb), delta * 1.6)
+	if not grounded:
+		tilt = tilt.move_toward(Vector2(move.y, 0.0 if pedals else -move.x) * 0.54, delta * 0.95)
+		if pedals:
+			flight_yaw -= move.x * delta * 1.45
+	var attitude := _attitude()
+	var acceleration := attitude.y * (9.8 + collective * 7.0) * lift - Vector3.UP * 9.8
+	airspeed += (acceleration - airspeed * Vector3(0.28, 0.62, 0.28)) * delta
+	var motion := airspeed * delta
+	if grounded and motion.y <= 0.0:
+		motion.y = minf(motion.y, -0.02)
+	var contact := KinematicCollision3D.new()
+	if _helicopter.test_move(Transform3D(attitude, flight_at), motion, contact):
+		var normal := contact.get_normal()
+		flight_at += contact.get_travel()
+		if -airspeed.dot(normal) > 4.8 or (normal.y > 0.7 and airspeed.length() > 7.0):
+			_destroy(0, "crash")
+			return
+		grounded = normal.y > 0.7
+		airspeed = airspeed.slide(normal) * (0.65 if grounded else 0.9)
+		if grounded:
+			tilt = tilt.move_toward(Vector2.ZERO, delta)
 	else:
-		var move: Vector2 = command.get("move", Vector2.ZERO)
-		var horizontal := Basis(Vector3.UP, actor.aim_yaw) * Vector3(move.x, 0, move.y)
-		var climb := int(bool(command.get("jump", false))) - int(bool(command.get("slide", false)))
-		flight_at += (horizontal * FLIGHT_SPEED + Vector3.UP * climb * CLIMB_SPEED) * delta
-		flight_at = flight_at.clamp(Vector3(-FLIGHT_LIMIT.x, MIN_ALTITUDE, -FLIGHT_LIMIT.y),
-			Vector3(FLIGHT_LIMIT.x, MAX_ALTITUDE, FLIGHT_LIMIT.y))
-		if horizontal.length_squared() > 0.04:
-			flight_yaw = rotate_toward(flight_yaw, atan2(-horizontal.x, -horizontal.z), delta * 2.4)
-	var seat := _seat_position()
-	if not seat.is_equal_approx(old_seat):
-		actor.set_pose(seat, actor.aim_yaw, actor.aim_pitch)
+		flight_at += motion
+		grounded = false
+	var bounded := flight_at.clamp(Vector3(-FLIGHT_LIMIT.x, RumbleArena.GROUNDS_Y - 1, -FLIGHT_LIMIT.y),
+		Vector3(FLIGHT_LIMIT.x, MAX_ALTITUDE, FLIGHT_LIMIT.y))
+	for axis in 3:
+		if bounded[axis] != flight_at[axis]:
+			airspeed[axis] = 0
+	flight_at = bounded
+	actor.set_pose(_seat_position(), actor.aim_yaw, actor.aim_pitch)
+
+
+func _attitude() -> Basis:
+	return Basis.from_euler(Vector3(tilt.x, flight_yaw, tilt.y))
 
 
 func _seat_position() -> Vector3:
-	return flight_at + Basis(Vector3.UP, flight_yaw) * SEAT
+	return flight_at + _attitude() * SEAT
 
 
 func interaction(actor: RumbleActor) -> String:
@@ -206,7 +220,12 @@ func interact(actor: RumbleActor) -> void:
 		"board":
 			_board(actor)
 		"exit":
-			dismount(true)
+			if grounded:
+				var exit_at := flight_at + _attitude() * (DISEMBARK - PAD)
+				dismount(false)
+				_warp_actor(actor, exit_at)
+			else:
+				game._action_notice(actor.actor_id, "Land before leaving the cockpit.")
 
 
 func _transfer(actor: RumbleActor, feet: Vector3) -> bool:
@@ -242,7 +261,15 @@ func _board(actor: RumbleActor) -> void:
 	game._release_hold(actor.actor_id)
 	actor.protected_until = 0.0
 	pilot = actor.actor_id
+	grounded = true
+	airspeed = Vector3.ZERO
+	collective = 0.0
 	actor.set_piloting(true)
+	actor.aim_yaw = 0.0
+	actor.aim_pitch = -0.40
+	if actor.is_local:
+		game.local_yaw = actor.aim_yaw
+		game.local_pitch = actor.aim_pitch
 	_warp_actor(actor, _seat_position())
 
 
@@ -251,6 +278,9 @@ func dismount(return_to_pad: bool) -> void:
 		return
 	var actor: RumbleActor = game.actors.get(pilot)
 	pilot = 0
+	_local_seated = false
+	if _cockpit:
+		_cockpit.hide()
 	if not is_instance_valid(actor):
 		return
 	actor.set_piloting(false)
@@ -267,52 +297,17 @@ func fire(actor: RumbleActor) -> void:
 	if pilot != actor.actor_id or health <= 0.0 or lift < 0.97 or game._now() < missile_ready:
 		return
 	missile_ready = game._now() + MISSILE_COOLDOWN
-	_missile_owner = pilot
-	_missile_heading = actor.get_aim_direction()
-	_missile_at = actor.position + Vector3.UP * 1.55
-	_missile_render_at = _missile_at
-	_missile_left = MISSILE_RANGE
-	game._broadcast("combat_event", ["missile_launch", pilot, 0, _missile_at, ""])
-
-
-func _move_missile(delta: float) -> void:
-	var distance := minf(_missile_left, MISSILE_SPEED * delta)
-	var next := _missile_at + _missile_heading * distance
-	var excluded: Array[RID] = []
-	var owner: RumbleActor = game.actors.get(_missile_owner)
-	if is_instance_valid(owner):
-		excluded = owner.collision_rids()
-	var query := PhysicsRayQueryParameters3D.create(_missile_at, next, 1 | 2 | 4 | 8, excluded)
-	var hit := get_world_3d().direct_space_state.intersect_ray(query)
-	if hit.is_empty():
-		_missile_left -= distance
-		_missile_at = next
-		return
-	_missile_left = 0.0
-	var collider: Object = hit.collider
-	var at: Vector3 = hit.position
-	var normal: Vector3 = hit.normal
-	var blast_origin := at + normal * 0.13
-	if collider.has_meta("exterior_panel"):
-		var panel := int(collider.get_meta("exterior_panel"))
-		if panel not in breached:
-			breached.append(panel)
-			arena.set_breaches(breached)
-			# Move the origin through the removed panel so the open side receives the blast.
-			blast_origin = at + _missile_heading * 0.26
-	var direct: RumbleActor = game._actor_for(collider)
-	for target: RumbleActor in game.actors.values():
-		var offset := target.position + Vector3.UP - at
-		var blast_distance := 0.0 if target == direct else offset.length()
-		if blast_distance >= MISSILE_BLAST:
-			continue
-		if target != direct and not game._line_clear(blast_origin, target.position + Vector3.UP):
-			continue
-		var damage := (MISSILE_BLAST - blast_distance) * MISSILE_BLAST_DAMAGE_PER_METRE
-		if target == direct:
-			damage += MISSILE_DIRECT_DAMAGE
-		game._damage(target, _missile_owner, damage, offset.normalized() * (17.0 * (1.0 - blast_distance / MISSILE_BLAST)), "", at)
-	game._broadcast("combat_event", ["missile_blast", _missile_owner, 0, at, ""])
+	var heading := _attitude() * actor.get_aim_direction()
+	var muzzle := _seat_position() + _attitude().y * 0.8 + heading * 0.65
+	var pose := Transform3D(Basis.looking_at(heading, _attitude().y), muzzle)
+	game._make_throw_room()
+	game.projectile_serial += 1
+	var rocket: RumbleProjectile = game._spawn_shot(game.projectile_serial, pilot, "rpg", "memo", 0.0,
+		pose, heading * float(Catalog.component("rpg", "memo").speed))
+	var exclude := actor.collision_rids()
+	exclude.append(_helicopter.get_rid())
+	rocket.arm(pilot, exclude)
+	game._broadcast("combat_event", ["fire", pilot, 0, muzzle, "rpg", "memo"])
 
 
 func hit_helicopter(shot: RumbleProjectile, collider: Object) -> bool:
@@ -321,16 +316,21 @@ func hit_helicopter(shot: RumbleProjectile, collider: Object) -> bool:
 	health = maxf(0.0, health - (HELICOPTER_HEALTH if shot.kind == "cuck_chair" else shot.damage))
 	game._broadcast("combat_event", ["impact", shot.owner_id, 0, _helicopter.position + Vector3.UP, shot.kind, shot.component_id])
 	if health <= 0.0:
-		if lift > 0.05:
-			_scatter_wreck(_helicopter.position)
-		var victim: RumbleActor = game.actors.get(pilot)
-		dismount(false)
-		_sync_art()
-		if is_instance_valid(victim):
-			game._damage(victim, shot.owner_id, 100.0, Vector3.UP * 10.0, shot.kind)
-		game._broadcast("combat_event", ["missile_blast", shot.owner_id, 0, _helicopter.position + Vector3.UP, ""])
-		game._broadcast("announce", ["Helicopter destroyed for the rest of the round.", "info"])
+		_destroy(shot.owner_id, shot.kind)
 	return true
+
+
+func _destroy(owner_id: int, cause: String) -> void:
+	health = 0.0
+	if lift > 0.05 or cause == "crash":
+		_scatter_wreck(flight_at)
+	var victim: RumbleActor = game.actors.get(pilot)
+	dismount(false)
+	_sync_art()
+	if is_instance_valid(victim):
+		game._damage(victim, owner_id, victim.health, Vector3.UP * 10.0, cause)
+	game._broadcast("combat_event", ["missile_blast", owner_id, 0, flight_at + Vector3.UP, ""])
+	game._broadcast("announce", ["Helicopter destroyed for the rest of the round.", "info"])
 
 
 func _scatter_wreck(at: Vector3) -> void:
@@ -345,7 +345,6 @@ func _scatter_wreck(at: Vector3) -> void:
 
 func stop_combat() -> void:
 	dismount(true)
-	_missile_left = 0.0
 	_sync_art()
 
 
@@ -368,8 +367,8 @@ func outside(at: Vector3) -> bool:
 func capture(now: float) -> Dictionary:
 	return {"door": door_index, "opened": opened, "unlocked": unlocked, "pilot": pilot, "hp": health, "lift": lift,
 		"flight": flight_at, "flight_yaw": flight_yaw, "banner": maxf(0.0, reveal_banner_until - now),
-		"ready": maxf(0.0, missile_ready - now), "breached": breached, "missile": _missile_left > 0.0,
-		"at": _missile_at, "heading": _missile_heading}
+		"ready": maxf(0.0, missile_ready - now), "breached": breached, "tilt": tilt,
+		"collective": collective, "grounded": grounded, "airspeed": airspeed}
 
 
 func apply(state: Dictionary, now: float) -> void:
@@ -388,11 +387,10 @@ func apply(state: Dictionary, now: float) -> void:
 	if breached != state.breached:
 		breached = state.breached
 		arena.set_breaches(breached)
-	if state.missile and _missile_left <= 0.0:
-		_missile_render_at = state.at
-	_missile_left = 1.0 if state.missile else 0.0
-	_missile_at = state.at
-	_missile_heading = state.heading
+	tilt = state.tilt
+	collective = state.collective
+	grounded = state.grounded
+	airspeed = state.airspeed
 	_sync_art()
 
 
@@ -403,25 +401,29 @@ func _sync_art() -> void:
 		_door.transform = site.pose
 		_door.scale = Vector3.ONE * float(site.scale)
 	_return.visible = opened
-	_helicopter.visible = health > 0.0
-	_helicopter.position = flight_at
-	_helicopter.rotation.y = flight_yaw
-	_helicopter.collision_layer = HELICOPTER_LAYER if _helicopter.visible else 0
-	_missile_art.visible = _missile_left > 0.0
+	_helicopter.visible = health > 0.0 and not _local_seated
+	_helicopter.transform = Transform3D(_attitude(), flight_at)
+	_helicopter.collision_layer = HELICOPTER_LAYER if health > 0.0 else 0
 
 
 func _process(delta: float) -> void:
 	if lift > 0.0:
 		_rotor.rotate_y(delta * 26.0)
 		_tail_rotor.rotate_x(delta * 34.0)
-	if _missile_art.visible:
-		if multiplayer.is_server():
-			_missile_render_at = _missile_at
-		else:
-			_missile_render_at = (_missile_render_at + _missile_heading * MISSILE_SPEED * delta).lerp(
-				_missile_at + _missile_heading * MISSILE_SPEED * 0.022, 1.0 - exp(-15.0 * delta))
-		var up := Vector3.RIGHT if absf(_missile_heading.y) > 0.96 else Vector3.UP
-		_missile_art.transform = Transform3D(Basis.looking_at(_missile_heading, up), _missile_render_at)
+	var actor: RumbleActor = game.actors.get(pilot) if pilot else null
+	_local_seated = is_instance_valid(actor) and actor.is_local and actor.piloting
+	_helicopter.visible = health > 0 and not _local_seated
+	if _local_seated:
+		if not _cockpit:
+			_cockpit = preload("res://remake/gunship_cockpit.gd").new()
+			add_child(_cockpit)
+		_cockpit.transform = Transform3D(_attitude(), _seat_position() + _attitude().y * 0.8)
+		_cockpit.update_panel(tilt, collective, airspeed.length(), flight_at.y - RumbleArena.GROUNDS_Y)
+		actor.camera.global_transform = _cockpit.global_transform * Transform3D(
+			Basis.from_euler(Vector3(actor.aim_pitch, actor.aim_yaw, 0)), Vector3.ZERO)
+		actor.camera.cull_mask = actor._normal_cull_mask
+	if _cockpit:
+		_cockpit.visible = _local_seated
 
 
 func _make_door(title: String) -> Node3D:
@@ -455,7 +457,7 @@ func _build_helicopter() -> void:
 	airframe.sync_to_physics = false
 	_helicopter = airframe
 	_helicopter.name = "Helicopter"
-	_helicopter.collision_mask = 0
+	_helicopter.collision_mask = 1
 	add_child(_helicopter)
 	var olive := Color("526044")
 	var armor := Color("394632")

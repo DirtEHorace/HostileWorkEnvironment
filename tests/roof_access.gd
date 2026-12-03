@@ -134,38 +134,38 @@ func _run() -> void:
 	aim(player, Roof.PAD + Vector3(2.4, 0.07, 0), Roof.PAD + Vector3.UP)
 	game.perform_action(1, "roof_interact")
 	check(game.roof.unlocked and player.piloting and not game.roof.items.has("helicopter_key"), "Boarding consumes the key and seats the pilot")
-	game.roof.step(1.55)
-	check(game.roof.lift == 1.0 and player.position.distance_to(Roof.HOVER + Roof.SEAT) < 0.1, "Pilot lifts off")
-	player.aim_yaw = 0.0
-	game.roof.step(0.1, {"move": Vector2(0, -1), "jump": true})
-	check(game.roof.flight_at.z < Roof.HOVER.z - 1.0 and game.roof.flight_at.y > Roof.HOVER.y, "Flight input moves and ascends")
-	game.roof.step(0.1, {"move": Vector2(0, 1), "slide": true})
-	check(game.roof.flight_at.is_equal_approx(Roof.HOVER), "Flight reverses and descends")
-	opponent.health = 100.0
-	opponent.set_pose(player.position + Vector3(0, 0.07, -4.0), 0, 0)
-	await physics_frame
-	game.perform_action(1, "roof_fire", {"yaw": 0.0, "pitch": 0.0})
-	game.roof.step(0.2)
-	check(is_equal_approx(opponent.health, 40.0), "A direct missile hit adds 10 impact damage to 50 splash")
-	game.roof.missile_ready = 0.0
+	for tick in 150:
+		game.roof.step(1.0/60, {"jump": true})
+	check(game.roof.lift == 1.0 and game.roof.flight_at.y > Roof.PAD.y + 1, "Collective lifts off from pad")
+	for tick in 36:
+		game.roof.step(1.0/60, {"move": Vector2.UP})
+	var drift := game.roof.flight_at.z
+	game.roof.step(0.1)
+	check(game.roof.tilt.x < 0 and game.roof.flight_at.z < drift, "Cyclic pitches forward and released controls preserve momentum")
+	game.roof._process(0)
+	check(game.roof._cockpit.visible and not game.roof._helicopter.visible and player.camera.position.distance_to(game.roof._cockpit.position) < 0.01, "Local pilot sees the seated interior")
+	if OS.get_environment("COCKPIT_PREVIEW") != "":
+		game.menu.hide()
+		game.ui.hide()
+		await RenderingServer.frame_post_draw
+		root.get_texture().get_image().save_png(OS.get_environment("COCKPIT_PREVIEW"))
 	opponent.health = 100.0
 	var panel: StaticBody3D
 	for wall: StaticBody3D in game.arena.exterior_panels:
-		if wall.position.x == -25.0 and wall.position.y > 0.0 and absf(wall.position.z - Roof.HOVER.z) < 2.3:
+		if wall.position.x == -25.0 and wall.position.y > 0.0 and absf(wall.position.z - Roof.PAD.z) < 2.3:
 			panel = wall
 			break
 	var impact := panel.position + Vector3.UP * 1.2
 	opponent.set_pose(impact + Vector3(1.1, -1.1, 0), 0, 0)
-	var direction := impact - (player.position + Vector3.UP * 1.55)
-	game.perform_action(1, "roof_fire", {"yaw": atan2(-direction.x, -direction.z),
-		"pitch": atan2(direction.y, Vector2(direction.x, direction.z).length())})
-	check(game.roof.capture(game._now()).missile, "Launched missile is visible and replicated")
+	game.perform_action(1, "roof_fire", {"yaw": 0.0, "pitch": 0.0})
+	var rocket: RumbleProjectile = game.projectiles.get(game.projectile_serial)
+	check(rocket != null and rocket.is_office_rocket() and is_equal_approx(rocket.velocity.length(),12), "Gunship launches the same powered RPG body")
 	var first_ready := game.roof.missile_ready
 	game.perform_action(1, "roof_fire")
 	check(game.roof.missile_ready == first_ready, "Reload prevents firing again immediately")
-	game.roof.step(0.55)
+	game._shot_contact(rocket, panel, impact, Vector3.LEFT)
 	check(not panel.visible and panel.collision_layer == 0, "Missile removes both the wall mesh and its collider")
-	check(opponent.health > 58.0 and opponent.health < 64.0, "The exposed player takes splash with distance falloff through the breach")
+	check(opponent.health == 0, "The exposed player takes RPG splash through the breach")
 	check(game.roof.missile_ready > game._now(), "Firing starts the missile cooldown")
 
 	var heli: StaticBody3D = game.roof.get_node("Helicopter")
@@ -207,6 +207,24 @@ func _run() -> void:
 	check(game.roof.door_index == -1 and game.roof.items.is_empty() and not game.roof.unlocked and heli.visible and panel.visible,
 		"Next round resets roof objectives, helicopter, and exterior")
 	game.roof.reveal()
+	game.phase = "running"
+	game.roof.unlocked = true
+	player.reset_at(Roof.PAD)
+	game.roof._board(player)
+	game.roof.lift = 1
+	game.roof.flight_at = Roof.PAD + Vector3.UP
+	game.roof.airspeed = Vector3.DOWN * 1.5
+	for tick in 90:
+		game.roof.step(1.0/60, {"slide": true})
+		if game.roof.grounded and tick > 0:
+			break
+	check(game.roof.grounded and player.health > 0 and game.roof.health > 0, "Gentle touchdown preserves pilot and airframe")
+	game.roof.flight_at = Roof.PAD + Vector3.UP
+	game.roof.airspeed = Vector3.DOWN * 14
+	game.roof.grounded = false
+	for tick in 16:
+		game.roof.step(1.0/60)
+	check(player.health == 0 and game.roof.health == 0 and game.roof.pilot == 0, "High-speed roof impact kills the pilot")
 	check(game.arena.roof_door_sites[game.roof.door_index].surface != first_surface and game.roof.key_home != first_key_home,
 		"Consecutive rounds change both the door's surface type and the key's location")
 	_finish()
