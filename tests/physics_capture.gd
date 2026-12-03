@@ -48,7 +48,11 @@ func capture(title: String) -> void:
 	game._update_local_ui(0.0)
 	await process_frame
 	await RenderingServer.frame_post_draw
-	var path := "/tmp/opencode/physics-%s.png" % title
+	var dir := OS.get_environment("PHYSICS_CAPTURE_DIR")
+	if dir.is_empty():
+		dir = OS.get_temp_dir().path_join("opencode")
+	DirAccess.make_dir_recursive_absolute(dir)
+	var path := "%s/physics-%s.png" % [dir, title]
 	check(root.get_texture().get_image().save_png(path) == OK, "save " + path)
 	print("PHYSICS IMAGE ", path)
 

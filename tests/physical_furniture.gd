@@ -101,7 +101,7 @@ func _run() -> void:
 		await ticks(1)
 	check(held.position.x > wall.position.x and held.global_transform.is_equal_approx(target), "held furniture follows the grip through a wall")
 	for member: RigidBody3D in [held] + held._bodies.values():
-		check(member.collision_layer == 0 and member.collision_mask == 0, "held parts cannot snag or push other objects")
+		check(member.collision_layer == RumbleProjectile.SHIELD_LAYER and member.collision_mask == RumbleProjectile.FLIGHT_LAYER, "held parts only collide with projectiles, never the world")
 	held.end_hold()
 	check(held.holder_id == 0 and partial not in held.get_collision_exceptions(), "release removes exceptions")
 	for member: RigidBody3D in [held] + held._bodies.values():
