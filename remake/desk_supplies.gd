@@ -3,10 +3,13 @@ extends Node3D
 const Catalog = preload("res://remake/weapon_catalog.gd")
 const NAMES := ["keyboard", "stapler", "blue pen", "red pen", "striped straw", "smoke grenade", "explosive grenade"]
 const OFFSETS := [Vector3.ZERO, Vector3(-0.48, 0, -0.10), Vector3(0.40, 0, 0.04), Vector3(0.55, 0, -0.11),
-	Vector3(0.48, 0, 0.25), Vector3(-0.48, 0, 0.16), Vector3(0.30, 0, -0.28)]
+	Vector3(0.58, 0, -0.44), Vector3(-0.48, 0, 0.16), Vector3(0.30, 0, -0.28)]
 const STRAW := 4
 const STRAW_LENGTH := 0.25
 const STRAW_RADIUS := 0.008
+const PELLET_RADIUS := 0.016
+const PELLET_STICK_SECONDS := 5.0
+const PELLET_FIRE_INTERVAL := 0.15
 const STRAW_COLORS := [Color("cf263d"), Color("db4287"), Color("e888aa"), Color("e78624"),
 	Color("91b83a"), Color("268354"), Color("199da6"), Color("245c8a"),
 	Color("6545a1"), Color("654734"), Color("29292b")]
@@ -16,6 +19,19 @@ const GRENADE_DELAY := Catalog.DESK_GRENADE_FUSE
 const RESET_SECONDS := 5.0
 const SCATTER_SECONDS := 0.65
 enum { ON_DESK, IN_HAND, IN_FLIGHT, SPENT, SCATTERED }
+
+class StuckPellet extends MeshInstance3D:
+	var surface: Node3D
+	var local_point: Vector3
+	var time_left := PELLET_STICK_SECONDS
+
+	func surface_position(rendered := false) -> Vector3:
+		if not is_instance_valid(surface):
+			return global_position
+		if rendered:
+			return surface.get_global_transform_interpolated() * local_point
+		return surface.to_global(local_point)
+
 var items: Array[Node3D] = []
 var modes: Array[int] = []
 var speeds: Array[Vector3] = []
@@ -37,6 +53,9 @@ var _straw_mesh: MeshInstance3D
 var pellet: MeshInstance3D
 var pellet_velocity := Vector3.ZERO
 var pellet_left := 0.0
+var _pellet_cooldown := 0.0
+var _straw_rest: Transform3D
+var _stuck_pellets: Array[StuckPellet] = []
 signal thunk(at: Vector3)
 signal grenade_pop(kind: int, at: Vector3)
 
@@ -45,6 +64,12 @@ func build(key: RumblePickup, seat: Vector3, employee: RumbleActor, color_index:
 	keyboard = key
 	chair = seat
 	owner_actor = employee
+	var keyboard_home: Transform3D = key.get_meta("home_pose", Transform3D(Basis.IDENTITY, key.home_position))
+	var keyboard_bottom := Catalog.assembly_bounds("keyboard", Catalog.component_ids("keyboard")).position.y
+	# The keyboard's authored base rests on the desktop. Center the straw
+	# over the same surface, then back up to the mesh's open end.
+	var straw_center: Vector3 = OFFSETS[STRAW] + Vector3.UP * (keyboard_bottom + STRAW_RADIUS)
+	_straw_rest = keyboard_home.translated_local(straw_center + Vector3.BACK * STRAW_LENGTH * 0.5)
 	_straw_material.shader = preload("res://remake/paper_straw.gdshader")
 	_set_straw_color(color_index)
 	for i in NAMES.size():
@@ -73,8 +98,8 @@ func build(key: RumblePickup, seat: Vector3, employee: RumbleActor, color_index:
 		_rest(i)
 	pellet = MeshInstance3D.new()
 	var paper := SphereMesh.new()
-	paper.radius = 0.011
-	paper.height = 0.019
+	paper.radius = PELLET_RADIUS
+	paper.height = PELLET_RADIUS * 2.0
 	paper.radial_segments = 8
 	paper.rings = 4
 	var finish := StandardMaterial3D.new()
@@ -103,10 +128,11 @@ func _rest(i: int) -> void:
 	modes[i] = ON_DESK
 	ages[i] = 0.0
 	items[i].show()
-	items[i].global_transform = Transform3D(Basis(Vector3.UP, 0.35 * i), keyboard.home_position + OFFSETS[i])
 	if i == STRAW:
-		items[i].position.y += STRAW_RADIUS
+		items[i].global_transform = _straw_rest
 		_straw_mesh.show()
+	else:
+		items[i].global_transform = Transform3D(Basis(Vector3.UP, 0.35 * i), keyboard.home_position + OFFSETS[i])
 	if i == 0:
 		items[i].hide()
 		keyboard.visible = keyboard.available
@@ -137,6 +163,9 @@ func _process(_delta: float) -> void:
 	if not items.is_empty() and modes[STRAW] == IN_HAND and is_instance_valid(owner_actor):
 		# Follow the rendered head, including interpolation on observers.
 		items[STRAW].global_transform = owner_actor.desk_straw_pose(true)
+	for stuck in _stuck_pellets:
+		if is_instance_valid(stuck.surface):
+			stuck.global_position = stuck.surface_position(true)
 
 
 func _exit_tree() -> void:
@@ -193,29 +222,34 @@ func _hold(i: int) -> void:
 		items[i].global_transform = Transform3D(aim(), eye() + aim() * Vector3(0.18, -0.16, -0.36))
 
 
-func toss() -> void:
+func toss(employees: Dictionary) -> void:
 	var i := modes.find(IN_HAND)
 	if i < 0:
 		return
 	if i == STRAW:
-		owner_actor.desk_posture(rise, yaw, pitch, true)
-	_hold(i)
-	if i == STRAW:
-		if pellet_left <= 0.0:
-			var muzzle := items[STRAW].to_global(Vector3.FORWARD * STRAW_LENGTH)
-			var direction := -aim().z
-			var hit := _flight_contact(items[STRAW].global_position, muzzle, {})
-			if not hit.is_empty():
-				_register_impact(hit.position)
-				return
-			pellet.global_position = muzzle
-			pellet_velocity = direction * 24.0
-			pellet_left = 0.8
-			pellet.show()
+		_shoot_spitball(employees)
 		return
+	_hold(i)
 	modes[i] = IN_FLIGHT
 	ages[i] = 0.0
 	speeds[i] = -aim().z * 10.0 + Vector3.UP * 2.0
+
+
+func _shoot_spitball(employees: Dictionary) -> void:
+	if pellet_left > 0.0 or _pellet_cooldown > 0.0:
+		return
+	_pellet_cooldown = PELLET_FIRE_INTERVAL
+	owner_actor.desk_posture(rise, yaw, pitch, true)
+	_hold(STRAW)
+	var muzzle := items[STRAW].to_global(Vector3.FORWARD * STRAW_LENGTH)
+	var hit := _flight_contact(items[STRAW].global_position, muzzle, employees, true)
+	if not hit.is_empty():
+		_stick_pellet(hit)
+		return
+	pellet.global_position = muzzle
+	pellet_velocity = -aim().z * 24.0
+	pellet_left = 0.8
+	pellet.show()
 
 
 func finish_grenades() -> void:
@@ -300,9 +334,10 @@ func step(delta: float, employee: RumbleActor, employees: Dictionary) -> void:
 				_pop_grenade(i)
 
 
-func _flight_contact(from: Vector3, to: Vector3, employees: Dictionary) -> Dictionary:
+func _flight_contact(from: Vector3, to: Vector3, employees: Dictionary, spitball := false) -> Dictionary:
 	var query := PhysicsRayQueryParameters3D.create(from, to, 1 | 4)
-	query.exclude = keyboard.collision_rids()
+	if not spitball:
+		query.exclude = keyboard.collision_rids()
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
 	to = hit.get("position", to)
 	# Seated rigs have collision disabled. Sweep against them without dealing damage.
@@ -310,12 +345,26 @@ func _flight_contact(from: Vector3, to: Vector3, employees: Dictionary) -> Dicti
 		if other == owner_actor:
 			continue
 		for limb in [1, 2]:
-			var center: Vector3 = other._rig.bodies[limb].global_position
-			var contact := Geometry3D.segment_intersects_sphere(from, to, center, 0.24)
+			var body: Node3D = other._rig.bodies[limb]
+			var contact := _spitball_body_contact(from, to, body, limb) if spitball else \
+				Geometry3D.segment_intersects_sphere(from, to, body.global_position, 0.24)
 			if not contact.is_empty():
 				to = contact[0]
-				hit = {"position": to, "normal": contact[1]}
+				hit = {"position": to, "normal": contact[1], "collider": body}
 	return hit
+
+
+func _spitball_body_contact(from: Vector3, to: Vector3, body: Node3D, limb: int) -> PackedVector3Array:
+	# Match the rounded art of the shirt and head more closely than the
+	# generous hit radius used for bouncing thrown stationery.
+	var center := Vector3.DOWN * (0.02 if limb == 2 else 0.10)
+	var radii := Vector3(0.215, 0.215, 0.195) if limb == 2 else Vector3(0.29, 0.31, 0.17)
+	var contact := Geometry3D.segment_intersects_sphere(
+		(body.to_local(from) - center) / radii, (body.to_local(to) - center) / radii, Vector3.ZERO, 1.0)
+	if not contact.is_empty():
+		contact[0] = body.to_global(center + contact[0] * radii)
+		contact[1] = (body.global_basis * (contact[1] / radii)).normalized()
+	return contact
 
 
 func _register_impact(at: Vector3) -> void:
@@ -325,6 +374,11 @@ func _register_impact(at: Vector3) -> void:
 
 
 func _step_pellet(delta: float, employees: Dictionary) -> void:
+	_pellet_cooldown = maxf(0.0, _pellet_cooldown - delta)
+	while not _stuck_pellets.is_empty() and _stuck_pellets[0].time_left <= delta:
+		_stuck_pellets.pop_front().free()
+	for stuck in _stuck_pellets:
+		stuck.time_left -= delta
 	if pellet_left <= 0.0:
 		return
 	var travel_time := minf(delta, pellet_left)
@@ -332,12 +386,29 @@ func _step_pellet(delta: float, employees: Dictionary) -> void:
 	var from := pellet.global_position
 	pellet_velocity += Vector3.DOWN * 3.0 * travel_time
 	var to := from + pellet_velocity * travel_time
-	var hit := _flight_contact(from, to, employees)
+	var hit := _flight_contact(from, to, employees, true)
 	if not hit.is_empty():
-		_register_impact(hit.position)
+		_stick_pellet(hit)
 		pellet_left = 0.0
 	pellet.global_position = hit.get("position", to)
 	pellet.visible = pellet_left > 0.0
+
+
+func _add_stuck_pellet(at: Vector3) -> StuckPellet:
+	var stuck := StuckPellet.new()
+	stuck.mesh = pellet.mesh
+	add_child(stuck)
+	stuck.global_position = at
+	_stuck_pellets.append(stuck)
+	return stuck
+
+
+func _stick_pellet(hit: Dictionary) -> void:
+	var stuck := _add_stuck_pellet(hit.position + hit.normal * PELLET_RADIUS * 0.5)
+	stuck.surface = hit.get("collider") as Node3D
+	if is_instance_valid(stuck.surface):
+		stuck.local_point = stuck.surface.to_local(stuck.global_position)
+	_register_impact(hit.position)
 
 
 func capture() -> Array:
@@ -345,7 +416,10 @@ func capture() -> Array:
 	for i in items.size():
 		if modes[i] != ON_DESK:
 			active.append([i, modes[i], items[i].global_transform, items[i].visible])
-	return [active, impacts, last_impact, straw_color, pellet.global_position if pellet.visible else null]
+	var stuck_points := PackedVector3Array()
+	for stuck in _stuck_pellets:
+		stuck_points.append(stuck.surface_position())
+	return [active, impacts, last_impact, straw_color, pellet.global_position if pellet.visible else null, stuck_points]
 
 
 func apply(data: Array, fresh: bool) -> void:
@@ -354,6 +428,14 @@ func apply(data: Array, fresh: bool) -> void:
 	pellet.visible = data[4] is Vector3
 	if pellet.visible:
 		pellet.global_position = data[4]
+	var stuck_points: PackedVector3Array = data[5]
+	while _stuck_pellets.size() > stuck_points.size():
+		_stuck_pellets.pop_back().free()
+	for i in stuck_points.size():
+		if i < _stuck_pellets.size():
+			_stuck_pellets[i].global_position = stuck_points[i]
+		else:
+			_add_stuck_pellet(stuck_points[i])
 	var active := []
 	for entry: Array in data[0]:
 		var i := int(entry[0])

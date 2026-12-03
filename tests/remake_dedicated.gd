@@ -10,7 +10,7 @@ var release := ""
 
 
 func physics_checks(authoritative: bool) -> void:
-	check(game.PROTOCOL == 27, "Protocol 27: colored straws and separate spitballs")
+	check(game.PROTOCOL == 28, "Protocol 28: stuck spitballs")
 	var state: Dictionary = game._snapshot()
 	check(state.frame is int and state.supplies.size() == game.arena.pickup_spawns.size() and state.planes.is_empty(), "frame, supplies, and empty plane state")
 	for data: Dictionary in state.actors:
@@ -485,9 +485,10 @@ func client() -> void:
 	var kit = game.desk_kits[sender]
 	var straw: int = kit.STRAW
 	var stripe: int = kit.straw_color
+	var desktop: Vector3 = kit.items[straw].to_global(Vector3.FORWARD * kit.STRAW_LENGTH * 0.5)
 	if id == sender:
 		var view = game.desk_view
-		var toward: Vector3 = kit.items[straw].to_global(Vector3.FORWARD * kit.STRAW_LENGTH * 0.5) - view.eye.global_position
+		var toward: Vector3 = desktop - view.eye.global_position
 		view.looking_ahead = false
 		view.yaw = atan2(-toward.x, -toward.z)
 		view.pitch = asin(toward.normalized().y)
@@ -506,19 +507,22 @@ func client() -> void:
 	var peek_file := FileAccess.open(release + ".peek" + str(id), FileAccess.WRITE)
 	peek_file.store_8(stripe)
 	peek_file.close()
-	var prior_impacts: int = kit.impacts
 	if sender == id:
 		for peer_id in roster_ids:
 			while not FileAccess.file_exists(release + ".peek" + str(peer_id)) and Time.get_ticks_msec() < deadline:
 				await physics_frame
 			var observed := FileAccess.open(release + ".peek" + str(peer_id), FileAccess.READ)
 			check(observed != null and observed.get_8() == stripe, "all clients observe the same desk straw color")
-		game.desk_view.prop_action.emit("desk_toss", -1)
+		var view = game.desk_view
+		var toward: Vector3 = desktop - view.eye.global_position
+		view.yaw = atan2(-toward.x, -toward.z)
+		view.pitch = asin(toward.normalized().y)
+		view.prop_action.emit("desk_toss", -1)
 		Input.action_release("jump")
-	while not kit.pellet.visible and kit.impacts <= prior_impacts and Time.get_ticks_msec() < deadline:
+	while kit._stuck_pellets.is_empty() and Time.get_ticks_msec() < deadline:
 		await physics_frame
-	check((kit.pellet.visible or kit.impacts > prior_impacts) and kit.modes[straw] == kit.IN_HAND,
-		"spitball flight or impact replicates without throwing the straw")
+	check(not kit._stuck_pellets.is_empty() and kit.modes[straw] == kit.IN_HAND,
+		"stuck spitballs replicate without throwing the straw")
 	FileAccess.open(release + ".flight" + str(id), FileAccess.WRITE).close()
 	for peer_id in roster_ids:
 		while not FileAccess.file_exists(release + ".flight" + str(peer_id)) and Time.get_ticks_msec() < deadline:

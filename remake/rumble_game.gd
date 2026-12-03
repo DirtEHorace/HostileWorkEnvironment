@@ -13,7 +13,7 @@ const Effects = preload("res://remake/rumble_effects.gd")
 const RoofAccess = preload("res://remake/roof_access.gd")
 const Minion = preload("res://remake/rumble_minion.gd")
 const LoadoutRules = preload("res://remake/loadouts.gd")
-const PROTOCOL := 27
+const PROTOCOL := 28
 const DESK_GRENADE_SECONDS := DeskSupplies.RESET_SECONDS
 const DESK_GRENADE_REACH := 2.4
 const FOOD_POISON_SECONDS := 5.0
@@ -1082,7 +1082,7 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 			if action == "desk_grab":
 				desk_kits[id].grab(int(payload.get("index", -1)))
 			else:
-				desk_kits[id].toss()
+				desk_kits[id].toss(actors)
 		return
 	if action == "cancel":
 		charge_starts.erase(id)

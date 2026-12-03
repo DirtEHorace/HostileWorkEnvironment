@@ -132,7 +132,15 @@ func run() -> void:
 	kit.step(0.03, game.actors[1], game.actors)
 	check(kit.impacts > 0 and kit.speeds[1].x > 0 and victim.health == 100 and victim.velocity.is_zero_approx(), "prank bounces off a coworker without damage or knockback")
 	var straw: int = kit.STRAW
-	toward = kit.items[straw].to_global(Vector3.FORWARD * kit.STRAW_LENGTH * 0.5) - view.eye.global_position
+	var straw_start: Vector3 = kit.items[straw].global_position
+	var straw_end: Vector3 = kit.items[straw].to_global(Vector3.FORWARD * kit.STRAW_LENGTH)
+	var desk = game.pickups[game.arena.workstation_desks[game.desk_slots[1]]]
+	for end in [straw_start, straw_end]:
+		var ray := PhysicsRayQueryParameters3D.create(end + Vector3.UP * 0.025, end + Vector3.DOWN * 0.025, 4)
+		var hit: Dictionary = game.get_world_3d().direct_space_state.intersect_ray(ray)
+		check(hit.get("collider") == desk and is_equal_approx(end.y - hit.get("position", end).y, kit.STRAW_RADIUS),
+			"both ends of the straw rest directly on the desktop")
+	toward = straw_start.lerp(straw_end, 0.5) - view.eye.global_position
 	view.yaw = atan2(-toward.x, -toward.z)
 	view.pitch = asin(toward.normalized().y)
 	view.update_eye(0.0)
@@ -154,16 +162,39 @@ func run() -> void:
 	kit.pellet.global_position = head + Vector3.RIGHT * 0.30
 	kit.pellet_velocity = Vector3.LEFT * 24.0
 	kit.step(0.025, game.actors[1], game.actors)
-	check(kit.impacts > impacts and not kit.pellet.visible and kit.modes[straw] == kit.IN_HAND and victim.health == 100,
-		"spitballs register an impact without damage or unequipping")
+	check(kit.impacts > impacts and kit._stuck_pellets.size() == 1 and not kit.pellet.visible
+		and kit.modes[straw] == kit.IN_HAND and victim.health == 100,
+		"spitballs stick without damage or unequipping")
+	var first = kit._stuck_pellets.front()
+	var head_body: RigidBody3D = victim._rig.bodies[2]
+	var original_head := head_body.global_transform
+	var attached_at: Vector3 = first.surface_position()
+	head_body.global_transform = original_head.translated(Vector3.UP * 0.10)
+	check(first.surface == head_body and first.surface_position().is_equal_approx(attached_at + Vector3.UP * 0.10),
+		"the stuck spitball follows the moving head")
+	head_body.global_transform = original_head
+	kit.step(0.15, game.actors[1], game.actors)
 	root.push_input(attack, true)
 	check(kit.pellet.visible, "the same straw can fire again")
+	kit.pellet.global_position = straw_start.lerp(straw_end, 0.5) + Vector3.UP * 0.30
+	kit.pellet_velocity = Vector3.DOWN * 24.0
+	kit.step(0.025, game.actors[1], game.actors)
+	check(kit._stuck_pellets.size() == 2 and kit._stuck_pellets.back().surface == desk,
+		"another spitball sticks to the desk while the first remains")
 	var replica = kit.get_script().new()
 	game.add_child(replica)
 	replica.build(kit.keyboard, kit.chair, victim, (kit.straw_color + 1) % kit.STRAW_COLORS.size())
 	replica.apply(kit.capture(), true)
-	check(replica.straw_color == kit.straw_color and replica.pellet.visible and replica._straw_mesh.visible,
-		"an observer gets the same stripe color, held straw, and a separate pellet")
+	check(replica.straw_color == kit.straw_color and replica._straw_mesh.visible
+		and replica.capture()[5] == kit.capture()[5],
+		"a new observer sees the held straw and both existing impacts")
+	kit._step_pellet(first.time_left - 0.05, game.actors)
+	check(kit._stuck_pellets.size() == 2, "impacts stay visible until five seconds")
+	kit._step_pellet(0.06, game.actors)
+	check(kit._stuck_pellets.size() == 1 and not is_instance_valid(first), "the oldest impact expires first")
+	replica.apply(kit.capture(), false)
+	check(replica._stuck_pellets.size() == 1 and replica.capture()[5] == kit.capture()[5],
+		"replicas remove expired impacts")
 	replica.free()
 	root.push_input(interact, true)
 	view.update_eye(0.0)
