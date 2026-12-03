@@ -109,10 +109,6 @@ func _ready() -> void:
 		box(Vector3(x+0.009,-0.46,-0.731),Vector3(0.004,0.037,0.004),GREEN).rotation.z = -0.73
 		for i in 4:
 			box(Vector3(x+(i-1.5)*0.026,-0.575,-0.75),Vector3(0.016,0.025,0.024),SWITCH)
-	# Helmet symbology floats above the coaming without hiding the outside scene.
-	lettering(Vector3(0,-0.077,-1.08),"─  +  ─",0.00054)
-	for i in 5:
-		box(Vector3((i-2)*0.034,-0.035,-1.08),Vector3(0.0015,0.008,0.001),GREEN)
 	box(Vector3(0,-0.20,-0.745),Vector3(0.39,0.075,0.04),RUBBER)
 	readout = lettering(Vector3(0,-0.20,-0.718),"",0.00063)
 	lettering(Vector3(-0.475,-0.35,-0.76),"MASTER\n CAUTION",0.00040)

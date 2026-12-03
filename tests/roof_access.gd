@@ -159,7 +159,14 @@ func _run() -> void:
 		game.roof.step(1.0/60)
 	check(game.roof.airspeed.length() < 0.05 and game.roof.tilt.length() < 0.002, "Released controls settle into a level hover")
 	game.roof._process(0)
-	check(game.roof._cockpit.visible and not game.roof._helicopter.visible and player.camera.position.distance_to(game.roof._cockpit.position) < 0.01, "Local pilot sees the seated interior")
+	check(game.roof._cockpit.visible and not game.roof._helicopter.visible and player.camera.position.y > game.roof._cockpit.position.y + 0.2, "Pilot looks over the coaming on boarding")
+	var hover_height := game.roof.flight_at.y
+	for tick in 60:
+		game.roof.step(1.0/60, {"slide": true})
+	check(game.roof.flight_at.y < hover_height - 1 and player.aim_pitch > -0.1, "Descend lowers the aircraft without pitching the sight")
+	for tick in 60:
+		game.roof.step(1.0/60, {"jump": true})
+	check(game.roof.airspeed.y > 1, "Climb reverses descent independently of aim")
 	if OS.get_environment("COCKPIT_PREVIEW") != "":
 		game.menu.hide()
 		game.ui.hide()
@@ -171,8 +178,22 @@ func _run() -> void:
 	var space := game.get_world_3d().direct_space_state
 	check(space.intersect_ray(sight).get("collider") == tile, "Intact roof blocks sight into upper office")
 	game.roof.flight_at = tile.position + Vector3.UP*3 - Roof.SEAT
+	game.roof.airspeed = Vector3.ZERO
+	game.roof.collective = 0
 	game.roof.step(1.0/60)
-	game.perform_action(1, "roof_fire", {"yaw": 0.0, "pitch": -1.45})
+	player.aim_pitch = -1.45
+	game.roof._process(1.0)
+	check(player.camera.position.z < game.roof._cockpit.position.z - 1, "Steep down-look clears the cockpit nose")
+	var rendered: Dictionary = game.roof.rendered_sight()
+	var reticle_ray := PhysicsRayQueryParameters3D.create(rendered.eye, rendered.eye + rendered.look * 60, 1)
+	var seen := space.intersect_ray(reticle_ray)
+	check(seen.get("collider") == tile, "Roof tile is under the rendered reticle")
+	# The authoritative frame may advance between render and fire.
+	game.roof.flight_yaw += 0.08
+	game._send_action("roof_fire")
+	var aimed: RumbleProjectile = game.projectiles.get(game.projectile_serial)
+	check(aimed != null and aimed.velocity.normalized().dot(aimed.position.direction_to(seen.position)) > 0.9999, "Rocket from authoritative muzzle converges on rendered sight")
+	game.roof.flight_yaw -= 0.08
 	for tick in 60:
 		await physics_frame
 		if not tile.visible:

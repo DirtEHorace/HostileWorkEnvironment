@@ -11,11 +11,13 @@ const HELICOPTER_LAYER := 16
 const MISSILE_COOLDOWN := 3.2
 const PAD := RumbleArena.HELIPAD_CENTER
 const SEAT := Vector3(0, 3.15, -2.85)
+const EYE_RISE := 0.27
+const SIGHT_RANGE := 180.0
 const DISEMBARK := PAD + Vector3(4.1, 0.08, -2.0)
 const FLIGHT_SPEED := 12.0
 const CLIMB_SPEED := 5.0
 const MIN_ALTITUDE := RumbleArena.ROOF_Y + 3.4
-const MAX_ALTITUDE := 19.0
+const MAX_ALTITUDE := 32.0
 const FLIGHT_LIMIT := RumbleArena.GROUNDS_LIMIT - Vector2(9, 9)
 
 var game: Node3D
@@ -41,6 +43,7 @@ var _yaw_rate := 0.0
 var grounded := true
 var _cockpit: Node3D
 var _local_seated := false
+var _pilot_view := Transform3D.IDENTITY # Last rendered, unaffected by actor physics updates.
 var _returning_home := false
 var missile_ready := 0.0
 var breached := PackedInt32Array()
@@ -278,7 +281,7 @@ func _board(actor: RumbleActor) -> void:
 	collective = 0.0
 	actor.set_piloting(true)
 	actor.aim_yaw = 0.0
-	actor.aim_pitch = -0.40
+	actor.aim_pitch = -0.06
 	if actor.is_local:
 		game.local_yaw = actor.aim_yaw
 		game.local_pitch = actor.aim_pitch
@@ -305,19 +308,40 @@ func _warp_actor(actor: RumbleActor, at: Vector3) -> void:
 	actor.set_meta("roof_warp", int(actor.get_meta("roof_warp", 0)) + 1)
 
 
-func fire(actor: RumbleActor) -> void:
+func rendered_sight() -> Dictionary:
+	if not _local_seated:
+		return {}
+	return {"eye": _pilot_view.origin, "look": -_pilot_view.basis.z}
+
+
+func fire(actor: RumbleActor, sight: Dictionary = {}) -> void:
 	if pilot != actor.actor_id or health <= 0.0 or lift < 0.97 or game._now() < missile_ready:
 		return
 	missile_ready = game._now() + MISSILE_COOLDOWN
-	var heading := _attitude() * actor.get_aim_direction()
-	var muzzle := _seat_position() + _attitude().y * 0.8 + heading * 0.65
-	var pose := Transform3D(Basis.looking_at(heading, _attitude().y), muzzle)
+	var heading := Basis(Vector3.UP, flight_yaw) * actor.get_aim_direction()
+	var origin := _seat_position() + _attitude().y * 0.8
+	var eye := origin + Vector3.UP * EYE_RISE
+	var reported_eye: Variant = sight.get("eye")
+	var look: Variant = sight.get("look")
+	if reported_eye is Vector3 and reported_eye.is_finite() and look is Vector3 and look.is_finite() and look.is_normalized():
+		# The smoothed camera can trail the aircraft on a remote client. Keep the
+		# sight near the seat; collision, muzzle and projectile remain server-owned.
+		eye = eye + (Vector3(reported_eye) - eye).limit_length(3.0)
+		heading = look
+	var exclude := actor.collision_rids()
+	exclude.append(_helicopter.get_rid())
+	var muzzle := origin + heading * 0.4
+	var far := eye + heading * SIGHT_RANGE
+	var query := PhysicsRayQueryParameters3D.create(eye, far, 1 | 2 | 4 | 16, exclude)
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	var target: Vector3 = hit.get("position", far)
+	if (target - muzzle).dot(heading) > 0.01:
+		heading = muzzle.direction_to(target)
+	var pose := Transform3D(Basis.looking_at(heading, Vector3.RIGHT if absf(heading.y) > 0.99 else Vector3.UP), muzzle)
 	game._make_throw_room()
 	game.projectile_serial += 1
 	var rocket: RumbleProjectile = game._spawn_shot(game.projectile_serial, pilot, "rpg", "memo", 0.0,
 		pose, heading * float(Catalog.component("rpg", "memo").speed))
-	var exclude := actor.collision_rids()
-	exclude.append(_helicopter.get_rid())
 	rocket.arm(pilot, exclude)
 	game._broadcast("combat_event", ["fire", pilot, 0, muzzle, "rpg", "memo"])
 
@@ -434,8 +458,15 @@ func _process(delta: float) -> void:
 		var target := Transform3D(_attitude(), _seat_position() + _attitude().y * 0.8)
 		_cockpit.transform = _cockpit.transform.interpolate_with(target, 1.0-exp(-14.0*delta)) if continuing else target
 		_cockpit.update_panel(tilt, collective, airspeed.length(), flight_at.y - RumbleArena.GROUNDS_Y)
-		actor.camera.global_transform = _cockpit.global_transform * Transform3D(
-			Basis.from_euler(Vector3(actor.aim_pitch, actor.aim_yaw, 0)), Vector3.ZERO)
+		var frame := _cockpit.global_transform
+		# Stabilize the sight against pitch and roll. Looking down smoothly brings
+		# the eye past the coaming before the instrument panel can cover the reticle.
+		var yaw := atan2(frame.basis.z.x, frame.basis.z.z) + actor.aim_yaw
+		var view_basis := Basis.from_euler(Vector3(actor.aim_pitch, yaw, 0))
+		var forward := Basis(Vector3.UP, yaw) * Vector3.FORWARD
+		var nose := smoothstep(0.10, 0.57, -actor.aim_pitch)
+		_pilot_view = Transform3D(view_basis, frame.origin + Vector3.UP * EYE_RISE + forward * nose * 1.35)
+		actor.camera.global_transform = _pilot_view
 		actor.camera.cull_mask = actor._normal_cull_mask
 	if _cockpit:
 		_cockpit.visible = _local_seated

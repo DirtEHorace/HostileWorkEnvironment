@@ -834,6 +834,8 @@ func _send_action(action: String, payload: Dictionary = {}) -> void:
 		return
 	payload["yaw"] = local_yaw
 	payload["pitch"] = local_pitch
+	if action == "roof_fire":
+		payload.merge(roof.rendered_sight())
 	if multiplayer.is_server():
 		perform_action(1, action, payload)
 	else:
@@ -1125,7 +1127,7 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 		return
 	if roof.pilot == id:
 		if action == "roof_fire":
-			roof.fire(actor)
+			roof.fire(actor, payload)
 		return
 	if actor.weapon_kind == "helicopter_key" and action not in ["charge", "fire", "quick_throw"]:
 		return
@@ -2961,8 +2963,8 @@ func _update_local_ui(delta: float) -> void:
 			pilot_status = "MISSILE RELOADING  %.1fs" % cooldown if cooldown > 0.0 else "MISSILE READY  /  %s FIRE" % ui._binding("attack", "LMB")
 			if roof.lift < 0.97:
 				pilot_status = "ROTOR SPIN-UP"
-			prompt = "MOVE: TILT  /  %s + LEFT/RIGHT: YAW\n%s / %s COLLECTIVE  /  %s  /  %d HP" % [
-				ui._binding("sprint", "Shift"), ui._binding("jump", "Space"), ui._binding("slide", "Ctrl"),
+			prompt = "%s CLIMB  /  %s DESCEND  /  ALT %d m\n%s + LEFT/RIGHT: TURN  /  %s  /  %d HP" % [
+				ui._binding("jump", "Space"), ui._binding("slide", "Ctrl"), roundi(roof.flight_at.y - RumbleArena.GROUNDS_Y), ui._binding("sprint", "Shift"),
 				interact_key + " EXIT" if roof.grounded else "LAND TO EXIT", ceili(roof.health)]
 
 	var active_plane: PaperPlane = planes.get(actor.actor_id)
@@ -3024,7 +3026,7 @@ func _update_local_ui(delta: float) -> void:
 		local_radar_pings.clear()
 	ui.update_minimap(arena, actor.position, actor.aim_yaw, map_pings)
 	if food_prompt or ride_prompt or not roof_action.is_empty() or grapple_prompt:
-		ui.place_prompt(get_viewport().get_visible_rect().size * Vector2(0.5, 0.6))
+		ui.place_prompt(get_viewport().get_visible_rect().size * Vector2(0.5, 0.80 if roof_action == "exit" else 0.6))
 	elif hovered_piece or hovered:
 		var target := hovered_piece.global_position if hovered_piece else hovered.interaction_point()
 		if not actor.camera.is_position_behind(target):
