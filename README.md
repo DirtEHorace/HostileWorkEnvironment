@@ -71,6 +71,9 @@ On the host, use `readlink /opt/hwe/current` to see the deployed revision, `jour
 - Every throw detaches the next authored piece at its actual physical source pose with inherited point velocity. Tap for a quick throw or hold for half a second for full power; either spends exactly one piece. A tap in the last 0.1 seconds of recovery queues the next throw. Full-size rigid-body projectiles tumble, bounce, and remain as recoverable, disarmed debris when resting, with a 25-second lifetime.
 - Grab office furnishings and landscaping from 293 authored assemblies. Held items follow your grip through walls and other objects without snagging. Dropping releases the same object in place under gravity; swapping releases it before taking the new item.
 - Counter incoming pieces or shove nearby rivals. Physically heavy pieces can be braced against rather than reflected, regardless of charge.
+- The circular top-right minimap shows the current floor's authored walls, partitions, and large furnishings, plus your facing and any security-camera pings.
+- Consecutive KOs bank server-authoritative rewards at 3, 6, 9, and 12 kills: Paperwork Airstrike, Security Camera Access, Human Resource Firing, and the M16 Active Shooter. A KO resets the victim's streak.
+- Banked rewards fill icons in the bottom-right ability bar. `F` activates the highest banked reward first, so a later 6-kill reward must be used before an earlier 3-kill reward; left mouse still detonates a plane in flight.
 - With empty hands, aim at a nearby employee and hold **Interact** to grapple. Tap **Attack** to punch and release **Interact** to let go. If grabbed, hold **Brace** for one second to escape.
 - Scoreboards show score, deaths, and successful counters. Supplies replenish during the match.
 
@@ -94,13 +97,14 @@ Default controller labels use the Xbox/Godot convention; physical labels vary by
 | Jump | `Space` | A |
 | Brace (stronger balance, slower movement) | `Ctrl` | B |
 | Grab / drop / swap / enter door / board or exit helicopter | `E` | X |
-| Throw / hold to charge / fire a helicopter missile | Left mouse | Right trigger |
+| Throw next piece / hold to charge / fire a helicopter missile | Left mouse | Right trigger |
+| Activate killstreak (otherwise shove) | `F` | Right shoulder |
 | Timed counter | Right mouse | Left trigger |
-| Shove | `F` (also attack when empty-handed) | Right shoulder |
+| Shove fallback | Left mouse when empty-handed | Right shoulder when no streak is banked |
 | Hold standings | `Tab` | Back / View |
 | Menu | `Esc` | Start / Menu |
 
-Settings provides separate keyboard/mouse and controller rebinding for gameplay actions, conflict rejection, and restore defaults. Right-stick look is read directly and is not remappable through that action UI; there is no dedicated controller-look sensitivity setting. Start opens the menu; B braces. Brace retains the old `slide` action identifier and its saved bindings. Gameplay hints reflect current bindings; the HUD identifies the next piece and remaining count.
+Settings provides separate keyboard/mouse and controller rebinding for gameplay actions, conflict rejection, and restore defaults. Right-stick look is read directly and is not remappable through that action UI; there is no dedicated controller-look sensitivity setting. Start opens the menu; B braces. Brace retains the old `slide` action identifier and its saved bindings. The `shove` binding is contextual: `F` / right shoulder activates the highest banked killstreak, then drives its active plane, M16, or HR marking; with nothing banked or active it shoves. With empty hands, `attack` grapples a nearby employee, while `shove` punches or falls back to the usual shove. Gameplay hints reflect current bindings; the HUD identifies the next piece, remaining count, and active reward.
 
 Settings apply locally and persist in `user://session_settings.cfg`: mouse sensitivity, FOV, master/SFX/ambience volumes, reduced motion, reduced flashes, toggle sprint, player name, and bindings. Opening the menu or losing focus releases the cursor and cancels charging; the match keeps running.
 
@@ -111,13 +115,13 @@ These commands describe available checks, not a claim that this documentation up
 ```bash
 godot --headless --editor --path . --quit
 python3 tools/run_physics_tests.py
-python3 tools/run_physics_tests.py actor furniture projectiles replication --verbose
+python3 tools/run_physics_tests.py actor furniture projectiles replication minimap killstreaks --verbose
 python3 tools/run_remake_dedicated.py --clients 8
 ```
 
 Rendered input integration can also be checked with `python3 tools/run_remake_input.py` on an active Linux display. The wrapper isolates settings so the test cannot overwrite your controls.
 
-The primary runner runs eight suites: catalog, actor, furniture, projectiles, integration, navigation, replication, and roof access. It isolates settings, bounds process lifetimes, and requires a zero exit, the expected pass marker, and no Godot errors. The dedicated runner checks protocol rejection, physical-state replication/lifecycle, and rosters with up to eight real client processes.
+The primary runner runs ten suites: catalog, actor, furniture, projectiles, integration, navigation, replication, minimap geometry, killstreaks, and roof access. It isolates settings, bounds process lifetimes, and requires a zero exit, the expected pass marker, and no Godot errors. The dedicated runner checks protocol rejection, physical-state replication/lifecycle, killstreak snapshot state, and rosters with up to eight real client processes.
 
 `tools/run_remake_tests.py` and older component/gameplay/drop/endurance checks are retained historical tests of retired kinematic contracts, not the primary acceptance suite or a promised passing command. Isolated joint-stress checks and sampled timing/RSS describe only those scenarios, not eight-human balance, WAN reliability, or commercial performance.
 
@@ -145,7 +149,7 @@ Loose furnishings use compound rigid-body collision; toilet lids, fridge doors, 
 
 The limits are 64 flying/debris pieces and 32 runtime pickup assemblies, including held starters and space reserved for roof objectives and crash wreckage. The initial scene has 293 original assemblies with starter chairs reserved for live-round joins and respawns. Ordinary runtime pickups expire only when unheld, sleeping, and past their 60-second deadline. Originals restock only when unavailable, at a clear home pose; blocked returns retry after two seconds. Global restocks skip existing active assemblies rather than repairing them.
 
-Protocol 12 carries the struck surface and contact strength so listeners hear the same collision. Clients interpolate frozen replicas, including orientations, with replicated velocities, sleep, and articulated-body state. Local aim is immediate and the camera previews movement; the server decides movement, collisions, and hits.
+Protocol 17 carries the struck surface and contact strength so listeners hear the same collision, plus felled trees, Segway position and rider, lockers, and grounds tools. Clients interpolate frozen replicas, including orientations, with replicated velocities, sleep, and articulated-body state. Snapshots carry per-actor killstreak stacks, active plane poses, minions, and roof access state; camera pings use reliable targeted RPCs. Player/combat snapshots target 20 Hz on unreliable channel 3, bounded to 262144 decoded bytes and 64 fragments of 960 bytes. Authored furniture is sent in independent compressed batches so stale or lost batches do not stall player motion. Each compressed frame is still all-or-nothing. Local aim is immediate, but movement waits for server state.
 
 Active-ragdoll balance/locomotion, furniture mass and joint tuning, and fast rotating/thin-body CCD and contact-query edge cases remain risks. There is no rollback, lag compensation, replay, progression, matchmaking, or relay. Bot skill is randomized, not user-selected.
 

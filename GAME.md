@@ -47,6 +47,19 @@ Firing, countering, or shoving ends the actor's protection. Damage does not hurt
 
 Live standings and recap show names, scores, deaths, and successful counters. The recap includes employee/counter awards and Leave/Settings controls. The next round starts automatically. Display ordering uses score, then fewer deaths and name, but tied top scores still count as a draw, not a death-count tiebreak victory.
 
+## Killstreaks And Minimap
+
+Kills are counted per actor, are awarded only through authoritative damage, and reset when that actor is KO'd. Rewards are banked at exactly 3, 6, 9, and 12 kills; later KOs do not re-grant them. A banked reward lights its icon in the bottom-right ability bar and waits for activation. The server replicates the ordered bank, active reward state, and active plane poses in snapshots. Bots can earn streaks but do not spend them.
+
+| Kills | Reward | Details |
+| --- | --- | --- |
+| 3 | Paperwork Airstrike | `F` launches a controllable paper airplane carrying one grenade. `F` or left mouse detonates it early; otherwise it detonates after 20 seconds. The blast has a 5 m radius, requires line of sight, and excludes its owner. No announcement. |
+| 6 | Security Camera Access | `F` starts 36 seconds of static enemy pings every 4 seconds. Announces **The walls have ears** when earned. |
+| 9 | Human Resource Firing | `F` grants three marks, then each `F` while aiming marks one living enemy. Each marked employee loses 50 of 100 base health as ten 5-damage ticks over 10 seconds, credited to the attacker, with zero impulse. Announces **You're fired!** when earned. |
+| 12 | Active Shooter | `F` grants a semi-automatic M16 with 60 rounds, and each later `F` fires one. Each hit deals 50 damage, so two shots KO a 100-health employee; misses still spend ammo. Announces **There's an active shooter in the buildling.** when earned. |
+
+The `F` / right-shoulder binding is contextual. It first drives an active plane, M16, or HR marking; otherwise it activates the highest banked reward. Rewards are consumed last-earned first, so banking the 3-kill airstrike and then the 6-kill cameras requires spending the cameras before the airstrike becomes activatable. With nothing banked or active, `F` shoves. The HUD prompt shows the current action; the ability bar lights earned icons, marks the next reward, and shows active rewards separately. The circular top-right minimap is world-aligned with north at the top, fits the full arena inside its circle, draws floor-specific authored obstacles and large furnishings, places the player arrow at their actual position, and uses the same floor threshold as room names for pings.
+
 ## Weapons
 
 `remake/weapon_catalog.gd` defines each piece's ID, geometry/bounds, material, mass, damage, launch speed, knockback, recovery, physical-heavy flag, throw scale, and optional special behavior. Combat values derive from authored mass/material, not simulated impact energy. Larger/heavier parts generally hit harder, launch more slowly, and recover more slowly; fabric reduces damage. An object's role changes as pieces are removed.
@@ -79,7 +92,7 @@ Every other item currently has only its default throw.
 
 ### CRT Bots
 
-The monitor's Mini Computers alt: each attack release consumes its next component as usual but deploys a small walking CRT bot (`remake/rumble_minion.gd`), not a projectile. The bot is the monitor's screen, bezel, and tube on little legs and arms. It hops out along the aim, then follows the arena graph to the nearest enemy, which can be an employee or another employee's CRT bot. In range it punches for 7 damage every 0.85 seconds, and those KOs score for its owner. It never targets its owner or protected employees. It takes two hits to remove: an armed piece, a shove, or a rival CRT bot's punch each count as one. After the first hit it walks tilted with a flickering screen. NPC employees aim true at CRT bots, but only 50% of their throws and shoves land on them (`NPC_MINION_HIT_CHANCE`); human hits always land. Bots last 30 seconds, at most 6 exist at once across all employees (a monitor throw beyond the cap fires normally), and they are cleared on round end/reset or when their owner leaves. NPC employees pick CRT bots as targets by the same nearest-enemy rule. They replicate as server-owned `minions` in snapshots (protocol 7), use collision layer 32, and `tests/crt_bots.gd` covers the behavior.
+The monitor's Mini Computers alt: each attack release consumes its next component as usual but deploys a small walking CRT bot (`remake/rumble_minion.gd`), not a projectile. The bot is the monitor's screen, bezel, and tube on little legs and arms. It hops out along the aim, then follows the arena graph to the nearest enemy, which can be an employee or another employee's CRT bot. In range it punches for 7 damage every 0.85 seconds, and those KOs score for its owner. It never targets its owner or protected employees. It takes two hits to remove: an armed piece, a shove, or a rival CRT bot's punch each count as one. After the first hit it walks tilted with a flickering screen. NPC employees aim true at CRT bots, but only 50% of their throws and shoves land on them (`NPC_MINION_HIT_CHANCE`); human hits always land. Bots last 30 seconds, at most 6 exist at once across all employees (a monitor throw beyond the cap fires normally), and they are cleared on round end/reset or when their owner leaves. NPC employees pick CRT bots as targets by the same nearest-enemy rule. They replicate as server-owned `minions` in snapshots (protocol 17), use collision layer 32, and `tests/crt_bots.gd` covers the behavior.
 
 ### Counter And Shove
 
@@ -119,7 +132,7 @@ Players can jump off the roof to fight on bounded grounds and walk back into the
 
 ## Authority And Network
 
-ENet direct-IP sessions use UDP 7777 by default. All eight slots are available to remote players; the dedicated server has no player of its own. Registration checks protocol **17** and times out unregistered connections after twelve seconds. A reliable initial baseline includes actor rigs, held-body IDs, component inventories, projectiles, original/runtime furniture, felled trees, Segway position and rider, roof access, gunship flight, and exterior breaches. A server disconnect returns clients to the lobby.
+ENet direct-IP sessions use UDP 7777 by default. All eight slots are available to remote players; the dedicated server has no player of its own. Registration checks protocol **17** and times out unregistered connections after twelve seconds. A reliable initial baseline includes actor rigs, held-body IDs, component inventories, projectiles, killstreak state, active plane poses, minions, original/runtime furniture, felled trees, Segway position and rider, roof access, gunship flight, and exterior breaches. A server disconnect returns clients to the lobby.
 
 The server owns all rigid-body simulation, bot decisions, charge timing, holds, contacts, damage, scoring, respawns, phases, and restocks. Clients submit bounded movement/aim commands at approximately 30 Hz and reliable action requests. After the reliable join baseline, player and combat snapshots target 20 Hz on unreliable channel 3 (DEFLATE, 262144-byte decoded budget, up to 64 fragments of 960 bytes). Authored furniture travels in independent compressed batches; clients discard stale updates per item. Losing a furniture batch no longer delays player movement.
 
@@ -142,15 +155,18 @@ remake/
   roof_access.gd               Roof objectives, helicopter, missiles, and wreckage
   rumble_pickup.gd              Compound rigid furniture, joints, fixed grips, state
   rumble_projectile.gd          CCD rigid pieces, contact delivery, disarming, debris
+  rumble_paper_plane.gd         Pilotable paper airplane, camera, grenade timer
   rumble_effects.gd             Cosmetic combat effects
-  rumble_ui.gd                  Lobby, HUD, standings, recap
+  rumble_ui.gd                  Lobby, HUD, circular minimap, ability bar, standings, recap
 scripts/ui/session_menu.gd      Shared local menu, settings, rebinding
 scripts/audio/game_audio.gd     Shared audio playback
 tests/remake_*.gd               Gameplay, network, drops, endurance, capture checks
 tests/component_*.gd            Catalog, projectile, arena, integration, capture checks
+tests/minimap_geometry.gd       Circular minimap layout and ping checks
+tests/killstreaks.gd            Server-authoritative streak award checks
 tests/bot_components.gd         Component-aware bot combat checks
 tests/room_capture.gd           Furnished-room rendered captures
-tools/run_physics_tests.py      Primary physical-contract and roof-access runner
+tools/run_physics_tests.py      Primary ten-suite physical-contract runner
 tools/run_remake_tests.py       Historical retired-kinematic-contract runner
 tools/run_remake_dedicated.py   Dedicated multi-client runner
 Main.tscn, main.gd, player.gd   Retained legacy entry/controller/player
@@ -163,6 +179,6 @@ The remake is a new entry/controller stack, not a removal of the previous game. 
 
 There are no accounts, matchmaking, relay/NAT traversal, replay, persistent progression, fully destructible shell/cover, or bot-difficulty UI. Legacy policies, disasters, and reusable corpse ammunition are not current features. Live office furniture and active ragdolls are implemented, not proof of finished feel or release readiness.
 
-Use [README.md](README.md) for commands. `tools/run_physics_tests.py` covers catalog, actor, furniture, rigid projectiles, integration, navigation, replication, and roof access. The dedicated runner supports `--clients 8` with the new physical state. Older kinematic suites remain historical, not primary acceptance checks. Isolated joint-stress samples and finite local ENet scenarios are not commercial benchmarks or eight-human/WAN validation.
+Use [README.md](README.md) for commands. `tools/run_physics_tests.py` covers catalog, actor, furniture, rigid projectiles, integration, navigation, replication, minimap geometry, killstreaks, and roof access in ten isolated suites. The dedicated runner supports `--clients 8` with the new physical state. Older kinematic suites remain historical, not primary acceptance checks. Isolated joint-stress samples and finite local ENet scenarios are not commercial benchmarks or eight-human/WAN validation; no pass result is asserted here.
 
 Known risks include active-ragdoll balance and stair/contact tuning, heavy holds and joint stress, fast rotating or thin-body CCD/contact reporting, query edge cases, and bandwidth/loss behavior of all-or-nothing snapshots. Manual checks remain necessary for server-delayed movement feel, controller mappings, audio, accessibility, visual readability, and complete human matches.
