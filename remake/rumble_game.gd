@@ -562,6 +562,7 @@ func _begin_round() -> void:
 	_new_pickup("rpg", Catalog.component_ids("rpg"), Transform3D(Basis.IDENTITY, location + Vector3.UP * 0.2))
 	for actor: RumbleActor in actors.values():
 		killstreaks[actor.actor_id] = _new_killstreak()
+		actor.set_rifle_active(false)
 		actor.score = 0
 		actor.deaths = 0
 		actor.reset_at(_safe_spawn(actor.actor_id))
@@ -976,6 +977,7 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 			if ammo <= 0 or now < float(attack_ready.get(id, 0.0)):
 				return
 			rifle_streak["rifle_ammo"] = ammo - 1
+			actor.set_rifle_active(ammo > 1)
 			killstreaks[id] = rifle_streak
 			charge_starts.erase(id)
 			attack_ready[id] = now + 0.16
@@ -2028,6 +2030,7 @@ func _activate_killstreak(id: int, actor: RumbleActor) -> bool:
 			state["hr_selected"] = []
 		KILLSTREAK_RIFLE:
 			state["rifle_ammo"] = RIFLE_ROUNDS
+			actor.set_rifle_active(true)
 	killstreaks[id] = state
 	return true
 
@@ -2759,6 +2762,7 @@ func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
 		var replicated_streak: Dictionary = streak_data.duplicate(true) if streak_data is Dictionary else _new_killstreak()
 		replicated_streak["radar_until"] = _now() + float(replicated_streak.get("radar_remaining", 0.0))
 		killstreaks[id] = replicated_streak
+		actor.set_rifle_active(int(replicated_streak.get("rifle_ammo", 0)) > 0)
 		counter_ready[id] = _now() + float(data.ready)
 		var held := int(data.held)
 		actor.set_meta("physical_hold", held >= 0)

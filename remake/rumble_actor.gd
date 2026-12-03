@@ -75,6 +75,8 @@ var _arm_bounds: AABB
 var _arm_shape := BoxShape3D.new()
 var _world_carry: Node3D
 var _view_carry: Node3D
+var _rifle_art: Node3D
+var _rifle_active := false
 var _nameplate: Label3D
 var _seat_art: Node3D
 var _protection_ring: MeshInstance3D
@@ -372,6 +374,22 @@ func reset_at(pos: Vector3) -> void:
 		_update_visibility()
 
 
+func set_rifle_active(active: bool) -> void:
+	if active == _rifle_active:
+		return
+	_rifle_active = active
+	if active and not is_instance_valid(_rifle_art):
+		_rifle_art = preload("res://remake/m16_art.gd").new()
+		if is_local:
+			_view.add_child(_rifle_art)
+			_rifle_art.position = Vector3(0.23, -0.28, -0.67)
+			_rifle_art.rotation.y = 0.14
+		else:
+			_world_carry.get_parent().add_child(_rifle_art)
+			_rifle_art.transform = _world_carry.transform
+	_update_visibility()
+
+
 func set_weapon(kind: String, remaining: Variant = null) -> void:
 	assert(remaining == null or remaining is PackedStringArray, "Weapon parts must be explicit component IDs")
 	var next_parts: PackedStringArray = WeaponCatalog.component_ids(kind) if remaining == null and not kind.is_empty() else PackedStringArray()
@@ -632,8 +650,10 @@ func _update_visibility() -> void:
 				var show_fist := grapple_target != 0 and body in [_rig.bodies[4], _rig.bodies[6]]
 				child.visible = not piloting and (not is_local or not alive or show_fist)
 	_view.visible = alive and is_local and not piloting
-	_world_carry.visible = alive and not is_local and not bool(get_meta("physical_hold", false))
-	_view_carry.visible = alive and not bool(get_meta("physical_hold", false))
+	_world_carry.visible = alive and not is_local and not _rifle_active and not bool(get_meta("physical_hold", false))
+	_view_carry.visible = alive and not _rifle_active and not bool(get_meta("physical_hold", false))
+	if is_instance_valid(_rifle_art):
+		_rifle_art.visible = alive and not piloting and _rifle_active
 	_nameplate.visible = alive and not is_local and not piloting
 	_nameplate.text = nickname
 	_protection_ring.visible = alive and protected_until > Time.get_ticks_msec() * 0.001

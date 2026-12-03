@@ -80,9 +80,12 @@ func check_stack(player, victim) -> void:
 	game.perform_action(1, "killstreak", {})
 	var state: Dictionary = game.killstreaks[1]
 	check(int(state.rifle_ammo) == 60, "F activates the twelve-kill M16 first")
+	check(player._rifle_art.is_visible_in_tree(), "active rifle is visible")
 	check(state.available == [3, 6, 9], "banked lower rewards remain available")
 
 	game.attack_ready.erase(1)
+	# A render update may still sample the rig's pre-teleport eye position.
+	player.camera.global_position = victim.global_position + Vector3(0, 1.53, 3)
 	game.perform_action(1, "killstreak", {})
 	check(victim.health == 50.0, "first F-driven M16 round deals half health")
 	game.attack_ready.erase(1)
@@ -93,6 +96,7 @@ func check_stack(player, victim) -> void:
 		game.perform_action(1, "killstreak", {})
 	state = game.killstreaks[1]
 	check(int(state.rifle_ammo) == 0, "all sixty M16 rounds are spent before the next reward")
+	check(not player._rifle_art.is_visible_in_tree(), "empty rifle is hidden")
 	check(state.available == [3, 6, 9], "lower rewards are still banked after the M16")
 	victim.reset_at(Vector3(60, 0, 60))
 	await physics_frame
