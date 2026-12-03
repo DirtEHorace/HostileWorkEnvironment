@@ -282,10 +282,11 @@ func _wall(a: Vector3, b: Vector3, height: float = 3.35) -> void:
 	var delta: Vector3 = (b - a).abs()
 	var at: Vector3 = (a + b) * 0.5
 	var size: Vector3 = Vector3(maxf(delta.x, 0.18), height, maxf(delta.z, 0.18))
+	var across := Vector3.BACK if delta.x > delta.z else Vector3.RIGHT
 	_box(at + Vector3.UP * height * 0.5, size, BAY_PAPER if height >= 3 else TILE_WALL, true)
-	_box(at + Vector3.UP * 0.52, Vector3(size.x + 0.025, 1.04, size.z + 0.025), BAY_WOOD if height >= 3 else TILE_WALL)
-	_box(at + Vector3.UP * 1.07, Vector3(size.x + 0.04, 0.055, size.z + 0.04), WOOD)
-	_box(at + Vector3.UP * 0.065, Vector3(size.x + 0.05, 0.13, size.z + 0.05), INK)
+	_box(at + Vector3.UP * 0.52, Vector3(size.x, 1.04, size.z) + across * 0.025, BAY_WOOD if height >= 3 else TILE_WALL)
+	_box(at + Vector3.UP * 1.07, Vector3(size.x, 0.055, size.z) + across * 0.04, WOOD)
+	_box(at + Vector3.UP * 0.065, Vector3(size.x, 0.13, size.z) + across * 0.05, INK)
 
 
 func _door(x: float, y: float, z: float, title: String) -> void:
@@ -359,8 +360,9 @@ func _facade(a: Vector3, b: Vector3) -> void:
 		collision.shape = shape
 		collision.position.y = 1.8
 		panel.add_child(collision)
-		for section in [[1.8, size, BAY_PAPER], [0.52, Vector3(size.x + 0.02, 1.04, size.z + 0.02), BAY_WOOD],
-				[1.07, Vector3(size.x + 0.035, 0.06, size.z + 0.035), WOOD]]:
+		var across := Vector3.BACK if size.x > size.z else Vector3.RIGHT
+		for section in [[1.8, size, BAY_PAPER], [0.52, Vector3(size.x, 1.04, size.z) + across * 0.02, BAY_WOOD],
+				[1.07, Vector3(size.x, 0.06, size.z) + across * 0.035, WOOD]]:
 			var part := MeshInstance3D.new()
 			var mesh := BoxMesh.new()
 			mesh.size = section[1]
@@ -423,9 +425,12 @@ func _build_grounds() -> void:
 			for floor_index in range(1,int(h/3.0)):
 				_box(Vector3(x,y+floor_index*3,z-side*6.03),Vector3(width-1.3,0.77,0.06),Color("666f6c"))
 			_box(Vector3(z,y+h/2,x),Vector3(12,h,width),Color("929087"))
+	# End the foundation inside the slab, below the visible doorway thresholds.
+	var foundation_top := -0.12
+	var foundation_mid := (y + foundation_top) * 0.5
 	for side in [-1.0, 1.0]:
-		_box(Vector3(25 * side, y * 0.5, 0), Vector3(0.24, -y, 36), INK, true)
-		_box(Vector3(0, y * 0.5, 18 * side), Vector3(50, -y, 0.24), INK, true)
+		_box(Vector3(25 * side, foundation_mid, 0), Vector3(0.24, foundation_top - y, 36), INK, true)
+		_box(Vector3(0, foundation_mid, 18 * side), Vector3(50, foundation_top - y, 0.24), INK, true)
 		_box(Vector3(GROUNDS_LIMIT.x * side, 10, 0), Vector3(0.22, 26, 86), Color.TRANSPARENT, true)
 		_box(Vector3(0, 10, GROUNDS_LIMIT.y * side), Vector3(84, 26, 0.22), Color.TRANSPARENT, true)
 		for height in [0.23, 1.12]:
@@ -531,7 +536,7 @@ func _build_main_entrance() -> void:
 	_label("RECEPTION  /  L1 ↑", Vector3(10.25, 1.2, 29.84), 32, CREAM, PI)
 	_box(Vector3(12.9, y + 0.56, 25.2), Vector3(2.8, 1.12, 0.85), ORANGE, true)
 	_box(Vector3(12.9, y + 1.15, 25.2), Vector3(2.9, 0.12, 0.94), WOOD, true)
-	_box(Vector3(8.1, -0.12, 18.35), Vector3(3.2, 0.24, 0.9), FLOOR, true)
+	_box(Vector3(8.1, -0.12, 18.4), Vector3(3.2, 0.24, 0.8), FLOOR, true)
 	_stair_flight(Vector3(8.1, y, 25.8), Vector3(8.1, 0, 18.8), 3.2)
 
 
