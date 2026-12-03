@@ -83,6 +83,9 @@ func set_focus(value: bool) -> void:
 func update_eye(delta: float) -> void:
 	if not is_instance_valid(actor):
 		return
+	if focused and not screen.is_visible_in_tree():
+		set_focus(false)
+		return
 	rise = move_toward(rise, RumbleActor.PEEK_RISE if peeking() else 0.0, delta * 1.7)
 	reticle.visible = not focused and not menu.is_open
 	if focused:
@@ -110,7 +113,7 @@ func update_eye(delta: float) -> void:
 		else:
 			eye.rotation = Vector3(pitch, yaw, 0)
 	var forward := -eye.global_basis.z
-	var aligned := forward.dot(eye.global_position.direction_to(screen.global_position)) > 0.95
+	var aligned := screen.is_visible_in_tree() and forward.dot(eye.global_position.direction_to(screen.global_position)) > 0.95
 	var hint := "%s   •   Hold to peek" % ui._binding("jump", "Space")
 	if is_instance_valid(kit):
 		var index := kit.target(eye.global_position, forward)
@@ -156,7 +159,7 @@ func _input(event: InputEvent) -> void:
 			var index := kit.target(eye.global_position, -eye.global_basis.z) if kit else -1
 			if index >= 0 and not kit.modes.has(DeskSupplies.IN_HAND):
 				prop_action.emit("desk_grab", index)
-			elif not (kit and kit.modes.has(DeskSupplies.IN_HAND)) and -eye.global_basis.z.dot(eye.global_position.direction_to(screen.global_position)) > 0.95:
+			elif screen.is_visible_in_tree() and not (kit and kit.modes.has(DeskSupplies.IN_HAND)) and -eye.global_basis.z.dot(eye.global_position.direction_to(screen.global_position)) > 0.95:
 				set_focus(true)
 			get_viewport().set_input_as_handled()
 		return

@@ -5,6 +5,23 @@ const MAX_PARTICLES: int = 24
 const BURST_PARTICLES: int = 12
 
 
+func scatter_desk_prop(at: Vector3, kind: String) -> void:
+	var menu := get_tree().get_first_node_in_group("session_menu")
+	if DisplayServer.get_name() == "headless" or (menu and menu.get("reduced_motion")):
+		return
+	var prop := WeaponCatalog.make_model(kind)
+	add_child(prop)
+	prop.global_position = at
+	var drift := Vector3(randf_range(-2.4, 2.4), 2.0, randf_range(1.4, 3.2))
+	var tween := prop.create_tween()
+	tween.tween_method(func(t: float) -> void:
+		prop.global_position = at + drift * t - Vector3.UP * (2.9 * t * t)
+		prop.rotation = Vector3(3.0, 5.0, -2.0) * t
+		prop.scale = Vector3.ONE * (1.0 - 0.95 * t * t)
+	, 0.0, 1.0, 0.65)
+	tween.tween_callback(prop.queue_free)
+
+
 func burst(at: Vector3, color: Color, strength: float = 1.0) -> void:
 	if not is_inside_tree() or strength <= 0.0:
 		return

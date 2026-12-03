@@ -8,7 +8,9 @@ const KINDS := ["chair", "keyboard", "monitor", "cushion", "extinguisher", "copi
 	"water_cooler", "coffee_machine", "microwave", "fridge", "sink", "dispenser", "phone", "server_rack",
 	"shrub", "fence_board", "garden_rock", "helicopter_key", "cuck_chair", "helicopter_wreck", "rpg", "chainsaw", "felled_tree", "leaf_blower",
 	"bookcase", "cubicle_panel", "cubicle_return", "accounts_panel", "stall_partition", "stall_door", "reception_counter", "cafe_counter", "washstand", "mirror",
-	"poster", "chart", "locker", "bench", "strip_light", "outlet", "ceiling_light", "apple", "sandwich", "rotten_banana"]
+	"poster", "chart", "locker", "bench", "strip_light", "outlet", "ceiling_light", "apple", "sandwich", "rotten_banana", "smoke_grenade", "explosive_grenade"]
+const DESK_GRENADES := ["smoke_grenade", "explosive_grenade"]
+const DESK_GRENADE_FUSE := 0.9
 const MOUNTED := ["mirror", "poster", "chart", "strip_light", "outlet", "ceiling_light"]
 const FULL_CHARGE_SECONDS := 0.5
 const OBJECTIVE_ITEMS := ["helicopter_key", "cuck_chair"]
@@ -435,6 +437,15 @@ static func _build_recipe(kind: String) -> Dictionary:
 	var material := "plastic"
 	var parts: Array = []
 	match kind:
+		"smoke_grenade", "explosive_grenade":
+			var smoke := kind == "smoke_grenade"
+			title = "Smoke Grenade" if smoke else "Explosive Grenade"
+			paint = Color("738d93") if smoke else Color("cf7838")
+			material = "metal"
+			parts.append(_part("grenade", title, material, 0.35, [
+				_c("Canister", Vector3(0, 0.068, 0), 0.056 if smoke else 0.066, 0.136, paint),
+				_b("Cap", Vector3(0, 0.137, 0), Vector3(0.069, 0.028, 0.062), DARK),
+				_b("Handle", Vector3(0.045, 0.117, 0), Vector3(0.012, 0.07, 0.034), PAPER)]))
 		"apple":
 			title = "Apple"
 			paint = Color("aa252c")

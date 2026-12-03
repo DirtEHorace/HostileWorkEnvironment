@@ -6,6 +6,7 @@ extends Node3D
 const SECOND_FLOOR_Y: float = 3.6
 const ROOF_Y := 7.16
 const WORKSTATION_AIR := AABB(Vector3(-12.8, 0.04, -5.8), Vector3(25.6, 3.24, 12.6))
+const OFFICE_AIR := AABB(Vector3(-24.85, 0.04, -17.85), Vector3(49.7, 7.02, 35.7))
 const HELIPAD_CENTER := Vector3(-19, ROOF_Y, 2)
 const ROOF_TILE := Vector3(5, 0.18, 6)
 var roof_panels: Array[StaticBody3D] = []
@@ -63,6 +64,8 @@ var _batches: Dictionary[Color, Array] = {}
 var _disco_material: ShaderMaterial
 var _workstation_environment: Environment
 var _workstation_fog: FogVolume
+var _office_fire: MultiMeshInstance3D
+var _fire_material: ShaderMaterial
 var _capsule: CapsuleShape3D = CapsuleShape3D.new()
 var _excluded: Array[RID] = []
 var _contact_shadows: Array[Transform3D] = []
@@ -88,6 +91,8 @@ func _ready() -> void:
 	_build_helipad()
 	_build_objective_sites()
 	_build_lighting()
+	if DisplayServer.get_name() != "headless":
+		_build_office_fire()
 	_flush_art()
 	for y in [0.0, SECOND_FLOOR_Y]:
 		for p in [Vector3(-5, y, 9), Vector3(5, y, 9), Vector3(-18, y, -12), Vector3(18, y, -12)]:
@@ -1059,15 +1064,57 @@ func _build_lighting() -> void:
 				add_child(light)
 
 
-func set_workstation_smoke(active: bool, viewer: Vector3) -> void:
+func set_workstation_smoke(active: bool, viewer: Vector3, whole_office := false) -> void:
+	var air := OFFICE_AIR if whole_office else WORKSTATION_AIR
 	if _workstation_fog:
+		if active and _workstation_fog.size != air.size:
+			_workstation_fog.position = air.get_center()
+			_workstation_fog.size = air.size
+			var fog := _workstation_fog.material as FogMaterial
+			fog.density = 0.34 if whole_office else 1.0
 		if active != _workstation_fog.visible:
 			_workstation_environment.volumetric_fog_enabled = active
 			_workstation_fog.visible = active
 	else:
-		var inside := active and WORKSTATION_AIR.has_point(to_local(viewer))
+		var inside := active and air.has_point(to_local(viewer))
 		if _workstation_environment.fog_enabled != inside:
 			_workstation_environment.fog_enabled = inside
+		var density := 0.25 if whole_office else 0.6
+		if inside and _workstation_environment.fog_density != density:
+			_workstation_environment.fog_density = density
+
+
+func _build_office_fire() -> void:
+	_fire_material = ShaderMaterial.new()
+	_fire_material.shader = preload("res://remake/office_fire.gdshader")
+	_fire_material.set_shader_parameter("animate", true)
+	var flame := QuadMesh.new()
+	flame.size = Vector2(1.5, 1.45)
+	flame.material = _fire_material
+	var flames := MultiMesh.new()
+	flames.transform_format = MultiMesh.TRANSFORM_3D
+	flames.mesh = flame
+	var sites := PackedVector3Array()
+	for y in [0.0, SECOND_FLOOR_Y]:
+		for x in range(-23, 24, 4):
+			for z in range(-16, 17, 4):
+				sites.append(Vector3(x + sin(z + x) * 0.48, y + 0.73, z + cos(x - z) * 0.48))
+	flames.instance_count = sites.size()
+	for i in sites.size():
+		flames.set_instance_transform(i, Transform3D(Basis.IDENTITY, sites[i]))
+	_office_fire = MultiMeshInstance3D.new()
+	_office_fire.multimesh = flames
+	_office_fire.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_office_fire)
+	_office_fire.hide()
+
+
+func set_office_fire(active: bool, reduce_animation := false) -> void:
+	if not _office_fire:
+		return
+	_office_fire.visible = active
+	if active:
+		_fire_material.set_shader_parameter("animate", not reduce_animation)
 
 
 func _supported(at: Vector3) -> bool:
