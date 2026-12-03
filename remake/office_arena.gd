@@ -1013,9 +1013,10 @@ func _build_stairs() -> void:
 		collision.shape = shape
 		body.add_child(collision)
 		add_child(body)
-		for step in range(20):
+		# The floor is the landing; a tread at step zero would overlap it.
+		for step in range(1, 20):
 			var h: float = float(step) * 0.18
-			_box(Vector3(x, h * 0.5 - 0.02, 15.8 - float(step) * 0.4), Vector3(2.8, maxf(h, 0.04), 0.4), PETROL)
+			_box(Vector3(x, h * 0.5 - 0.02, 15.8 - float(step) * 0.4), Vector3(2.8, h, 0.4), PETROL)
 			_box(Vector3(x, h - 0.014, 15.64 - float(step) * 0.4), Vector3(2.8, 0.02, 0.055), ORANGE)
 		for dx in [-1.46, 1.46]:
 			_box(Vector3(x + dx, 4.15, 12.25), Vector3(0.08, 1.1, 8.5), PETROL, true)
