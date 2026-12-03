@@ -6,6 +6,12 @@ This is an implemented, playable remake under development, not a final commercia
 
 ### Office furnishing art
 
+Aim at a book spine and press **Interact** (E by default) to pull out that book.
+Aim at the shelf frame to carry and throw the case with its remaining books.
+Cubicle panels, stall doors and partitions, counters, lockers, framed charts,
+outlets, mirrors, and light fixtures use the same grab and throw controls.
+Clients and dedicated servers need protocol 19 for this office layout.
+
 Both floors use the ground-floor **02 / Accounts** workstation as their visual reference.
 [Tour the cubicles, conference room, café, washroom, lounge, and Design office](docs/office-art/arena-tour.jpg).
 Compare the [intact reference bay](docs/office-art/accounts-intact.png)
@@ -69,7 +75,7 @@ On the host, use `readlink /opt/hwe/current` to see the deployed revision, `jour
 - One KO earns one point. A positive tied lead at time expiry triggers up to thirty seconds of overtime: take the outright lead to win. A remaining tie is a draw.
 - Players are always physical: eleven rigid bodies and ten limited joints form a force-driven active ragdoll. A KO disables its motors for three seconds, then resets the same bodies, not a separate corpse.
 - Every throw detaches the next authored piece at its actual physical source pose with inherited point velocity. Left-click to throw one piece immediately; click repeatedly to empty the object. Hold right mouse and release for a charged throw (full power at half a second). Full-size rigid-body projectiles tumble, bounce, and remain as recoverable, disarmed debris when resting, with a 25-second lifetime.
-- Grab office furnishings and landscaping from 293 authored assemblies. Your hands and carried items stop you from walking into walls or furniture and stay visible on contact. You can run over spent debris and still pick it up. Dropping releases the same object under gravity when there is room.
+- Grab office furnishings and landscaping from 438 authored assemblies. Your hands and carried items stop you from walking into walls or furniture and stay visible on contact. You can run over spent debris and still pick it up. Dropping releases the same object under gravity when there is room.
 - Shove nearby rivals at close range.
 - The circular top-right minimap shows the current floor's authored walls, partitions, and large furnishings, plus your facing and any security-camera pings.
 - Consecutive KOs bank server-authoritative rewards at 3, 6, 9, and 12 kills: Paperwork Airstrike, Security Camera Access, Human Resource Firing, and the M16 Active Shooter. A KO resets the victim's streak.
@@ -147,9 +153,9 @@ Manual playtesting is still needed for movement and aiming feel, physical contro
 
 Loose furnishings use compound rigid-body collision; toilet lids, fridge doors, cabinet doors, and copier lids have limited hinges, desk drawers have limited sliders, and chair bases swivel on vertical hinges. Missiles can remove authored exterior wall sections; floors, stairs, and interior structures remain fixed. Physical collisions can move bodies; ordinary furniture contacts do not automatically cause health damage.
 
-The limits are 64 flying/debris pieces and 32 runtime pickup assemblies, including held starters and space reserved for roof objectives and crash wreckage. The initial scene has 293 original assemblies with starter chairs reserved for live-round joins and respawns. Ordinary runtime pickups expire only when unheld, sleeping, and past their 60-second deadline. Originals restock only when unavailable, at a clear home pose; blocked returns retry after two seconds. Global restocks skip existing active assemblies rather than repairing them.
+The limits are 64 flying/debris pieces and 32 runtime pickup assemblies, including held starters and space reserved for roof objectives and crash wreckage. Ordinary runtime pickups expire only when unheld, sleeping, and past their 60-second deadline. Originals restock only when unavailable, at a clear home pose; blocked returns retry after two seconds. Global restocks skip existing active assemblies rather than repairing them.
 
-Protocol 18 carries the struck surface and contact strength so listeners hear the same collision, plus felled trees, Segway position and rider, lockers, and grounds tools. Clients interpolate frozen replicas, including orientations, with replicated velocities, sleep, and articulated-body state. Snapshots carry per-actor killstreak stacks, active plane poses, minions, and roof access state; camera pings use reliable targeted RPCs. Player/combat snapshots target 20 Hz on unreliable channel 3, bounded to 262144 decoded bytes and 64 fragments of 960 bytes. Authored furniture is sent in independent compressed batches so stale or lost batches do not stall player motion. Each compressed frame is still all-or-nothing. Local aim is immediate, but movement waits for server state.
+Protocol 19 identifies fixtures and bookcase contents on both floors. Clients interpolate frozen replicas, including orientations, with replicated velocities, sleep, and articulated-body state. Snapshots carry per-actor killstreak stacks, active plane poses, minions, and roof access state; camera pings use reliable targeted RPCs. Player/combat snapshots target 20 Hz on unreliable channel 3, bounded to 262144 decoded bytes and 64 fragments of 960 bytes. Authored furniture is sent in independent compressed batches so stale or lost batches do not stall player motion. Each compressed frame is still all-or-nothing. Local aim is immediate, but movement waits for server state.
 
 Active-ragdoll balance/locomotion, furniture mass and joint tuning, and fast rotating/thin-body CCD and contact-query edge cases remain risks. There is no rollback, lag compensation, replay, progression, matchmaking, or relay. Bot skill is randomized, not user-selected.
 

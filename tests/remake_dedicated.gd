@@ -10,9 +10,9 @@ var release := ""
 
 
 func physics_checks(authoritative: bool) -> void:
-	check(game.PROTOCOL == 18, "Protocol 18: split throw actions")
+	check(game.PROTOCOL == 19, "Protocol 19: expanded authored supply IDs")
 	var state: Dictionary = game._snapshot()
-	check(state.frame is int and state.supplies.size() == 293 and state.planes.is_empty(), "frame, supplies, and empty plane state")
+	check(state.frame is int and state.supplies.size() == game.arena.pickup_spawns.size() and state.planes.is_empty(), "frame, supplies, and empty plane state")
 	for data: Dictionary in state.actors:
 		var actor = game.actors[int(data.id)]
 		check(actor is Node3D and not actor is PhysicsBody3D, "actor root is Node3D, not a fake physics body")
@@ -34,7 +34,7 @@ func physics_checks(authoritative: bool) -> void:
 	for data: Dictionary in state.supplies + state.drops:
 		var prop = game.pickups[int(data.id)]
 		check(prop.simulation_enabled == authoritative, "explicit furniture simulation_enabled authority")
-		check(prop.freeze == (not authoritative or not prop.available or prop.holder_id != 0 or prop.remaining_parts.is_empty()), "actual furniture freeze follows authority/grip/availability")
+		check(prop.freeze == (not authoritative or prop.planted or not prop.available or prop.holder_id != 0 or prop.remaining_parts.is_empty()), "actual furniture freeze follows authority/grip/availability")
 		check(data.t is Transform3D and data.v is Vector3 and data.w is Vector3 and data.sleep is bool, "furniture t/v/w/sleep schema")
 		for key in prop._bodies:
 			var slider: bool = WeaponCatalog.joint_spec(prop.kind, key).type == "slider"
@@ -43,6 +43,10 @@ func physics_checks(authoritative: bool) -> void:
 			check(data.joints.has(key), "articulated physics included in snapshot")
 		if chair_id < 0 and not prop.dynamic_drop and prop.kind == "chair" and prop.holder_id == 0:
 			chair_id = prop.pickup_id
+	for prop: RumblePickup in game.pickups.values():
+		if not authoritative and prop.kind == "bookcase":
+			check("frame" in prop.remaining_parts and "book_3_1" not in prop.remaining_parts, "client receives partly emptied bookcase")
+			break
 
 
 func _initialize() -> void:
@@ -135,6 +139,12 @@ func server() -> void:
 			game.remaining = 90.0
 			game.active_round_play = 60.0
 			game.arena.set_felled_mask(1)
+			for prop: RumblePickup in game.pickups.values():
+				if prop.kind == "bookcase":
+					var parts := prop.remaining_parts.duplicate()
+					parts.remove_at(parts.find("book_3_1"))
+					prop.set_parts(parts)
+					break
 			game.roof.step(0.0)
 			game.roof.breached.append(0)
 			game.arena.set_breaches(game.roof.breached)

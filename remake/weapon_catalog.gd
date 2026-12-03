@@ -6,7 +6,10 @@ extends RefCounted
 const KINDS := ["chair", "keyboard", "monitor", "cushion", "extinguisher", "copier",
 	"toilet", "desk", "table", "cabinet", "couch", "plant", "bin", "lamp", "whiteboard",
 	"water_cooler", "coffee_machine", "microwave", "fridge", "sink", "dispenser", "phone", "server_rack",
-	"shrub", "fence_board", "garden_rock", "helicopter_key", "cuck_chair", "helicopter_wreck", "rpg", "chainsaw", "felled_tree", "leaf_blower"]
+	"shrub", "fence_board", "garden_rock", "helicopter_key", "cuck_chair", "helicopter_wreck", "rpg", "chainsaw", "felled_tree", "leaf_blower",
+	"bookcase", "cubicle_panel", "cubicle_return", "accounts_panel", "stall_partition", "stall_door", "reception_counter", "cafe_counter", "washstand", "mirror",
+	"poster", "chart", "locker", "bench", "strip_light", "outlet", "ceiling_light"]
+const MOUNTED := ["mirror", "poster", "chart", "strip_light", "outlet", "ceiling_light"]
 const FULL_CHARGE_SECONDS := 0.5
 const OBJECTIVE_ITEMS := ["helicopter_key", "cuck_chair"]
 const OBJECTIVE_GLOW := Color.WHITE
@@ -425,6 +428,57 @@ static func _build_recipe(kind: String) -> Dictionary:
 	var material := "plastic"
 	var parts: Array = []
 	match kind:
+		"poster", "chart", "locker", "bench", "strip_light", "outlet", "ceiling_light":
+			var size: Vector3 = {"poster":Vector3(2.6,1.75,0.08), "chart":Vector3(3.4,1.8,0.045),
+				"locker":Vector3(0.5,2,1.2), "bench":Vector3(2,0.44,0.65),
+				"strip_light":Vector3(0.42,0.06,3), "outlet":Vector3(0.28,0.17,0.035), "ceiling_light":Vector3(2.7,0.1,0.65)}[kind]
+			title = kind.capitalize()
+			material = "wood" if kind == "bench" else "metal"
+			paint = {"locker":Color("66767a"),"bench":Color("74583d"),"strip_light":PAPER,"outlet":PAPER}.get(kind,DARK)
+			parts.append(_part("body", title, material, maxf(0.3, size.length()*2), [
+				_b("Body", Vector3.UP*size.y/2, size, paint)]))
+		"bookcase":
+			title = "Archive Bookcase"
+			material = "wood"
+			paint = Color("71533e")
+			var frame := [_b("Back", Vector3(0,1,-0.19), Vector3(1.4,2,0.04), paint)]
+			for side in [-0.68, 0.68]:
+				frame.append(_b("Side", Vector3(side,1,0), Vector3(0.04,2,0.44), paint))
+			for tier in 6:
+				frame.append(_b("Shelf", Vector3(0,0.025+tier*0.39,0), Vector3(1.32,0.05,0.44), paint))
+			parts.append(_part("frame", title, material, 21, frame))
+			var jackets := [Color("354953"), Color("827765"), Color("61554b"), Color("565f61"), Color("673e37")]
+			for tier in 5:
+				for j in 8:
+					if (tier+j)%5 == 0:
+						continue
+					var h := 0.23 + ((j+2*tier)%4)*0.022
+					var foot := Vector3(-0.54+j*0.15, 0.05+tier*0.39, 0.08)
+					parts.append(_part("book_%d_%d" % [tier,j], "Archive Book", "paper", 0.65, [
+						_b("Cover", foot+Vector3.UP*h/2, Vector3(0.115,h,0.26), jackets[(tier+j)%5]),
+						_b("Label", foot+Vector3(0,h*0.72,0.131), Vector3(0.08,0.023,0.004), PAPER)]))
+		"cubicle_panel", "cubicle_return", "accounts_panel", "stall_partition", "stall_door", "mirror":
+			var dimensions: Vector3 = {"cubicle_panel": Vector3(3.5,1.4,0.12), "cubicle_return": Vector3(1.4,1.4,0.12),
+				"accounts_panel": Vector3(3.15,1.24,0.10), "stall_partition": Vector3(3.74,2.2,0.16),
+				"stall_door": Vector3(1.15,1.9,0.09), "mirror": Vector3(4,1.3,0.06)}[kind]
+			title = kind.capitalize()
+			material = "fabric" if kind in ["cubicle_panel","cubicle_return","accounts_panel"] else "metal"
+			paint = Color("777d72") if material == "fabric" else Color("94aaa7")
+			var panel := [_b("Panel", Vector3.UP*dimensions.y/2, dimensions, paint),
+				_b("Trim", Vector3.UP*dimensions.y, Vector3(dimensions.x,0.04,dimensions.z+0.02), DARK)]
+			if kind == "stall_door":
+				panel.append(_b("Latch", Vector3(0.46,1,0.06), Vector3(0.12,0.04,0.04), STEEL))
+			if kind == "stall_partition":
+				panel.append(_b("PaperDispenser", Vector3(-0.4,0.74,0.15), Vector3(0.28,0.30,0.14), STEEL))
+			parts.append(_part("panel", title, material, dimensions.x*4.5, panel))
+		"reception_counter", "cafe_counter", "washstand":
+			title = kind.capitalize()
+			material = "wood"
+			paint = Color("74583d")
+			var size: Vector3 = {"reception_counter":Vector3(5.4,1.22,1.35), "cafe_counter":Vector3(3.0,1.1,1.1), "washstand":Vector3(0.68,1.1,0.62)}[kind]
+			parts.append(_part("counter",title,material,8*size.x,[
+				_b("Cabinet",Vector3.UP*(size.y-0.08)/2, size-Vector3(0.1,0.08,0.08),paint),
+				_b("Worktop",Vector3.UP*(size.y-0.04),Vector3(size.x,0.08,size.z),AMBER)]))
 		"helicopter_key":
 			title = "Helicopter Key"
 			paint = OBJECTIVE_GLOW

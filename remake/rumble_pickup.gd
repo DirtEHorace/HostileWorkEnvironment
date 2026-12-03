@@ -6,13 +6,14 @@ const CARRY_SOLIDS := 1 | 4 | RumbleProjectile.DEBRIS_LAYER
 ## Held props get a dedicated layer so they block projectiles without snagging the world.
 const HELD_SHIELD_LAYER := RumbleProjectile.SHIELD_LAYER
 const PROJECTILE_LAYER := RumbleProjectile.FLIGHT_LAYER
-signal wind_hit(victim: Node, owner_id: int, speed: float, motion: Vector3, point: Vector3)
+signal wind_hit(victim: Node, owner_id: int, speed: float, motion: Vector3, point: Vector3, source: String)
 
 const BLOWER_CAPACITY := 3
 var gusts_left := 0
 var wind_owner := 0
 var _wind_left := 0.0
 var _wind_hits := {}
+var _impact_source := "leaf_blower"
 var _wind_motion := {}
 
 var pickup_id: int = 0
@@ -100,6 +101,7 @@ func _init() -> void:
 
 
 func _ready() -> void:
+	planted = kind in Catalog.MOUNTED and not dynamic_drop
 	if not _simulation_explicit:
 		simulation_enabled = multiplayer.is_server()
 	if not parts_initialized:
@@ -439,7 +441,7 @@ func release_is_clear(pose: Transform3D) -> bool:
 
 func reset_home(pose: Transform3D, full_parts: PackedStringArray) -> void:
 	clear_wind()
-	planted = false
+	planted = kind in Catalog.MOUNTED and not dynamic_drop
 	planted_by = 0
 	end_hold()
 	_target.clear()
@@ -514,7 +516,7 @@ func clear_wind() -> void:
 	_wind_hits.clear()
 
 
-func blow_loose(owner_id: int, direction: Vector3, speed: float) -> void:
+func blow_loose(owner_id: int, direction: Vector3, speed: float, source := "leaf_blower") -> void:
 	if freeze or not simulation_enabled:
 		return
 	var gain := clampf(speed - linear_velocity.dot(direction), 0, speed)
@@ -523,6 +525,7 @@ func blow_loose(owner_id: int, direction: Vector3, speed: float) -> void:
 	if wind_owner != owner_id:
 		_wind_hits.clear()
 	wind_owner = owner_id
+	_impact_source = source
 	_wind_left = 1.5
 	for body: RigidBody3D in [self] + _bodies.values():
 		body.max_contacts_reported = 12
@@ -551,7 +554,7 @@ func _wind_contacts(delta: float) -> void:
 			if id == wind_owner or _wind_hits.has(id) or speed < 3.0:
 				continue
 			_wind_hits[id] = true
-			wind_hit.emit(collider.get_meta("actor"), wind_owner, speed, motion, state.get_contact_local_position(i))
+			wind_hit.emit(collider.get_meta("actor"), wind_owner, speed, motion, state.get_contact_local_position(i), _impact_source)
 
 
 func _physics_process(delta: float) -> void:
@@ -627,6 +630,8 @@ func break_candidate(impact_strength: float) -> String:
 	if not available or impact_strength < maxf(18.0, mass * 1.5):
 		return ""
 	for id in remaining_parts:
+		if kind == "bookcase" and id == "frame" and remaining_parts.size() > 1:
+			continue # Knock a book loose before destroying its supporting frame.
 		if impact_strength >= maxf(18.0, float(Catalog.component(kind, id).mass) * 8.0):
 			return id
 	return ""
@@ -649,7 +654,12 @@ func nearest_point_to(world_position: Vector3) -> Vector3:
 	return nearest
 
 
-func set_highlight(active: bool) -> void:
+var _hover_part := ""
+
+func set_highlight(active: bool, part := "") -> void:
+	if _highlighted == active and _hover_part == part:
+		return
+	_hover_part = part
 	_highlighted = active and available and not remaining_parts.is_empty()
 	_apply_highlight()
 
@@ -668,7 +678,8 @@ func _apply_highlight() -> void:
 		return
 	_component_material.albedo_color.a = 0.6 if _component_charging else 0.32
 	for mesh: MeshInstance3D in find_children("*", "MeshInstance3D", true, false):
-		mesh.material_overlay = _selection_material if _highlighted and holder_id == 0 and available else null
+		var selected := _hover_part.is_empty() or str(mesh.get_parent().get_meta("component_id", "")) == _hover_part
+		mesh.material_overlay = _selection_material if selected and _highlighted and holder_id == 0 and available else null
 		if holder_id == 0 or not available or _highlighted_component.is_empty():
 			continue
 		var component_root := mesh.get_parent()

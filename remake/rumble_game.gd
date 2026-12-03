@@ -13,7 +13,7 @@ const Effects = preload("res://remake/rumble_effects.gd")
 const RoofAccess = preload("res://remake/roof_access.gd")
 const Minion = preload("res://remake/rumble_minion.gd")
 const LoadoutRules = preload("res://remake/loadouts.gd")
-const PROTOCOL := 18
+const PROTOCOL := 19
 const POWER_TOOLS := ["chainsaw", "leaf_blower"]
 const GUST_RANGE := 9.0
 const Segway = preload("res://remake/segway.gd")
@@ -106,6 +106,7 @@ var local_radar_pings: Array[Vector3] = []
 var local_radar_until := 0.0
 var local_throw_ready := 0.0
 var hovered: RumblePickup
+var hovered_book := ""
 var next_event := 42.0
 var event_remaining := 0.0
 var event_name := ""
@@ -611,7 +612,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif actor and _grapple_candidate(actor):
 			_send_action("grapple")
 		elif is_instance_valid(hovered):
-			_send_action("pickup", {"id": hovered.pickup_id})
+			_send_action("pickup", {"id": hovered.pickup_id, "book": hovered_book})
 		elif is_instance_valid(hovered_piece):
 			_send_action("pickup_piece", {"id": hovered_piece.projectile_id})
 		else:
@@ -1038,6 +1039,16 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 				return
 			if not _can_drop_held(actor):
 				return
+			var book := str(payload.get("book", ""))
+			if not book.is_empty():
+				var hit := _aim_query(actor, 3.4)
+				if hit.get("collider") != prop or _shelved_book(prop, hit) != book or not _make_body_room():
+					return
+				var remaining := prop.remaining_parts.duplicate()
+				remaining.remove_at(remaining.find(book))
+				var loose := _new_pickup(prop.kind, PackedStringArray([book]), prop.global_transform)
+				prop.set_parts(remaining)
+				prop = loose
 			_take_hold(actor, prop)
 			_broadcast("combat_event", ["pickup", id, 0, actor.position, prop.kind])
 		"pickup_piece":
@@ -1110,6 +1121,16 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 			var target: Vector3 = aim_hit.get("position", aim_origin + direction * 75.0)
 			direction = (target - release.origin).normalized()
 			var inherited := prop.component_velocity(component_id)
+			if (prop.kind == "bookcase" and component_id == "frame") or prop.kind in Catalog.MOUNTED or prop.kind == "locker":
+				# Launch the same rigid body so every remaining book travels with it.
+				_release_hold(id, false)
+				if not prop.wind_hit.is_connected(_wind_object_hit):
+					prop.wind_hit.connect(_wind_object_hit)
+				prop.blow_loose(id, direction, lerpf(12, 20, charge), prop.kind)
+				attack_ready[id] = now + float(spec.recovery)
+				actor.protected_until = 0.0
+				_broadcast("combat_event", ["fire", id, 0, release.origin, prop.kind, component_id])
+				return
 			if component_id == "memo":
 				release.basis = Basis.looking_at(direction, Vector3.RIGHT if absf(direction.y) > 0.99 else Vector3.UP)
 				inherited = Vector3.ZERO
@@ -1223,6 +1244,14 @@ func _pickup_for(collider: Object) -> RumblePickup:
 	if collider is RumblePickup:
 		return collider
 	return collider.get_meta("pickup_ref") as RumblePickup if collider is Node and collider.has_meta("pickup_ref") else null
+
+
+func _shelved_book(prop: RumblePickup, hit: Dictionary) -> String:
+	if prop.kind != "bookcase" or "frame" not in prop.remaining_parts or not hit.has("shape"):
+		return ""
+	var owner := prop.shape_owner_get_owner(prop.shape_find_owner(int(hit.shape)))
+	var part := str(owner.get_meta("component_id", "")) if owner else ""
+	return part if part.begins_with("book_") else ""
 
 
 func _actor_for(collider: Object) -> RumbleActor:
@@ -1418,9 +1447,9 @@ func _gust_object_speed(mass_kg: float, distance: float) -> float:
 	return clampf(25.0 / (1.0 + 0.20 * sqrt(mass_kg)), 6.0, 22.0) * lerpf(1.0, 0.72, distance / GUST_RANGE)
 
 
-func _wind_object_hit(victim: RumbleActor, owner_id: int, speed: float, motion: Vector3, point: Vector3) -> void:
+func _wind_object_hit(victim: RumbleActor, owner_id: int, speed: float, motion: Vector3, point: Vector3, source := "leaf_blower") -> void:
 	if actors.has(owner_id) and _can_damage(victim, owner_id):
-		_damage(victim, owner_id, clampf(speed * 2.6, 8, 55), motion.normalized() * minf(speed, 10), "leaf_blower", point)
+		_damage(victim, owner_id, clampf(speed * 2.6, 8, 55), motion.normalized() * minf(speed, 10), source, point)
 		_broadcast("combat_event", ["gust_crash", owner_id, victim.actor_id, point, "leaf_blower"])
 
 
@@ -2494,6 +2523,7 @@ func _update_local_ui(delta: float) -> void:
 	if local_charge >= 0.0 and (actor.health <= 0.0 or actor.weapon_kind.is_empty() or phase == "setup"):
 		local_charge = -1.0
 	var selected: RumblePickup
+	hovered_book = ""
 	hovered_piece = null
 	var roof_action := roof.interaction(actor) if _input_active() and actor.health > 0.0 else ""
 	if _input_active() and actor.health > 0.0 and roof_action.is_empty() and actor.weapon_kind != "helicopter_key":
@@ -2507,6 +2537,8 @@ func _update_local_ui(delta: float) -> void:
 		selected = _pickup_for(hit.get("collider"))
 		if selected and (selected.holder_id != 0 or not selected.available):
 			selected = null
+		if selected:
+			hovered_book = _shelved_book(selected, hit)
 		hovered_piece = hit.get("collider") as RumbleProjectile
 		if hovered_piece and hovered_piece.armed:
 			hovered_piece = null
@@ -2514,8 +2546,8 @@ func _update_local_ui(delta: float) -> void:
 		if is_instance_valid(hovered):
 			hovered.set_highlight(false)
 		hovered = selected
-		if hovered:
-			hovered.set_highlight(true)
+	if hovered:
+		hovered.set_highlight(true, hovered_book)
 	var charge := _charge_fraction(local_charge) if local_charge >= 0.0 else 0.0
 	if local_charge >= 0.0:
 		audio.update_charge(charge)
@@ -2524,6 +2556,8 @@ func _update_local_ui(delta: float) -> void:
 		actor.set_meta("charge_progress", charge)
 	var attack_binding := ui._binding("attack", "LMB")
 	var prompt := "%s  GRAB %s" % [ui._binding("interact", "E"), Catalog.spec(hovered.kind).title] if hovered else ""
+	if not hovered_book.is_empty() or (hovered and hovered.kind == "bookcase" and "frame" not in hovered.remaining_parts):
+		prompt = "%s  GRAB Archive Book" % ui._binding("interact", "E")
 	if hovered_piece:
 		prompt = "%s  RECOVER %s" % [ui._binding("interact", "E"), Catalog.component(hovered_piece.kind, hovered_piece.component_id).title]
 	var interact_key := ui._binding("interact", "E")

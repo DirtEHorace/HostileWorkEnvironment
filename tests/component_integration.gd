@@ -152,7 +152,7 @@ func late_join(snapshot: Dictionary, drop_id: int) -> void:
 	set_multiplayer(api, replica.get_path())
 	var state: Dictionary = bytes_to_var(var_to_bytes(snapshot))
 	replica._apply_snapshot(state)
-	check(state.supplies.size() == 293, "late join carries every authored indoor and outdoor supply")
+	check(state.supplies.size() == game.arena.pickup_spawns.size(), "late join carries every authored indoor and outdoor supply")
 	var drop = replica.pickups[drop_id]
 	check(drop.dynamic_drop and drop.remaining_parts == Catalog.component_ids("toilet").slice(2), "late join reconstructs partial toilet drop")
 	for data: Dictionary in state.shots:

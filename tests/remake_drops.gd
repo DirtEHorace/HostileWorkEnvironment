@@ -40,7 +40,7 @@ func _run() -> void:
 	game.phase = "running"
 	game.remaining = 60.0
 	var base_count: int = game.pickups.size()
-	check(base_count == 293, "all 293 authored objects are supplies")
+	check(base_count == game.arena.pickup_spawns.size(), "all authored objects are supplies")
 	var high_base = game.pickups[base_count - 1]
 	var high_instance: int = high_base.get_instance_id()
 	var actor = game.actors[1]

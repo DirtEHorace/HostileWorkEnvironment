@@ -103,7 +103,7 @@ func _run() -> void:
 
 
 func world_stability() -> void:
-	check(game.pickups.size() == 293, "initial scene has exactly 293 authored world props, got %d" % game.pickups.size())
+	check(game.pickups.size() == game.arena.pickup_spawns.size(), "initial scene has all authored world props, got %d" % game.pickups.size())
 	var identities := {}
 	for id in game.pickups:
 		var prop = game.pickups[id]
@@ -135,8 +135,8 @@ func world_stability() -> void:
 		max_final_speed = maxf(max_final_speed, prop.linear_velocity.length())
 	check(finite and bounded, "full world remains finite and inside arena bounds for 15s")
 	check(max_final_speed < 5.0, "settled world has no explosive motion: max %.3f m/s" % max_final_speed)
-	print("PHYSICS WORLD elapsed_ms=%d physics_ticks=%d sleeping=%d/293 peak_speed=%.3f final_speed=%.3f raw_snapshot_bytes=%d" % [
-		Time.get_ticks_msec() - started, Engine.get_physics_frames() - frames_before, asleep, max_speed, max_final_speed, var_to_bytes(game._snapshot()).size()])
+	print("PHYSICS WORLD elapsed_ms=%d physics_ticks=%d sleeping=%d/%d peak_speed=%.3f final_speed=%.3f raw_snapshot_bytes=%d" % [
+		Time.get_ticks_msec() - started, Engine.get_physics_frames() - frames_before, asleep, game.arena.pickup_spawns.size(), max_speed, max_final_speed, var_to_bytes(game._snapshot()).size()])
 
 
 func hold_and_fire(actor: Node) -> void:

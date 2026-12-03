@@ -76,6 +76,11 @@ func _ready() -> void:
 	for floor_index in range(2):
 		_build_department_floor(float(floor_index) * SECOND_FLOOR_Y, floor_index)
 	_build_stairs()
+	_build_lockers()
+	for x in [-2, 0, 2]:
+		_pickup("bench", Vector3(x, 0, 25.45))
+	for x in [-2.8, 2.8]:
+		_pickup("strip_light", Vector3(x, 3.40, 22))
 	_build_grounds()
 	_build_roof_stairwell()
 	_build_objective_sites()
@@ -97,8 +102,35 @@ func _ready() -> void:
 		get_tree().quit(0 if valid else 1)
 
 
+var _fixture_art: Node3D
+var _fixture_faces: Dictionary = {}
+var _fixture_materials: Dictionary = {}
+
+# Capture the existing lettering and trim in arena coordinates, then attach
+# them to the authored rigid body once the game instantiates its supplies.
+func _fixture(kind: String, feet: Vector3, yaw := 0.0) -> int:
+	var id := _pickup(kind, feet, yaw)
+	_fixture_art = Node3D.new()
+	add_child(_fixture_art)
+	_fixture_faces[id] = _fixture_art
+	return id
+
+
 func _box(at: Vector3, size: Vector3, color: Color, solid: bool = false, tilt: float = 0.0) -> void:
 	var basis: Basis = Basis(Vector3.RIGHT, tilt)
+	if _fixture_art:
+		var detail := MeshInstance3D.new()
+		var mesh := BoxMesh.new()
+		mesh.size = size
+		detail.mesh = mesh
+		if not _fixture_materials.has(color):
+			var mat := StandardMaterial3D.new()
+			mat.albedo_color = color
+			_fixture_materials[color] = mat
+		detail.material_override = _fixture_materials[color]
+		detail.position = at
+		_fixture_art.add_child(detail)
+		return
 	if color == TILE_FLOOR and not solid and size.y < 0.05:
 		_tile_overlays.append(AABB(at - size * 0.5, size).grow(0.06))
 	if color.a > 0.0:
@@ -275,7 +307,7 @@ func _label(text: String, at: Vector3, size: int = 40, color: Color = CREAM, yaw
 	label.modulate = color
 	label.outline_size = 0
 	label.no_depth_test = false
-	add_child(label)
+	(_fixture_art if _fixture_art else self).add_child(label)
 
 
 func _wall(a: Vector3, b: Vector3, height: float = 3.35) -> void:
@@ -301,11 +333,12 @@ func _door(x: float, y: float, z: float, title: String) -> void:
 
 func _poster(at: Vector3, heading: String, subline: String, accent: Color = ORANGE, yaw: float = 0.0) -> void:
 	var facing: Basis = Basis(Vector3.UP, yaw)
-	_box(at, Vector3(2.6, 1.75, 0.08), INK)
+	_fixture("poster", at - Vector3.UP*0.875, yaw)
 	_box(at + facing * Vector3(0, 0, 0.05), Vector3(2.45, 1.6, 0.025), CREAM)
 	_box(at + facing * Vector3(-1.08, 0, 0.075), Vector3(0.15, 1.6, 0.02), accent)
 	_label(heading, at + facing * Vector3(0.08, 0.32, 0.09), 36, PETROL, yaw)
 	_label(subline, at + facing * Vector3(0.08, -0.34, 0.09), 19, INK, yaw)
+	_fixture_art = null
 
 
 func _build_shell() -> void:
@@ -534,8 +567,7 @@ func _build_main_entrance() -> void:
 			_box(Vector3(x+signf(x-10.25)*0.03,-0.52,z),Vector3(0.05,1.62,3.1),Yard.GLASS)
 	_label("MAIN ENTRANCE", Vector3(10.25, 1.8, 30.16), 54, CREAM)
 	_label("RECEPTION  /  L1 ↑", Vector3(10.25, 1.2, 29.84), 32, CREAM, PI)
-	_box(Vector3(12.9, y + 0.56, 25.2), Vector3(2.8, 1.12, 0.85), ORANGE, true)
-	_box(Vector3(12.9, y + 1.15, 25.2), Vector3(2.9, 0.12, 0.94), WOOD, true)
+	_pickup("cafe_counter", Vector3(12.9, y, 25.2))
 	_box(Vector3(8.1, -0.12, 18.4), Vector3(3.2, 0.24, 0.8), FLOOR, true)
 	_stair_flight(Vector3(8.1, y, 25.8), Vector3(8.1, 0, 18.8), 3.2)
 
@@ -646,11 +678,7 @@ func _build_break_room() -> void:
 	for x: float in [-5.0, 5.0]:
 		_wall(Vector3(x, 0, 18), Vector3(x, 0, 26), 3.6)
 	_wall(Vector3(-5, 0, 26), Vector3(5, 0, 26), 3.6)
-	_box(Vector3(0, 0.22, 25.45), Vector3(6, 0.44, 0.65), WOOD, true)
-	for x: float in [-2.8, 2.8]:
-		_box(Vector3(x, 3.43, 22), Vector3(0.42, 0.06, 3), Color("fff9e5"))
 	_label("BREAK ROOM  /  SAFE ZONE", Vector3(0, 2.4, 25.85), 38, CREAM, PI)
-	_build_lockers()
 	_label("MAIN FLOOR", Vector3(0, 3.1, 18.18), 38, ORANGE)
 	break_door = StaticBody3D.new()
 	break_door.collision_mask = 0
@@ -677,7 +705,7 @@ func _build_lockers() -> void:
 		var z: float = LOCKER_Z[index % 4]
 		# Steel cabinet flush with the side wall; its door faces into the room.
 		var face := side * 4.36
-		_box(Vector3(side * 4.62, 1.0, z), Vector3(0.5, 2.0, 1.2), LOCKER_STEEL, true)
+		_fixture("locker", Vector3(side * 4.62, 0, z))
 		_box(Vector3(face, 1.0, z), Vector3(0.03, 1.9, 1.1), LOCKER_STEEL.lightened(0.12))
 		for vent in 4:
 			_box(Vector3(face - side * 0.012, 1.62 + vent * 0.07, z), Vector3(0.02, 0.025, 0.6), INK)
@@ -693,13 +721,16 @@ func _build_lockers() -> void:
 		label.outline_modulate = INK
 		label.width = 130.0
 		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		add_child(label)
+		_fixture_art.add_child(label)
 		locker_labels.append(label)
+		_fixture_art = null
 
 
 ## Where an employee stands to use the locker in this slot.
 func locker_point(index: int) -> Vector3:
 	var side := -1.0 if index < 4 else 1.0
+	if index >= 0 and index < locker_labels.size():
+		return locker_labels[index].to_global(Vector3(0, -1.32, 0.61))
 	return to_global(Vector3(side * 3.75, 0.0, LOCKER_Z[posmod(index, LOCKER_COUNT) % 4]))
 
 
@@ -723,8 +754,7 @@ func break_room_slot(index: int) -> Vector3:
 
 
 func _chart(at: Vector3, title: String, variant: int) -> void:
-	# Installed presentation graphics, batched with the shell, never loose props.
-	_box(at, Vector3(3.4, 1.8, 0.045), INK)
+	_fixture("chart", at - Vector3.UP*0.9)
 	_box(at + Vector3(0, 0, 0.03), Vector3(3.3, 1.7, 0.015), CREAM)
 	_label(title, at + Vector3(0, 0.61, 0.047), 24, PETROL)
 	_box(at + Vector3(0, 0.4, 0.045), Vector3(2.9, 0.015, 0.008), MINT)
@@ -757,6 +787,7 @@ func _chart(at: Vector3, title: String, variant: int) -> void:
 				_box(at + Vector3(dx, -0.29, 0.05), Vector3(0.025, 0.35, 0.008), PETROL)
 				_box(at + Vector3(dx, -0.49, 0.055), Vector3(0.7, 0.24, 0.01), MINT)
 			_label("ONE VISION / THREE APPROVALS", at + Vector3(0, -0.73, 0.05), 14, INK)
+	_fixture_art = null
 
 
 func _desk(at: Vector3, yaw: float = 0.0) -> int:
@@ -799,7 +830,6 @@ func _pickup(kind: String, at: Vector3, yaw: float = 0.0, support_id: int = -1) 
 
 
 func _accounts_bay(x: float) -> void:
-	var trim := Color("625d52")
 	# The slab shader already supplies carpet here. A second surface 2 mm
 	# above it shimmers at grazing angles.
 	_box(Vector3(x, 1.69, -17.86), Vector3(12.15, 3.38, 0.04), BAY_PAPER)
@@ -807,30 +837,12 @@ func _accounts_bay(x: float) -> void:
 		_box(Vector3(x + side*6.07, 1.69, -14), Vector3(0.04, 3.38, 7.77), BAY_PAPER)
 	_box(Vector3(x, 0.085, -17.82), Vector3(12.15, 0.17, 0.05), BAY_WOOD)
 	_archive_cases(x-0.9, 0.0, 3)
-	_box(Vector3(x, 0.62, -15.74), Vector3(3.15, 1.24, 0.10), BAY_WOOL, true)
-	_box(Vector3(x, 1.25, -15.74), Vector3(3.19, 0.04, 0.13), trim)
-	for dx in [-1.56, 0.53, 1.56]:
-		_box(Vector3(x+dx, 0.62, -15.74), Vector3(0.035, 1.24, 0.13), trim)
+	_pickup("accounts_panel", Vector3(x, 0, -15.74))
 
 
 func _archive_cases(first_x: float, y: float, count: int) -> void:
-	# Flush-backed bookcases, stepped rows of ragged book spines and paper labels.
-	var jackets := [Color("354953"), Color("827765"), Color("61554b"), Color("565f61"), Color("673e37")]
 	for unit in range(count):
-		var center := first_x + 1.48*unit
-		var z := -17.53
-		_box(Vector3(center, y+1.01, z), Vector3(1.40, 2.02, 0.42), BAY_WOOD, true)
-		_box(Vector3(center, y+1.02, z+0.22), Vector3(1.31, 1.92, 0.025), Color("39281e"))
-		for tier in range(5):
-			var height := y + 0.08 + tier*0.385
-			_box(Vector3(center, height, z+0.26), Vector3(1.4, 0.035, 0.13), BAY_WOOD)
-			for j in range(10):
-				if (unit + tier*2 + j/3)%5 == 0:
-					continue
-				var h := 0.20 + ((j*7+tier*3+unit)%5)*0.026
-				var bx := center-0.56+j*0.115
-				_box(Vector3(bx, height+0.018+h/2, z+0.265), Vector3(0.083, h, 0.07), jackets[(j+unit+tier*2)%5])
-				_box(Vector3(bx, height+h*0.73, z+0.303), Vector3(0.055, 0.018, 0.006), Color("bab39e"))
+		_pickup("bookcase", Vector3(first_x + 1.48*unit, y, -17.53))
 
 
 func _build_department_floor(y: float, level: int) -> void:
@@ -845,11 +857,11 @@ func _build_department_floor(y: float, level: int) -> void:
 		if i > 0:
 			_wall(Vector3(bounds[i], y, -18), Vector3(bounds[i], y, -10))
 		var accounts := level == 0 and i == 1
+		var desk_id: int = _desk(Vector3(x, y, -15), 0.0 if accounts else PI)
 		if accounts:
 			_accounts_bay(x)
 		else:
 			_archive_cases(x+2.25, y, 1)
-		var desk_id: int = _desk(Vector3(x, y, -15), 0.0 if accounts else PI)
 		_pickup("phone", Vector3(x + (0.5 if accounts else -0.5), y, -14.85), PI, desk_id)
 		_pickup("plant", Vector3(x + 4.3, y, -16.8))
 		_pickup("cabinet", Vector3(x - 4, y, -16.8))
@@ -874,14 +886,8 @@ func _build_department_floor(y: float, level: int) -> void:
 			var x: float = -8.4 + float(column) * 5.6
 			var z: float = -1.5 + float(row) * 4.6
 			_desk(Vector3(x, y, z))
-			_box(Vector3(x, y + 0.7, z - 0.85), Vector3(3.5, 1.4, 0.12), BAY_WOOL, true)
-			_box(Vector3(x - 1.7, y + 0.7, z - 0.2), Vector3(0.12, 1.4, 1.4), BAY_WOOL, true)
-			_box(Vector3(x, y + 1.43, z - 0.85), Vector3(3.6, 0.06, 0.18), PETROL)
-			for dx in [-1.7, 0.53, 1.7]:
-				_box(Vector3(x+dx, y+0.7, z-0.85), Vector3(0.035, 1.4, 0.14), PETROL)
-			_box(Vector3(x + 0.8, y + 1.05, z - 0.775), Vector3(0.35, 0.28, 0.02), CREAM)
-			for line in range(4):
-				_box(Vector3(x+0.8, y+1.13-line*0.045, z-0.762), Vector3(0.23-line*0.025, 0.009, 0.003), PETROL)
+			_pickup("cubicle_panel", Vector3(x, y, z - 0.85))
+			_pickup("cubicle_return", Vector3(x - 1.7, y, z - 0.07), PI/2)
 	# Meeting rooms west/east; door gaps face the central work floor.
 	for x in [-19.0, 19.0]:
 		var side: float = -13.0 if x < 0 else 13.0
@@ -896,12 +902,13 @@ func _build_department_floor(y: float, level: int) -> void:
 		_poster(Vector3(x, y + 2, -5.87), "BRAINSTORM" if x < 0 else "THE BOARD", "NO IDEA TOO BILLABLE" if x < 0 else "THIS COULD BE AN EMAIL", MINT)
 		_chart(Vector3(x - 3.6, y + 2.05, -5.86), "PROJECT / DECISION FLOW" if x < 0 else "PERFORMANCE / FORECAST", 0 if x < 0 else 2)
 		for dx in [-3.4, -1.8, 1.8, 3.4]:
-			_box(Vector3(x + dx, y + 3.31, 0), Vector3(0.42, 0.06, 5.5), Color("b9b5a2"))
+			_pickup("strip_light", Vector3(x + dx, y + 3.28, 0))
 		for dx in [-3.6, 3.6]:
-			_box(Vector3(x + dx, y + 0.34, -5.865), Vector3(0.28, 0.17, 0.035), CREAM)
+			_fixture("outlet", Vector3(x + dx, y + 0.255, -5.865))
 			for socket in [-0.07, 0.07]:
 				for slot in [-0.018, 0.018]:
 					_box(Vector3(x + dx + socket + slot, y + 0.35, -5.841), Vector3(0.012, 0.04, 0.008), INK)
+			_fixture_art = null
 		for dx in [-1.65, -0.55, 0.55, 1.65]:
 			for seating_side in [-1.0, 1.0]:
 				_pickup("chair", Vector3(x + dx, y, seating_side * 1.15), 0 if seating_side > 0 else PI)
@@ -921,15 +928,10 @@ func _build_department_floor(y: float, level: int) -> void:
 		for dx in [-0.65, 0.65]:
 			_pickup("chair", Vector3(table_x + dx, y, 10.85), PI)
 			_pickup("chair", Vector3(table_x + dx, y, 13.15))
-	_box(Vector3(-19, y + 0.5, 17), Vector3(9, 1, 1), BAY_WOOD, true)
-	_box(Vector3(-19, y + 1.05, 17), Vector3(9.2, 0.1, 1.1), WOOD, true)
-	for door in range(10):
-		var dx := -23.03 + door*0.895
-		_box(Vector3(dx, y+0.53, 16.48), Vector3(0.87, 0.84, 0.035), BAY_WOOD)
-		_box(Vector3(dx + (0.31 if door%2 == 0 else -0.31), y+0.80, 16.45), Vector3(0.10, 0.024, 0.035), ORANGE)
-	_pickup("coffee_machine", Vector3(-22, y + 1.1, 17))
-	_pickup("microwave", Vector3(-20, y + 1.1, 17))
-	_pickup("dispenser", Vector3(-18, y + 1.1, 17))
+	for bay in 3:
+		var at := Vector3(-22 + bay*3, y, 17)
+		var base := _pickup("cafe_counter", at)
+		_pickup(["coffee_machine","microwave","dispenser"][bay], at, 0, base)
 	_pickup("fridge", Vector3(-24, y, 17))
 	_pickup("sink", Vector3(-24, y, 14.3), -PI * 0.5)
 	_pickup("bin", Vector3(-14.3, y, 15.5))
@@ -937,45 +939,28 @@ func _build_department_floor(y: float, level: int) -> void:
 	if level == 1:
 		_pickup("whiteboard", Vector3(-23.8, y, 11.5), -PI * 0.5)
 	_poster(Vector3(-19, y + 2.4, 17.82), "FUEL STATION", "COFFEE COUNTS AS A BREAK", ORANGE, PI)
-	# Installed stall partitions and mirrors remain; every sanitary fixture lifts.
 	_box(Vector3(19, y + 0.01, 12.5), Vector3(11.6, 0.012, 10.4), TILE_FLOOR)
 	_box(Vector3(24.88, y + 0.57, 12.5), Vector3(0.018, 0.86, 10.7), TILE_WALL)
 	_box(Vector3(19, y + 0.57, 17.88), Vector3(11.6, 0.86, 0.018), TILE_WALL)
 	for x in [16.0, 19.0, 22.0]:
-		_wall(Vector3(x, y, 14), Vector3(x, y, 17.8), 2.2)
-		for side in [-1.0, 1.0]:
-			_box(Vector3(x + side * 0.114, y + 0.57, 15.9), Vector3(0.014, 0.86, 3.8), TILE_WALL)
-		_box(Vector3(x, y + 1.62, 13.895), Vector3(0.15, 0.3, 0.02), INK)
-		_label("%02d" % int((x - 13) / 3), Vector3(x, y + 1.68, 13.88), 13, CREAM, PI)
-		_box(Vector3(x, y + 1.52, 13.88), Vector3(0.085, 0.035, 0.012), MINT)
-		# Installed paper-dispenser cover and outlet, not a second toilet body.
-		_box(Vector3(x + 0.19, y + 0.76, 16.15), Vector3(0.15, 0.28, 0.3), Color("7e9294"))
-		_box(Vector3(x + 0.27, y + 0.67, 16.15), Vector3(0.012, 0.05, 0.2), INK)
-		_box(Vector3(x + 0.277, y + 0.59, 16.15), Vector3(0.008, 0.14, 0.16), CREAM)
+		_pickup("stall_partition", Vector3(x, y, 15.9), PI/2)
+		_pickup("stall_door", Vector3(x+0.68, y, 13.95))
 		_pickup("toilet", Vector3(x + 1.4, y, 16.7))
 		_label("WC / %02d" % int((x - 13) / 3), Vector3(x + 1.4, y + 1.65, 17.8), 24, INK, PI)
 	for z in [9.0, 11.5]:
 		_pickup("sink", Vector3(24, y, z), PI * 0.5)
-	_box(Vector3(24, y + 1.05, 12.8), Vector3(0.65, 0.1, 0.6), WOOD, true)
-	_pickup("dispenser", Vector3(24, y + 1.1, 12.8))
+	var stand := _pickup("washstand", Vector3(24, y, 12.8))
+	_pickup("dispenser", Vector3(24, y, 12.8), 0, stand)
 	_pickup("bin", Vector3(14.3, y, 13))
-	_box(Vector3(24.85, y + 1.9, 10), Vector3(0.04, 1.3, 4), Color("83908e"))
-	for h in [1.22, 2.58]:
-		_box(Vector3(24.815, y + h, 10), Vector3(0.045, 0.055, 4.12), INK)
-	for z in [7.97, 12.03]:
-		_box(Vector3(24.815, y + 1.9, z), Vector3(0.045, 1.4, 0.055), INK)
+	_pickup("mirror", Vector3(24.83, y + 1.24, 10), -PI/2)
 	_label("WASH / REPEAT", Vector3(24.8, y + 2.75, 10), 24, CREAM, -PI * 0.5)
 	# Crafted lobby desk, striped front, waiting benches and wall identity.
 	_box(Vector3(0, y + 0.012, 12.3), Vector3(16, 0.014, 7.7), BAY_CARPET)
 	if level == 0:
-		# Reception counter is installed, unlike the loose office desks.
-		_box(Vector3(0, y + 0.56, 11.8), Vector3(5.2, 1.12, 1.1), BAY_WOOD, true)
-		_box(Vector3(0, y + 1.16, 11.8), Vector3(5.5, 0.12, 1.35), WOOD, true)
-		for x in range(-8, 9):
-			_box(Vector3(float(x) * 0.28, y + 0.54, 12.36), Vector3(0.025, 0.85, 0.035), INK)
-		_pickup("monitor", Vector3(0, y + 1.22, 11.6), PI)
-		_pickup("keyboard", Vector3(0, y + 1.22, 12.15))
-		_pickup("phone", Vector3(1.1, y + 1.22, 11.8))
+		var base := _pickup("reception_counter", Vector3(0, y, 11.8))
+		_pickup("monitor", Vector3(0, y, 11.6), PI, base)
+		_pickup("keyboard", Vector3(0, y, 12.15), 0, base)
+		_pickup("phone", Vector3(1.1, y, 11.8), 0, base)
 		_pickup("chair", Vector3(0, y, 13))
 	else:
 		var lounge_table: int = _pickup("table", Vector3(0, y, 13))
@@ -1070,8 +1055,9 @@ func _build_lighting() -> void:
 	for y in [0.0, SECOND_FLOOR_Y]:
 		for x in [-18.0, -6.0, 6.0, 18.0]:
 			for z in [-14.0, 0.0, 12.0]:
-				_box(Vector3(x, y + 3.18, z), Vector3(2.7, 0.1, 0.65), PETROL)
+				_fixture("ceiling_light", Vector3(x, y + 3.13, z))
 				_box(Vector3(x, y + 3.12, z), Vector3(2.5, 0.035, 0.45), Color("fff9e5"))
+				_fixture_art = null
 		# Shorter-range lights reach the work islands instead of only side rooms.
 		# No shadow-map passes; Forward+ supplies SSAO, Compatibility uses meshes.
 		for x in [-19.0, -6.0, 6.0, 19.0]:
@@ -1097,6 +1083,10 @@ func track_pickup(prop: RumblePickup) -> void:
 	# replaces its weak reference without retaining a previous scene instance.
 	if prop.pickup_id >= 0 and prop.pickup_id < pickup_spawns.size():
 		_tracked_pickups[prop.pickup_id] = weakref(prop)
+		if _fixture_faces.has(prop.pickup_id):
+			var details: Node3D = _fixture_faces[prop.pickup_id]
+			details.reparent(prop)
+			_fixture_faces.erase(prop.pickup_id)
 
 
 func minimap_obstacles(floor_y: float) -> Array[Dictionary]:
@@ -1469,7 +1459,7 @@ func validate_furnishings() -> bool:
 					valid = false
 		else:
 			var feet: Vector3 = entry["position"]
-			if not _supported(feet):
+			if not _supported(feet) and kind not in Catalog.MOUNTED:
 				push_error("Furniture %d %s has no floor/counter support" % [i, kind])
 				valid = false
 		for j in range(i):
@@ -1482,7 +1472,9 @@ func validate_furnishings() -> bool:
 			floor_y = GROUNDS_Y
 		for id in _graph.get_point_ids():
 			var approach: Vector3 = _graph.get_point_position(id)
-			if absf(approach.y - floor_y) > 0.1 or approach.distance_to(bounds.get_center()) > 2.5:
+			var eye := approach + Vector3.UP * 1.3
+			var nearest := eye.clamp(bounds.position, bounds.end)
+			if absf(approach.y - floor_y) > 0.1 or eye.distance_to(nearest) > 3.4:
 				continue
 			var actor_bounds: AABB = AABB(approach + Vector3(-ACTOR_RADIUS, 0.06, -ACTOR_RADIUS), Vector3(ACTOR_RADIUS * 2, ACTOR_HEIGHT, ACTOR_RADIUS * 2))
 			var blocked: bool = false
@@ -1491,7 +1483,7 @@ func validate_furnishings() -> bool:
 					blocked = true
 					break
 			if not blocked:
-				var ray: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(approach + Vector3.UP * 1.3, bounds.get_center(), 1, _excluded)
+				var ray: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(eye, nearest, 1, _excluded)
 				if space.intersect_ray(ray).is_empty():
 					accessible = true
 					break

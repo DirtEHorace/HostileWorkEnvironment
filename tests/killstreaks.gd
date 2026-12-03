@@ -23,7 +23,7 @@ func _run() -> void:
 	game.phase = "running"
 	var player = game.actors[1]
 	var victim = game.actors[-1]
-	check(game.PROTOCOL == 18, "killstreaks share protocol 18 snapshots")
+	check(game.PROTOCOL == 19, "killstreaks share protocol 19 snapshots")
 	check(game.KILLSTREAK_PLANE == 3 and game.KILLSTREAK_RADAR == 6 and game.KILLSTREAK_HR == 9 and game.KILLSTREAK_RIFLE == 12, "killstreak thresholds")
 	check(game.PLANE_SECONDS == 20.0 and game.RIFLE_ROUNDS == 60 and is_equal_approx(game.RIFLE_DAMAGE, 50.0), "killstreak contract constants")
 	grant_kills(player, victim, 12)
