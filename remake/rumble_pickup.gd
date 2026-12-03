@@ -3,6 +3,9 @@ extends RigidBody3D
 
 const Catalog = preload("res://remake/weapon_catalog.gd")
 const CARRY_SOLIDS := 1 | 4 | RumbleProjectile.DEBRIS_LAYER
+## Held props get a dedicated layer so they block projectiles without snagging the world.
+const HELD_SHIELD_LAYER := RumbleProjectile.SHIELD_LAYER
+const PROJECTILE_LAYER := RumbleProjectile.FLIGHT_LAYER
 signal wind_hit(victim: Node, owner_id: int, speed: float, motion: Vector3, point: Vector3)
 
 const BLOWER_CAPACITY := 3
@@ -260,11 +263,13 @@ func _apply_availability() -> void:
 
 
 func _update_collision_filters() -> void:
-	var solid := available and not remaining_parts.is_empty() and holder_id == 0
+	var usable := available and not remaining_parts.is_empty()
+	var solid := usable and holder_id == 0
+	var held := usable and holder_id != 0
 	var layer := RumbleProjectile.DEBRIS_LAYER if walk_through else 4
 	var mask := CARRY_SOLIDS | RumbleProjectile.FLIGHT_LAYER if walk_through else 15
-	collision_layer = layer if solid else 0
-	collision_mask = mask if solid else 0
+	collision_layer = layer if solid else (HELD_SHIELD_LAYER if held else 0)
+	collision_mask = mask if solid else (PROJECTILE_LAYER if held else 0)
 	for body: RigidBody3D in _bodies.values():
 		body.collision_layer = collision_layer
 		body.collision_mask = collision_mask
@@ -326,15 +331,13 @@ func pose_art(world_offset: Vector3) -> void:
 		art.position = body.global_basis.inverse() * world_offset
 
 
-func grip_pose(anchor: Vector3, yaw: float, pitch: float) -> Transform3D:
-	var bounds := Catalog.assembly_bounds(kind, remaining_parts)
-	var facing := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch if kind == "rpg" else clampf(pitch, -0.6, 0.6))
-	var basis := facing * Basis(Vector3.UP, PI - 0.3)
-	if kind == "rpg":
-		basis = facing # The rocket nose is authored along -Z, the aim direction.
-	var reach := clampf(bounds.size.z * 0.5 + 0.9, 1.0, 1.9)
-	var center := anchor - facing.z * reach + facing.x * 0.3
-	return Transform3D(basis, center - basis * bounds.get_center())
+func grip_pose(anchor: Vector3, yaw: float, pitch: float, lift: float = 0.0) -> Transform3D:
+	return Catalog.hold_pose(kind, remaining_parts, anchor, yaw, pitch, lift)
+
+
+## What a hit does to this held assembly. See Catalog.shield_absorb.
+func shield_absorb(hit_mass: float, speed: float, hit_class: String) -> Dictionary:
+	return Catalog.shield_absorb(kind, remaining_parts, hit_mass, speed, hit_class)
 
 
 ## Riot Shield: the top stands upright across the chest, legs pointing outward.

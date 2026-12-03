@@ -66,8 +66,66 @@ func _initialize() -> void:
 			check(model_bounds(partial).is_equal_approx(Catalog.assembly_bounds(kind, subset)), kind + " arbitrary subset bounds")
 			partial.free()
 		print("%s: %s m; %d components; %s" % [kind, Catalog.pickup_size(kind), ids.size(), ", ".join(ids)])
+	check_carry_poses()
+	check_carry_weight()
+	check_shield_absorb()
 	print("COMPONENT CATALOG: %s (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])
 	quit(0 if failures == 0 else 1)
+
+
+## Held assemblies must never cross the central reticle cone, at any aim angle.
+func check_carry_poses() -> void:
+	for kind in Catalog.kinds():
+		var ids := Catalog.component_ids(kind)
+		var bounds := Catalog.assembly_bounds(kind, ids)
+		for yaw in [0.0, 0.9, -1.7, 2.6]:
+			for pitch in [-1.2, 0.0, 1.2]:
+				for lift in [0.0, 1.0]:
+					var anchor := Vector3(0, 1.2, 0)
+					var pose := Catalog.hold_pose(kind, ids, anchor, yaw, pitch, lift)
+					var eye := anchor + Vector3.UP * 0.33
+					var forward := Basis(Vector3.UP, yaw) * Vector3(0, 0, -1)
+					var right := Basis(Vector3.UP, yaw) * Vector3.RIGHT
+					var clear := true
+					for ix in 3:
+						for iy in 3:
+							for iz in 3:
+								var local := bounds.position + bounds.size * Vector3(ix, iy, iz) * 0.5
+								var rel := (pose * local) - eye
+								var depth := rel.dot(forward)
+								if depth < 0.08 or depth > 2.4:
+									continue
+								if atan2(absf(rel.dot(right)), depth) < deg_to_rad(3.0) \
+										and atan2(absf(rel.y), depth) < deg_to_rad(3.0):
+									clear = false
+					check(clear, "%s carry keeps the aim cone clear at yaw %.1f pitch %.1f lift %.1f" % [kind, yaw, pitch, lift])
+
+
+func check_carry_weight() -> void:
+	check(Catalog.carry_speed_scale("keyboard", Catalog.component_ids("keyboard")) > Catalog.carry_speed_scale("desk", Catalog.component_ids("desk")), "lighter props carry faster")
+	check(Catalog.carry_speed_scale("server_rack", Catalog.component_ids("server_rack")) < Catalog.carry_speed_scale("cabinet", Catalog.component_ids("cabinet")), "heavier props carry slower")
+	check(Catalog.is_heavy_hold("desk", Catalog.component_ids("desk")), "desk is a heavy hold")
+	check(not Catalog.is_heavy_hold("chair", Catalog.component_ids("chair")), "chair is not a heavy hold")
+	check(Catalog.is_large_hold("server_rack", Catalog.component_ids("server_rack")), "server rack shrugs off a rocket")
+	check(Catalog.is_large_hold("felled_tree", Catalog.component_ids("felled_tree")), "felled tree shrugs off a rocket")
+	check(not Catalog.is_large_hold("chair", Catalog.component_ids("chair")), "chair is not a large hold")
+
+
+func check_shield_absorb() -> void:
+	var chair := Catalog.component_ids("chair")
+	var keyboard := Catalog.component_ids("keyboard")
+	var rack := Catalog.component_ids("server_rack")
+	check(Catalog.shield_absorb("chair", chair, 6.0, 30.0, "impact").parts >= 1, "comparable piece chips a chair")
+	check(Catalog.shield_absorb("chair", chair, 0.2, 8.0, "impact").parts == 0, "tiny piece does not chip a chair")
+	check(Catalog.shield_absorb("keyboard", keyboard, 0.0, 0.0, "bullet").block == false, "keyboard does not stop a bullet")
+	check(Catalog.shield_absorb("chair", chair, 0.0, 0.0, "bullet").block, "chair stops a bullet")
+	var rocket := Catalog.shield_absorb("chair", chair, 6.0, 30.0, "rocket")
+	check(rocket.destroy and rocket.parts == chair.size(), "rocket destroys a chair")
+	check(rocket.penetration > 0.15 and rocket.penetration < 0.55, "rocket penetration is bounded")
+	var large := Catalog.shield_absorb("server_rack", rack, 6.0, 30.0, "rocket")
+	check(not large.destroy and large.parts == rack.size() - 1, "server rack survives a rocket at one part")
+	var blast := Catalog.shield_absorb("chair", chair, 0.0, 0.0, "blast")
+	check(blast.penetration > 0.35 and blast.penetration < 1.0, "blast penetration scales with weight")
 
 
 func check(value: bool, message: String) -> void:

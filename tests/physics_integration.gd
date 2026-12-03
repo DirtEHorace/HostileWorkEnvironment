@@ -96,6 +96,7 @@ func _run() -> void:
 	furniture_impact(actor)
 	await hold_and_fire(actor)
 	await desk_followup(actor)
+	await held_shield(actor)
 	await debris_and_damage(actor, victim)
 	await knockout(actor, victim)
 	await finish()
@@ -216,6 +217,10 @@ func hold_and_fire(actor: Node) -> void:
 
 
 func desk_followup(actor: Node) -> void:
+	# Clear leftover fired pieces so stray debris cannot chip the fresh desk.
+	for id in game.projectiles.keys():
+		if game.projectiles.has(id):
+			game._remove_shot(game.projectiles[id])
 	var ids := Catalog.component_ids("desk")
 	var prop: RumblePickup = game._new_pickup("desk", ids, actor.global_transform)
 	game._take_hold(actor, prop)
@@ -241,6 +246,59 @@ func desk_followup(actor: Node) -> void:
 		check(game.projectiles.has(serial + 1) and game.projectiles[serial + 1].charged < 0.01, "buffer adds no charge")
 	game._release_hold(1)
 	game._remove_drop(prop.pickup_id)
+
+
+func held_shield(actor: Node) -> void:
+	actor.protected_until = 0.0
+	for id in game.projectiles.keys():
+		if game.projectiles.has(id):
+			game._remove_shot(game.projectiles[id])
+	var chair_ids := Catalog.component_ids("chair")
+	var chair: RumblePickup = game._new_pickup("chair", chair_ids, Transform3D(Basis.IDENTITY, Vector3(8, 50.05, 0)))
+	game._take_hold(actor, chair)
+	game._drive_holds()
+	await wait_real(0.15)
+	for member: RigidBody3D in [chair] + chair._bodies.values():
+		check(member.collision_layer == RumbleProjectile.SHIELD_LAYER and member.collision_mask == RumbleProjectile.FLIGHT_LAYER, "held object only collides with projectiles")
+	var before := chair.remaining_parts.size()
+	var health: float = actor.health
+	game.projectile_serial += 1
+	var shot: RumbleProjectile = game._spawn_shot(game.projectile_serial, -1, "chair", "base", 0.0,
+		Transform3D(Basis.IDENTITY, actor.global_position + Vector3(1, 1, 0)), Vector3.ZERO)
+	shot.armed = true
+	shot.impact_velocity = Vector3.LEFT * 20.0
+	check(chair.shield_absorb(shot.mass, 20.0, "impact").parts >= 1, "unit: comparable piece chips the shield")
+	game._shot_contact(shot, chair, shot.global_position, Vector3.UP)
+	check(not shot.armed, "held object stops a thrown piece")
+	check(chair.remaining_parts.size() < before, "blocked piece removes part of the shield")
+	check(is_equal_approx(actor.health, health), "small blocked piece does not damage the holder")
+	game._remove_shot(shot)
+	game._release_hold(1)
+	game._remove_drop(chair.pickup_id)
+
+	for kind in ["chair", "server_rack"]:
+		var ids := Catalog.component_ids(kind)
+		var prop: RumblePickup = game._new_pickup(kind, ids, Transform3D(Basis.IDENTITY, Vector3(8, 50.05, 0)))
+		game._take_hold(actor, prop)
+		game._drive_holds()
+		await wait_real(0.1)
+		var hp: float = actor.health
+		game.projectile_serial += 1
+		var rocket: RumbleProjectile = game._spawn_shot(game.projectile_serial, -1, "rpg", "memo", 1.0,
+			Transform3D(Basis.IDENTITY, actor.global_position + Vector3(1, 1, 0)), Vector3.ZERO)
+		rocket.armed = true
+		rocket.impact_velocity = Vector3.LEFT * 30.0
+		game._shot_contact(rocket, prop, rocket.global_position, Vector3.UP)
+		check(actor.health < hp, kind + " rocket penetration hurts the holder")
+		if kind == "chair":
+			check(not game.held_bodies.has(1) and not prop.available, "rocket destroys the chair shield")
+		else:
+			check(prop.remaining_parts.size() == 1, "rocket leaves the server rack at one part")
+			game._release_hold(1)
+			game._remove_drop(prop.pickup_id)
+		actor.health = 100.0
+		actor.protected_until = 0.0
+		await wait_real(0.1)
 
 
 func furniture_impact(actor: Node) -> void:

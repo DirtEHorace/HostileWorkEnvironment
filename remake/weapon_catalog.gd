@@ -49,6 +49,25 @@ static func physics_mass(kind: String, ids: PackedStringArray) -> float:
 	return mass
 
 
+## Carried weight: heavier assemblies slow the holder more. Light props are
+## effectively free; a full server rack sits near the movement floor.
+static func carry_speed_scale(kind: String, ids: PackedStringArray) -> float:
+	return clampf(1.0 - physics_mass(kind, ids) / 70.0, 0.45, 1.0)
+
+
+## Heavy holds cannot sprint, matching how a real desk or cabinet pins you down.
+static func is_heavy_hold(kind: String, ids: PackedStringArray) -> bool:
+	return physics_mass(kind, ids) >= 25.0
+
+
+## "Really large" holds shrug off a direct rocket hit instead of being destroyed.
+static func is_large_hold(kind: String, ids: PackedStringArray) -> bool:
+	if physics_mass(kind, ids) >= 35.0:
+		return true
+	var size := assembly_bounds(kind, ids).size
+	return maxf(size.x, maxf(size.y, size.z)) >= 1.8
+
+
 ## Approximation: authored mass weighted by each full visual bounds centroid.
 static func physics_center(kind: String, ids: PackedStringArray) -> Vector3:
 	var center := Vector3.ZERO
@@ -250,6 +269,69 @@ static func assembly_bounds(kind: String, remaining: PackedStringArray) -> AABB:
 		result = bounds if first else result.merge(bounds)
 		first = false
 	return result
+
+
+## What a hit does to a held assembly. `hit_class` is "bullet", "impact",
+## "rocket", or "blast". `penetration` is the fraction of damage that still
+## reaches the holder. Exposed here so catalog tests can validate the weights.
+static func shield_absorb(kind: String, ids: PackedStringArray, hit_mass: float, speed: float, hit_class: String) -> Dictionary:
+	var held_mass := maxf(0.01, physics_mass(kind, ids))
+	var count := ids.size()
+	var result := {"block": true, "parts": 0, "destroy": false, "penetration": 0.0}
+	match hit_class:
+		"bullet":
+			# Light office clutter does not stop rifle rounds; it just loses a piece.
+			result.block = held_mass >= 2.0
+			result.parts = 0 if result.block else 1
+		"rocket":
+			result.destroy = not is_large_hold(kind, ids)
+			result.parts = count if result.destroy else maxi(0, count - 1)
+			result.penetration = clampf(0.55 - held_mass / 120.0, 0.15, 0.55)
+			if not result.destroy:
+				result.penetration *= 0.7
+		"blast":
+			result.parts = 1 if count > 1 else 0
+			result.penetration = clampf(1.0 - held_mass / 40.0, 0.35, 1.0)
+		_:
+			var momentum := hit_mass * speed
+			var ratio := hit_mass / held_mass
+			var want := 0
+			if momentum >= 45.0 and ratio >= 0.10:
+				want = 1 if ratio < 0.45 else (2 if ratio < 1.0 else 3)
+			result.parts = mini(want, count)
+			result.destroy = want >= count
+			result.penetration = clampf((ratio - 1.0) * 0.2, 0.0, 0.35)
+	return result
+
+
+## Off-hand carry: the assembly sits low and to the right of the aim ray so the
+## reticle stays clear, while still reading as a real object held at hand
+## distance. `lift` raises it toward the lower-right view during a throw wind-up.
+static func hold_pose(kind: String, ids: PackedStringArray, anchor: Vector3, yaw: float, pitch: float, lift: float = 0.0) -> Transform3D:
+	var bounds := assembly_bounds(kind, ids)
+	var facing := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch)
+	if kind == "rpg":
+		# The rocket nose is authored along -Z, the aim direction.
+		var rocket_reach := clampf(bounds.size.z * 0.5 + 0.9, 1.0, 1.9)
+		var rocket_center := anchor - facing.z * rocket_reach + facing.x * 0.3
+		return Transform3D(facing, rocket_center - facing * bounds.get_center())
+	var carry := Basis(Vector3.UP, yaw)
+	# Wide items turn end-on so they do not span the view; tall items lean their
+	# top away from the eye line instead of growing into it.
+	var turn := PI - 0.3
+	if bounds.size.x > bounds.size.z * 1.2:
+		turn = PI / 2.0
+	var lean := clampf((bounds.size.y - 1.1) * 0.55, 0.0, 0.6)
+	var basis := carry * Basis(Vector3.UP, turn) * Basis(Vector3.RIGHT, -lean - lift * 0.12)
+	# Oriented half extents in world axes after the carry rotation.
+	var half := (basis.x.abs() * bounds.size.x + basis.y.abs() * bounds.size.y + basis.z.abs() * bounds.size.z) * 0.5
+	var reach := maxf(half.z + 0.28, clampf(half.z * 0.5 + 0.5, 0.5, 1.0))
+	# The inner edge stays a fixed margin to the right of the aim ray at any depth.
+	var margin := 0.20 + lift * 0.02
+	var side := half.x + margin
+	var center := anchor - carry.z * reach + carry.x * side
+	center.y = anchor.y - 0.30 + lift * 0.45
+	return Transform3D(basis, center - basis * bounds.get_center())
 
 
 static func pickup_size(kind: String) -> Vector3:

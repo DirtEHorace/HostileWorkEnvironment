@@ -599,7 +599,7 @@ func _process(delta: float) -> void:
 		if not simulation_enabled:
 			held.local_grip = true
 			var anchor := _camera_position - Vector3.UP * 0.33
-			var pose := held.shield_pose(global_position, aim_yaw) if bool(get_meta("shielding", false)) else held.grip_pose(anchor, aim_yaw, aim_pitch)
+			var pose := held.shield_pose(global_position, aim_yaw) if bool(get_meta("shielding", false)) else held.grip_pose(anchor, aim_yaw, aim_pitch, _charge_pose)
 			held.drive_clear_hold(pose, anchor)
 		var gesture_scale := 0.35 if _reduced_motion else 1.0
 		var offset := Vector3(0.065, 0.035, 0.14) * _charge_pose + Vector3(-0.04, -0.025, -0.24) * fire

@@ -8,6 +8,8 @@ const Catalog = preload("res://remake/weapon_catalog.gd")
 const MAX_LIFE := 25.0
 const FLIGHT_LAYER := 8
 const DEBRIS_LAYER := 64
+## Held furniture shielding its holder; projectiles strike it before the actor.
+const SHIELD_LAYER := 128
 
 var projectile_id: int = 0
 var owner_id: int = 0
@@ -41,7 +43,7 @@ var armed: bool = true:
 		var layer := FLIGHT_LAYER if value else DEBRIS_LAYER
 		if collision_layer != layer:
 			collision_layer = layer
-			collision_mask = 1 | 4 | FLIGHT_LAYER | DEBRIS_LAYER | (2 | 16 | 32 if value else 0)
+			collision_mask = 1 | 4 | FLIGHT_LAYER | DEBRIS_LAYER | SHIELD_LAYER | (2 | 16 | 32 if value else 0)
 var impact_velocity: Vector3 = Vector3.ZERO
 
 var _model: Node3D
