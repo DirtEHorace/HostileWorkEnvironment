@@ -768,18 +768,8 @@ func _physics_process(delta: float) -> void:
 				command["move"] = Vector2.ZERO
 				command["jump"] = false
 				command["sprint"] = false
-			elif is_shielding(actor):
-				command = command.duplicate()
-				command["move"] = Vector2(command.get("move", Vector2.ZERO)) * LoadoutRules.SHIELD_MOVE_SCALE
-				command["sprint"] = false
-			elif held_bodies.has(id):
-				# Carried furniture is heavy: bigger assemblies slow you down more.
-				var carried: RumblePickup = pickups.get(int(held_bodies[id]))
-				if carried:
-					command = command.duplicate()
-					command["move"] = Vector2(command.get("move", Vector2.ZERO)) * Catalog.carry_speed_scale(carried.kind, carried.remaining_parts)
-					if Catalog.is_heavy_hold(carried.kind, carried.remaining_parts):
-						command["sprint"] = false
+			else:
+				command = _carry_movement(actor, command)
 			if actor.grapple_holder != 0:
 				actor.escape_time = actor.escape_time + delta if actor.is_bot or command.get("slide", false) else 0.0
 				if actor.escape_time >= 1.0:
@@ -843,12 +833,7 @@ func _physics_process(delta: float) -> void:
 		input["input_tick"] = input_tick
 		if actors.has(local_id):
 			var actor: RumbleActor = actors[local_id]
-			var local_command := input.duplicate()
-			if phase == "results":
-				local_command = {"input_tick": input_tick}
-			elif is_shielding(actor):
-				local_command["move"] = Vector2(input.move) * LoadoutRules.SHIELD_MOVE_SCALE
-				local_command["sprint"] = false
+			var local_command := {"input_tick": input_tick} if phase == "results" else _carry_movement(actor, input)
 			actor.simulate(delta, local_command)
 		input_clock += delta
 		if input_clock >= 1.0 / 30.0 or _movement_changed(input):
@@ -862,6 +847,19 @@ func _movement_changed(input: Dictionary) -> bool:
 		or input.get("sprint", false) != last_sent_input.get("sprint", false) \
 		or input.get("jump", false) != last_sent_input.get("jump", false) \
 		or input.get("slide", false) != last_sent_input.get("slide", false)
+
+
+func _carry_movement(actor: RumbleActor, input: Dictionary) -> Dictionary:
+	var carried := actor._rig.held_pickup
+	var shielding := is_shielding(actor)
+	if not shielding and not is_instance_valid(carried):
+		return input
+	var scale := LoadoutRules.SHIELD_MOVE_SCALE if shielding else Catalog.carry_speed_scale(carried.kind, carried.remaining_parts)
+	var limited := input.duplicate()
+	limited["move"] = Vector2(input.get("move", Vector2.ZERO)) * scale
+	if shielding or Catalog.is_heavy_hold(carried.kind, carried.remaining_parts):
+		limited["sprint"] = false
+	return limited
 
 
 func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:

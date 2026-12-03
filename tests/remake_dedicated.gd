@@ -9,6 +9,12 @@ var chair_id := -1
 var release := ""
 
 
+func chair_sprint_speed() -> float:
+	var parts := WeaponCatalog.component_ids("chair")
+	var speed := RumbleActor.WALK_SPEED if WeaponCatalog.is_heavy_hold("chair", parts) else RumbleActor.RUN_SPEED
+	return speed * WeaponCatalog.carry_speed_scale("chair", parts)
+
+
 func physics_checks(authoritative: bool) -> void:
 	check(game.PROTOCOL == 18, "Protocol 18: split throw actions")
 	var state: Dictionary = game._snapshot()
@@ -185,7 +191,8 @@ func server() -> void:
 				chair_tilt = chair_tilt or motion.t.basis.y.normalized().dot(Vector3.UP) < 0.98
 			if not exercised and Time.get_ticks_msec() - full_at >= 2000:
 				exercised = true
-				check(sprint_speed > 6.0, "runner reaches sprint speed carrying articulated chair: %.2f" % sprint_speed)
+				var weighted_walk := RumbleActor.WALK_SPEED * WeaponCatalog.carry_speed_scale("chair", WeaponCatalog.component_ids("chair"))
+				check(sprint_speed > weighted_walk + 0.5, "runner exceeds walking speed carrying articulated chair: %.2f" % sprint_speed)
 				var chair: RigidBody3D = game.pickups[chair_id]
 				check(chair.holder_id == 0 and not chair.dynamic_drop, "impulse selects unheld original chair")
 				chair.sleeping = false
@@ -371,11 +378,12 @@ func client() -> void:
 			saw_release = true
 			if id == victim_id:
 				game.set_physics_process(true)
-		if id == humans().back() and Time.get_ticks_msec() < end - 8200:
-			game.local_yaw += 0.008
+		if id == humans().back():
+			if Time.get_ticks_msec() < end - 8200:
+				game.local_yaw += 0.008
 			var runner: RumbleActor = game.actors[id]
 			var held := runner._rig.held_pickup
-			if is_instance_valid(held) and held.local_grip and runner.camera.global_position.y > 50.0 and Vector2(runner.velocity.x, runner.velocity.z).length() > 5.0:
+			if is_instance_valid(held) and held.local_grip and runner.camera.global_position.y > 50.0 and Vector2(runner.velocity.x, runner.velocity.z).length() > chair_sprint_speed() * 0.40:
 				# Sample the grip and camera after they both consume the latest pose.
 				runner._process(0.0)
 				var anchor := runner.camera.global_position - Vector3.UP * 0.33
