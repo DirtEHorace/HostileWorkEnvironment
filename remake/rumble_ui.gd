@@ -940,6 +940,11 @@ func update_hud(state: Dictionary) -> void:
 	_status_strip.visible = alive and not status.is_empty()
 	_heavy_cue.visible = alive and charge >= 1.0
 	_weapon_hint.text = "READY: POWER THROW\nRELEASE ONE PART" if charge >= 1.0 else THROW_HINT % [_attack_binding, _charge_binding, WeaponCatalog.FULL_CHARGE_SECONDS]
+	var gusts := int(state.get("gusts_left", -1))
+	if gusts >= 0:
+		_next_part.text = ""
+		_ammo.text = "%d %s left" % [gusts, "gust" if gusts == 1 else "gusts"]
+		_weapon_hint.text = "HOLD %s / BLOW INTO OBSTACLES" % _attack_binding if gusts > 0 else "BLOWER EMPTY"
 	var pilot_status := str(state.get("pilot_status", ""))
 	if state.get("phase") == "setup":
 		_weapon_hint.text = "Grab an object when the doors open."

@@ -5,6 +5,8 @@ const Catalog = preload("res://remake/weapon_catalog.gd")
 const CARRY_SOLIDS := 1 | 4 | RumbleProjectile.DEBRIS_LAYER
 signal wind_hit(victim: Node, owner_id: int, speed: float, motion: Vector3, point: Vector3)
 
+const BLOWER_CAPACITY := 3
+var gusts_left := 0
 var wind_owner := 0
 var _wind_left := 0.0
 var _wind_hits := {}
@@ -459,6 +461,8 @@ func reset_home(pose: Transform3D, full_parts: PackedStringArray) -> void:
 
 func capture_physics() -> Dictionary:
 	var state := {"t": global_transform, "v": linear_velocity, "w": angular_velocity, "sleep": sleeping}
+	if kind == "leaf_blower":
+		state["gusts_left"] = gusts_left
 	if carry_blocked:
 		state["carry_blocked"] = true
 	if walk_through:
@@ -483,6 +487,8 @@ func apply_physics(state: Dictionary, snap: bool = false) -> void:
 	if simulation_enabled:
 		return
 	walk_through = bool(state.get("walk_through", false))
+	if kind == "leaf_blower":
+		gusts_left = clampi(int(state.get("gusts_left", gusts_left)), 0, BLOWER_CAPACITY)
 	if not local_grip:
 		snap = snap or (carry_blocked and not bool(state.get("carry_blocked", false)))
 		carry_blocked = bool(state.get("carry_blocked", false))

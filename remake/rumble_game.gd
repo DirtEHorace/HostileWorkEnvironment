@@ -556,7 +556,8 @@ func _begin_round() -> void:
 	_reset_round_world()
 	var location: Vector3 = arena.spawn_points.pick_random()
 	_new_pickup("chainsaw", Catalog.component_ids("chainsaw"), Transform3D(Basis.IDENTITY, arena.to_global(arena.SAW_SITE)))
-	_new_pickup("leaf_blower", Catalog.component_ids("leaf_blower"), Transform3D(Basis.IDENTITY, arena.to_global(arena.BLOWER_SITE)))
+	var blower := _new_pickup("leaf_blower", Catalog.component_ids("leaf_blower"), Transform3D(Basis.IDENTITY, arena.to_global(arena.BLOWER_SITE)))
+	blower.gusts_left = Pickup.BLOWER_CAPACITY
 	_new_pickup("rpg", Catalog.component_ids("rpg"), Transform3D(Basis.IDENTITY, location + Vector3.UP * 0.2))
 	for actor: RumbleActor in actors.values():
 		killstreaks[actor.actor_id] = _new_killstreak()
@@ -930,6 +931,10 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 	if actor.weapon_kind in POWER_TOOLS and action in ["power_tool", "charge", "fire"]:
 		var tool: RumblePickup = pickups.get(held_bodies.get(id, -1))
 		if tool and tool.kind == actor.weapon_kind and tool.holder_id == id and now >= float(attack_ready.get(id, 0.0)):
+			if tool.kind == "leaf_blower":
+				if tool.gusts_left == 0:
+					return
+				tool.gusts_left -= 1
 			attack_ready[id] = now + (0.32 if tool.kind == "leaf_blower" else 0.26)
 			actor.protected_until = 0
 			if tool.kind == "leaf_blower":
@@ -2498,8 +2503,6 @@ func _update_local_ui(delta: float) -> void:
 	var next_part := str(Catalog.component(actor.weapon_kind, actor.remaining_parts[0]).title) if not actor.remaining_parts.is_empty() else ""
 	if actor.weapon_kind == "chainsaw" and prompt.is_empty():
 		prompt = "HOLD %s  /  SAW EMPLOYEE OR TREE" % ui._binding("attack", "LMB")
-	elif actor.weapon_kind == "leaf_blower" and prompt.is_empty():
-		prompt = "HOLD %s  /  BLOW EMPLOYEES INTO OBSTACLES" % ui._binding("attack", "LMB")
 	if phase == "setup":
 		prompt = ""
 	if not hovered and _locker_reachable(actor):
@@ -2510,7 +2513,7 @@ func _update_local_ui(delta: float) -> void:
 	if ride_prompt:
 		prompt = "%s  %s SEGWAY" % [interact_key, "DISMOUNT" if actor.riding else "RIDE"]
 	ui.update_killstreaks(available_tiers, active_tiers, next_tier)
-	ui.update_hud({"kind": actor.weapon_kind, "parts": actor.remaining_parts, "pilot_status": pilot_status, "missile_reload": missile_reload,
+	ui.update_hud({"kind": actor.weapon_kind, "parts": actor.remaining_parts, "pilot_status": pilot_status, "missile_reload": missile_reload, "gusts_left": held.gusts_left if held and held.kind == "leaf_blower" else -1,
 		"health": actor.health, "score": actor.score, "time": clock, "phase": phase, "room": arena.room_name(actor.position), "weapon": actor.weapon_kind.replace("_", " ") if not actor.weapon_kind.is_empty() else "Bare hands", "ammo": actor.ammo, "next_part": next_part, "charge": charge, "protected": actor.protected_until > _now() or phase == "setup" or arena.in_break_room(actor.position), "brace": _input_active() and Input.is_action_pressed("slide"), "prompt": prompt, "event": event, "alive": actor.health > 0.0, "streak": streak, "radar_remaining": radar_remaining})
 	var map_pings: Array[Vector3] = []
 	if _now() < local_radar_until:

@@ -49,6 +49,8 @@ func run() -> void:
 	await physics_frame
 	game.perform_action(1, "power_tool")
 	check(victim._rig.gust_time == 0, "cover blocks airflow")
+	game.perform_action(1, "power_tool")
+	check(blower.gusts_left == 2, "a blocked gust costs one use; cooldown does not spend another")
 	cover.free()
 	for pass_index in 2:
 		victim.reset_at(Vector3(0,50,-3.3))
@@ -70,6 +72,25 @@ func run() -> void:
 		check(victim.health < 100 and victim.position.z < -3.6, "physical crash damages launched player, fixture %s" % pass_index)
 		if furniture:
 			check(furniture.remaining_parts.size() < WeaponCatalog.component_ids("copier").size(), "body breaks copier components on contact")
+	game._update_local_ui(0.0)
+	check(game.ui._ammo.text == "0 gusts left" and game.ui._weapon_hint.text == "BLOWER EMPTY", "HUD shows exhausted blower")
+	var replica := RumblePickup.new()
+	replica.kind = "leaf_blower"
+	replica.simulation_enabled = false
+	replica.gusts_left = 3
+	replica.apply_physics(blower.capture_physics())
+	check(replica.gusts_left == 0, "replicas receive the depleted count")
+	replica.free()
+	game._release_hold(1)
+	game._take_hold(victim, blower)
+	game.attack_ready.clear()
+	game.perform_action(victim.actor_id, "power_tool")
+	check(blower.gusts_left == 0 and not game.attack_ready.has(victim.actor_id), "changing hands cannot fire a fourth gust")
+	game._begin_round()
+	game.phase = "running"
+	blower = game.pickups.values().filter(func(p): return p.kind == "leaf_blower")[0]
+	check(blower.gusts_left == 3, "next round spawns a full blower")
+	game._take_hold(actor, blower)
 	# The victim is outside the nine-metre cone: only the moving object can score.
 	var lane := Vector3(6, 50, 0)
 	actor.set_pose(lane, 0, 0)
