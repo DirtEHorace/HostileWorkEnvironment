@@ -70,13 +70,17 @@ func run() -> void:
 	var close_wall := panel(-0.38, Vector3(4, 4, 0.08), Color.GREEN)
 	await physics_frame
 	await physics_frame
-	actor._process(0.016)
-	for arm in actor._view_arms:
-		var points := arm_points(arm)
-		if not actor._view.visible or not connected(points) or points[6].z - 0.095 < -0.34:
-			push_error("First-person arms detach, disappear, or extend through a close wall: visible=%s connected=%s points=%s" % [actor._view.visible, connected(points), points])
-			quit(1)
-			return
+	for attempt in range(2):
+		actor.animate_action("fire")
+		for dt: float in [0.016, 0.056, 0.12]:
+			actor._process(dt)
+			for arm in actor._view_arms:
+				var points := arm_points(arm)
+				if not actor._view.visible or not connected(points) or points[6].z - 0.095 < -0.34:
+					push_error("Throwing arms detach, disappear, or extend through a close wall")
+					quit(1)
+					return
+	actor.reset_at(Vector3.ZERO)
 	close_wall.free()
 	await physics_frame
 	await physics_frame

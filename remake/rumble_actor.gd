@@ -73,6 +73,8 @@ var _legs: Array[Node3D] = []
 var _view: Node3D
 var _view_arms: Array[Dictionary] = []
 var _arm_point_shape := SphereShape3D.new()
+var _throw_arm := Node3D.new()
+var _world_throw_pivots: Array[Node3D] = []
 var _rifle_bounds: AABB
 var _rifle_shape := BoxShape3D.new()
 var _rifle_rest_basis := Basis.IDENTITY
@@ -126,6 +128,7 @@ func _ready() -> void:
 		camera.make_current()
 	_view = Node3D.new()
 	camera.add_child(_view)
+	_view.add_child(_throw_arm)
 	var shirt := _shirt_material()
 	var cuff := _material(shirt.albedo_color.lightened(0.2))
 	var skin := _material(Color(0.82, 0.59, 0.40))
@@ -140,13 +143,14 @@ func _ready() -> void:
 		hand.rotation.x = 0.22
 		_rounded(hand_root, Vector3(-side*0.040,0.017,-0.026), Vector3(0.051,0.046,0.077), skin)
 		_view_arms.append({
+			"target": _throw_arm if side > 0.0 else _view,
 			"shoulder": Vector3(side * 0.27, -0.39, -0.07), "elbow": elbow, "palm": wrist + axis * 0.066,
 			"upper": _sleeve(0.09, 0.084, shirt), "lower": _sleeve(0.084, 0.057, shirt),
 			"cuff": _sleeve(0.061, 0.060, cuff), "hand": hand_root
 		})
 	_view_carry = Node3D.new()
 	_view_carry.position = Vector3(0.24, -0.18, -0.84)
-	_view.add_child(_view_carry)
+	_throw_arm.add_child(_view_carry)
 	set_weapon(weapon_kind, remaining_parts)
 	rotation.y = aim_yaw
 	camera.rotation.x = aim_pitch
@@ -515,7 +519,7 @@ func animate_action(kind: String) -> void:
 		"charge":
 			_charge_elapsed = 0.0
 			_action_duration = 0.0
-		"fire", "throw": _action_duration = 0.18
+		"fire", "throw": _action_duration = 0.30
 		"shove": _action_duration = 0.32
 		_: _action_duration = 0.0
 	_action_left = _action_duration
@@ -587,7 +591,18 @@ func _process(delta: float) -> void:
 	var progress := clampf(float(get_meta("charge_progress", _charge_elapsed / WeaponCatalog.FULL_CHARGE_SECONDS)), 0.0, 1.0)
 	var charge_target := 0.4 + 0.6 * progress if charging else 0.0
 	_charge_pose = lerpf(_charge_pose, charge_target, 1.0 - exp(-delta * 14.0))
-	var fire := pow(_action_left / _action_duration, 1.6) if _action in ["fire", "throw"] and _action_left > 0.0 else 0.0
+	var reach := 0.0
+	if _action in ["fire", "throw"] and _action_left > 0.0 and health > 0.0:
+		var t := 1.0 - _action_left / _action_duration
+		reach = smoothstep(0.0, 0.24, t) * (1.0 - smoothstep(0.24, 1.0, t))
+	var gesture := 0.35 if _reduced_motion else 1.0
+	var windup := _charge_pose * (1.0 - reach)
+	var offset := (Vector3(0.095, 0.095, 0.20) * windup + Vector3(-0.14, 0.045, -0.23) * reach) * gesture
+	var twist := Basis.from_euler((Vector3(0.28, -0.20, -0.16) * windup + Vector3(-0.12, 0.30, 0.12) * reach) * gesture)
+	var grip := _view_carry.position
+	_throw_arm.transform = Transform3D(twist, grip + offset - twist * grip)
+	if not is_local:
+		_pose_world_throw(windup, reach)
 	var shove := action if _action == "shove" else 0.0
 	var motion := 0.0 if _reduced_motion else 1.0
 	var head := _rig.bodies[2]
@@ -619,18 +634,15 @@ func _process(delta: float) -> void:
 			var anchor := _camera_position - Vector3.UP * 0.33
 			var pose := held.shield_pose(global_position, aim_yaw) if bool(get_meta("shielding", false)) else held.grip_pose(anchor, aim_yaw, aim_pitch, _charge_pose)
 			held.drive_clear_hold(pose, anchor)
-		var gesture_scale := 0.35 if _reduced_motion else 1.0
-		var offset := Vector3(0.065, 0.035, 0.14) * _charge_pose + Vector3(-0.04, -0.025, -0.24) * fire
-		held.pose_clear_art(Basis.from_euler(Vector3(aim_pitch, aim_yaw, 0.0), EULER_ORDER_YXZ) * offset * gesture_scale)
+		held.pose_clear_art(Basis.from_euler(Vector3(aim_pitch, aim_yaw, 0.0), EULER_ORDER_YXZ) * offset)
 	# Feedback never modifies authoritative aim, and settles to the exact aim pose.
 	camera.rotation = Vector3(aim_pitch, aim_yaw, sin(_impact * 15.0) * _impact * 0.025 * motion)
 	camera.fov = lerpf(camera.fov, clampf(_base_fov + maxf(speed - WALK_SPEED, 0.0) * 1.1 * motion, 60.0, 120.0), 1.0 - exp(-delta * 8.0))
 	_view.position = Vector3(wave * 0.012, absf(cos(_phase)) * stride * 0.012, _impact * 0.045) * motion
 	_view.rotation = Vector3(0.0, 0.0, wave * 0.015 * motion)
 	# Keep readable held poses with reduced motion, without shake or camera aim changes.
-	var gesture := 0.35 if _reduced_motion else 1.0
-	_view.position += (Vector3(0.045, 0.015, 0.025) * _charge_pose + Vector3(-0.035, 0.025, -0.10) * fire + Vector3(-0.075, 0.015, -0.15) * shove) * gesture
-	_view.rotation += (Vector3(0.18, -0.22, -0.16) * _charge_pose + Vector3(-0.16, 0.12, 0.08) * fire + Vector3(-0.06, 0.0, -0.08) * shove) * gesture
+	_view.position += Vector3(-0.075, 0.015, -0.15) * shove * gesture
+	_view.rotation += Vector3(-0.06, 0.0, -0.08) * shove * gesture
 	var size := get_viewport().get_visible_rect().size
 	var aspect := size.x / maxf(size.y, 1.0)
 	# The compact HUD occupies the bottom corners; lift the silhouette above it.
@@ -655,13 +667,14 @@ func _guard_view_arms() -> void:
 	query.collision_mask = RumblePickup.CARRY_SOLIDS
 	query.exclude = _rig.movement_exclusions()
 	for arm: Dictionary in _view_arms:
+		var target: Node3D = arm.target
 		# A shoulder follows the camera, never the recoil/sway of the grip.
 		# Sweeping the two connected segments independently lets one elbow
 		# fold against a side wall without moving the other arm.
 		var shoulder := _clear_arm_point(space, query, camera.global_position, camera.to_global(arm.shoulder))
-		var elbow_target := shoulder + (_view.to_global(arm.elbow) - shoulder).limit_length(0.35)
+		var elbow_target := shoulder + (target.to_global(arm.elbow) - shoulder).limit_length(0.35)
 		var elbow := _clear_arm_point(space, query, shoulder, elbow_target)
-		var palm_target := elbow + (_view.to_global(arm.palm) - elbow).limit_length(0.57)
+		var palm_target := elbow + (target.to_global(arm.palm) - elbow).limit_length(0.57)
 		var palm := _clear_arm_point(space, query, elbow, palm_target)
 		if _rifle_active and Vector3(arm.shoulder).x > 0.0:
 			palm = _pose_view_rifle(space, query, elbow, palm)
@@ -669,7 +682,7 @@ func _guard_view_arms() -> void:
 		_pose_sleeve(arm.upper, shoulder, elbow)
 		_pose_sleeve(arm.lower, elbow, cuff_start)
 		_pose_sleeve(arm.cuff, cuff_start, palm)
-		arm.hand.global_transform = Transform3D(_view.global_basis, palm)
+		arm.hand.global_transform = Transform3D(target.global_basis, palm)
 
 
 func _clear_arm_point(space: PhysicsDirectSpaceState3D, query: PhysicsShapeQueryParameters3D, start: Vector3, target: Vector3) -> Vector3:
@@ -820,8 +833,16 @@ func _bind_physical_art() -> void:
 		var sleeve := arm.get_child(0) as MeshInstance3D
 		sleeve.position.y = -0.12
 		sleeve.scale.y = 0.27
-		for child: Node in arm.get_children():
-			child.reparent(_rig.bodies[3 + i * 2 + (1 if child.position.y < -0.3 else 0)], true)
+		for segment: int in range(2):
+			var mount: Node3D = _rig.bodies[3 + i * 2 + segment]
+			if i == 1:
+				var pivot := Node3D.new()
+				mount.add_child(pivot)
+				_world_throw_pivots.append(pivot)
+				mount = pivot
+			for child: Node3D in arm.get_children():
+				if (child.position.y < -0.3) == (segment == 1):
+					child.reparent(mount, true)
 		var leg := _legs[i]
 		# Split the original trousers so the knee visibly articulates with its collider.
 		var trouser := leg.get_child(0) as MeshInstance3D
@@ -832,6 +853,18 @@ func _bind_physical_art() -> void:
 		shin.position.y = -0.49
 		for child: Node in leg.get_children():
 			child.reparent(_rig.bodies[7 + i * 2 + (1 if child.position.y < -0.3 else 0)], true)
+
+
+func _pose_world_throw(windup: float, reach: float) -> void:
+	# Swing both pieces of art around the same shoulder, over the current ragdoll pose.
+	var shoulder := _rig.bodies[5].to_global(Vector3.UP * 0.12)
+	var facing := Basis(Vector3.UP, aim_yaw)
+	var swing := facing * Basis.from_euler(Vector3(reach * 1.35 - windup * 0.85, reach * 0.30, windup * 0.35)) * facing.inverse()
+	for pivot in _world_throw_pivots:
+		var limb := pivot.get_parent_node_3d()
+		var local_swing := limb.global_basis.inverse() * swing * limb.global_basis
+		var anchor := limb.to_local(shoulder)
+		pivot.transform = Transform3D(local_swing, anchor - local_swing * anchor)
 
 
 func _sleeve(lower: float, upper: float, cloth: Material) -> MeshInstance3D:
