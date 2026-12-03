@@ -275,9 +275,13 @@ func debris_and_damage(actor: Node, victim: Node) -> void:
 	game.audio.playback_enabled = true
 	var cues_before: int = game.audio.events_played
 	# Deliver limb contacts through Main's real signal handler, including duplicates.
+	shot.impact_velocity = Vector3.LEFT * 20.0
+	shot.knockback = 17.0
+	victim.velocity = Vector3.RIGHT * 5.0
 	for limb in victim._rig.bodies:
 		game._shot_contact(shot, limb, limb.global_position, Vector3.UP)
 	check(is_equal_approx(victim.health, health - shot.damage), "one projectile damages same player only once across eleven limbs")
+	check(victim._rig.stagger == 0.0, "a thrown chair hits a moving player without weakening movement controls")
 	check(game.audio.events_played == cues_before + 1, "one body thud across all limb contacts, without UI tone or hard impact")
 	game.audio.playback_enabled = was_enabled
 	check(shot.has_hit(victim.actor_id), "Main records victim identity")
