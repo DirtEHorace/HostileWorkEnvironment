@@ -25,6 +25,13 @@ var available: bool = true:
 		if is_node_ready():
 			_apply_availability()
 var dynamic_drop: bool = false
+var walk_through := false:
+	set(value):
+		if walk_through == value:
+			return
+		walk_through = value
+		if is_node_ready():
+			_update_collision_filters()
 var support_id: int = -1
 ## A Riot Shield set down as cover: it stays standing until picked up or broken.
 var planted: bool = false
@@ -255,8 +262,10 @@ func _apply_availability() -> void:
 
 func _update_collision_filters() -> void:
 	var solid := available and not remaining_parts.is_empty() and holder_id == 0
-	collision_layer = 4 if solid else 0
-	collision_mask = 15 if solid else 0
+	var layer := RumbleProjectile.DEBRIS_LAYER if walk_through else 4
+	var mask := CARRY_SOLIDS | RumbleProjectile.FLIGHT_LAYER if walk_through else 15
+	collision_layer = layer if solid else 0
+	collision_mask = mask if solid else 0
 	for body: RigidBody3D in _bodies.values():
 		body.collision_layer = collision_layer
 		body.collision_mask = collision_mask
@@ -451,6 +460,8 @@ func capture_physics() -> Dictionary:
 	var state := {"t": global_transform, "v": linear_velocity, "w": angular_velocity, "sleep": sleeping}
 	if carry_blocked:
 		state["carry_blocked"] = true
+	if walk_through:
+		state["walk_through"] = true
 	var joints := {}
 	for id in _bodies:
 		var body: RigidBody3D = _bodies[id]
@@ -470,6 +481,7 @@ func _write_state(body: RigidBody3D, state: Dictionary) -> void:
 func apply_physics(state: Dictionary, snap: bool = false) -> void:
 	if simulation_enabled:
 		return
+	walk_through = bool(state.get("walk_through", false))
 	if not local_grip:
 		snap = snap or (carry_blocked and not bool(state.get("carry_blocked", false)))
 		carry_blocked = bool(state.get("carry_blocked", false))

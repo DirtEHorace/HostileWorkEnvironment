@@ -1019,6 +1019,7 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 			var spec := Catalog.component(piece.kind, piece.component_id)
 			var pose := piece.global_transform * Transform3D(Basis.IDENTITY, -spec.bounds.get_center())
 			var prop := _new_pickup(piece.kind, PackedStringArray([piece.component_id]), pose)
+			prop.walk_through = true
 			prop.linear_velocity = piece.linear_velocity
 			prop.angular_velocity = piece.angular_velocity
 			_remove_shot(piece)

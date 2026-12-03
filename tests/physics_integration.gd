@@ -312,6 +312,9 @@ func debris_and_damage(actor: Node, victim: Node) -> void:
 		check(recovered.remaining_parts == PackedStringArray(["seat"]), "recovery retains exact single component")
 		var bounds: AABB = Catalog.component("chair", "seat").bounds
 		check((recovered.component_world_transform("seat") * bounds.get_center()).distance_to(pose.origin) < 0.001 and recovered.global_basis.is_equal_approx(pose.basis), "recovery preserves physical component world pose")
+		await wait_real(0.1)
+		game.perform_action(1, "drop")
+		check(recovered.holder_id == 0 and recovered.collision_layer == RumbleProjectile.DEBRIS_LAYER and (recovered.collision_mask & 2) == 0, "recovered debris remains walk-through when dropped")
 	game.projectile_serial += 1
 	var timed = game._spawn_shot(game.projectile_serial, 1, "chair", "seat", 0.0,
 		Transform3D(Basis.IDENTITY, Vector3(-20, 51, 8)), Vector3.ZERO)
