@@ -572,7 +572,7 @@ func _stair_flight(start: Vector3, end: Vector3, width: float) -> void:
 func _build_roof_stairwell() -> void:
 	var z := STAIRWELL_ENTRY.z
 	var x := -23.0
-	var y := GROUNDS_Y
+	var y := GROUNDS_Y + 0.02 # Keep the entry landing above the lawn and flush with the first flight.
 	_box(Vector3(-20.7, y - 0.1, z), Vector3(4.6, 0.2, 3.6), FLOOR, true)
 	for flight in 3:
 		var start := Vector3(x + 4.6, y, z)
