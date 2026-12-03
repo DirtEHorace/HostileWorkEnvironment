@@ -37,6 +37,7 @@ var flight_yaw := 0.0
 var tilt := Vector2.ZERO # Pitch, bank.
 var airspeed := Vector3.ZERO
 var collective := 0.0 # Relative to hover power.
+var _yaw_rate := 0.0
 var grounded := true
 var _cockpit: Node3D
 var _local_seated := false
@@ -75,6 +76,7 @@ func reset() -> void:
 	tilt = Vector2.ZERO
 	airspeed = Vector3.ZERO
 	collective = 0.0
+	_yaw_rate = 0.0
 	grounded = true
 	breached.clear()
 	arena.set_breaches(breached)
@@ -138,14 +140,23 @@ func _step_flight(delta: float, command: Dictionary) -> void:
 	var move: Vector2 = command.get("move", Vector2.ZERO)
 	var pedals := bool(command.get("sprint", false))
 	var climb := int(bool(command.get("jump", false))) - int(bool(command.get("slide", false)))
-	collective = move_toward(collective, float(climb), delta * 1.6)
-	if not grounded:
-		tilt = tilt.move_toward(Vector2(move.y, 0.0 if pedals else -move.x) * 0.54, delta * 0.95)
-		if pedals:
-			flight_yaw -= move.x * delta * 1.45
+	var cyclic := Vector2(0.0 if pedals else move.x, move.y).limit_length()
+	var control_weight := 1.0 - exp(-3.8 * delta)
+	collective = lerpf(collective, float(climb), control_weight)
+	var airborne := not grounded and lift >= 0.98
+	var bank := Vector2(cyclic.y, -cyclic.x) * 0.25 if airborne else Vector2.ZERO
+	tilt = tilt.lerp(bank, control_weight)
+	_yaw_rate = lerpf(_yaw_rate, -move.x * 1.15 if pedals and airborne else 0.0, control_weight)
+	flight_yaw += _yaw_rate * delta
 	var attitude := _attitude()
-	var acceleration := attitude.y * (9.8 + collective * 7.0) * lift - Vector3.UP * 9.8
-	airspeed += (acceleration - airspeed * Vector3(0.28, 0.62, 0.28)) * delta
+	# Assisted hover: pitch/bank commands horizontal speed without costing altitude.
+	# The shallow bank and velocity have separate response curves so tapping a key
+	# eases into motion, while releasing it brakes without swinging past level.
+	var cruise := Basis(Vector3.UP, flight_yaw) * Vector3(cyclic.x,0,cyclic.y) * FLIGHT_SPEED
+	if not airborne:
+		cruise = Vector3.ZERO
+	cruise.y = collective * CLIMB_SPEED * lift - (1.0 - lift) * 2.0
+	airspeed = airspeed.lerp(cruise, 1.0 - exp(-2.3 * delta))
 	var motion := airspeed * delta
 	if grounded and motion.y <= 0.0:
 		motion.y = minf(motion.y, -0.02)
@@ -153,7 +164,7 @@ func _step_flight(delta: float, command: Dictionary) -> void:
 	if _helicopter.test_move(Transform3D(attitude, flight_at), motion, contact):
 		var normal := contact.get_normal()
 		flight_at += contact.get_travel()
-		if -airspeed.dot(normal) > 4.8 or (normal.y > 0.7 and airspeed.length() > 7.0):
+		if -airspeed.dot(normal) > 6.5 or (normal.y > 0.7 and airspeed.length() > 9.5):
 			_destroy(0, "crash")
 			return
 		grounded = normal.y > 0.7
@@ -263,6 +274,7 @@ func _board(actor: RumbleActor) -> void:
 	pilot = actor.actor_id
 	grounded = true
 	airspeed = Vector3.ZERO
+	_yaw_rate = 0.0
 	collective = 0.0
 	actor.set_piloting(true)
 	actor.aim_yaw = 0.0
@@ -411,13 +423,16 @@ func _process(delta: float) -> void:
 		_rotor.rotate_y(delta * 26.0)
 		_tail_rotor.rotate_x(delta * 34.0)
 	var actor: RumbleActor = game.actors.get(pilot) if pilot else null
+	var continuing := _local_seated
 	_local_seated = is_instance_valid(actor) and actor.is_local and actor.piloting
 	_helicopter.visible = health > 0 and not _local_seated
 	if _local_seated:
 		if not _cockpit:
 			_cockpit = preload("res://remake/gunship_cockpit.gd").new()
+			_cockpit.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 			add_child(_cockpit)
-		_cockpit.transform = Transform3D(_attitude(), _seat_position() + _attitude().y * 0.8)
+		var target := Transform3D(_attitude(), _seat_position() + _attitude().y * 0.8)
+		_cockpit.transform = _cockpit.transform.interpolate_with(target, 1.0-exp(-14.0*delta)) if continuing else target
 		_cockpit.update_panel(tilt, collective, airspeed.length(), flight_at.y - RumbleArena.GROUNDS_Y)
 		actor.camera.global_transform = _cockpit.global_transform * Transform3D(
 			Basis.from_euler(Vector3(actor.aim_pitch, actor.aim_yaw, 0)), Vector3.ZERO)

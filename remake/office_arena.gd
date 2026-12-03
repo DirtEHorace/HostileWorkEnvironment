@@ -6,6 +6,8 @@ extends Node3D
 const SECOND_FLOOR_Y: float = 3.6
 const ROOF_Y := 7.16
 const HELIPAD_CENTER := Vector3(-19, ROOF_Y, 2)
+const ROOF_TILE := Vector3(5, 0.18, 6)
+var roof_panels: Array[StaticBody3D] = []
 const GROUNDS_Y := -2.7
 const SAW_SITE := Vector3(7, GROUNDS_Y + 0.20, 32)
 const BLOWER_SITE := Vector3(5.2, GROUNDS_Y + 0.2, 32)
@@ -86,7 +88,8 @@ func _ready() -> void:
 	_build_stairs()
 	_build_lockers()
 	for x in [-2, 0, 2]:
-		_pickup("bench", Vector3(x, 0, 25.45))
+		# Leave the sandwich counter clear between the two back-wall benches.
+		_pickup("bench", Vector3(x, 0, 23.0 if x == 0 else 25.45))
 	for x in [-2.8, 2.8]:
 		_pickup("strip_light", Vector3(x, 3.40, 22))
 	_build_grounds()
@@ -361,8 +364,6 @@ func _build_shell() -> void:
 	_box(Vector3(0, 3.48, 17.25), Vector3(50, 0.24, 1.5), FLOOR, true)
 	for segment in [Vector3(-18.75, 12.5, 0), Vector3(0, 19, 0), Vector3(18.75, 12.5, 0)]:
 		_box(Vector3(segment.x, 3.48, 12.25), Vector3(segment.y, 0.24, 8.5), FLOOR, true)
-	_box(Vector3(0, ROOF_Y - 0.09, 0), Vector3(50, 0.18, 36), CEILING, true)
-	_box(Vector3(0, ROOF_Y + 0.004, 0), Vector3(50, 0.008, 36), Yard.FELT)
 	for y in [0.0, SECOND_FLOOR_Y]:
 		_facade(Vector3(-25, y, -18), Vector3(25, y, -18))
 		if y == 0.0:
@@ -378,6 +379,24 @@ func _build_shell() -> void:
 		_box(Vector3(0, y + 0.012, -8), Vector3(49, 0.012, 1.8), BAY_CARPET)
 		_box(Vector3(0, y + 0.02, -7.2), Vector3(49, 0.012, 0.1), ORANGE)
 		_box(Vector3(0, y + 0.012, 5.9), Vector3(24, 0.012, 1.1), BAY_CARPET)
+	# Append after the facade so existing wall IDs remain stable in snapshots.
+	for z in 6:
+		for x in 10:
+			var panel := StaticBody3D.new()
+			panel.position = Vector3(-22.5 + 5*x, ROOF_Y - 0.09, -15 + 6*z)
+			panel.collision_mask = 0
+			panel.set_meta("exterior_panel", exterior_panels.size())
+			panel.set_meta("impact_surface", "slab")
+			add_child(panel)
+			exterior_panels.append(panel)
+			roof_panels.append(panel)
+			var collision := CollisionShape3D.new()
+			var shape := BoxShape3D.new()
+			shape.size = ROOF_TILE
+			collision.shape = shape
+			panel.add_child(collision)
+			_facade_trim(panel, Vector3.ZERO, ROOF_TILE, CEILING)
+			_facade_trim(panel, Vector3.UP*0.094, Vector3(5,0.008,6), Yard.FELT)
 
 
 func _plain_material(color: Color) -> StandardMaterial3D:
@@ -657,15 +676,32 @@ func set_disco_animation(active: bool) -> void:
 func _build_helipad() -> void:
 	var center := HELIPAD_CENTER
 	var paint := center + Vector3.UP * 0.05
-	_box(center + Vector3.UP * 0.02, Vector3(11.6, 0.036, 21), Yard.CAST)
-	_box(center + Vector3.UP * 0.038, Vector3(11.24, 0.018, 20.64), Color("3b4144"))
-	_box(paint, Vector3(4.94, 0.008, 0.48), Yard.MARK)
+	_pad_trim(center + Vector3.UP * 0.02, Vector3(11.6, 0.036, 21), Yard.CAST)
+	_pad_trim(center + Vector3.UP * 0.038, Vector3(11.24, 0.018, 20.64), Color("3b4144"))
+	_pad_trim(paint, Vector3(4.94, 0.008, 0.48), Yard.MARK)
 	for side in [-1.0, 1.0]:
-		_box(paint + Vector3(side * 2.72, 0, 0), Vector3(0.50, 0.008, 6.8), Yard.MARK)
-		_box(paint + Vector3(side * 5.25, 0, 0), Vector3(0.15, 0.008, 19.6), Yard.MARK)
-		_box(paint + Vector3(0, 0, side * 9.8), Vector3(10.5, 0.008, 0.15), Yard.MARK)
+		_pad_trim(paint + Vector3(side * 2.72, 0, 0), Vector3(0.50, 0.008, 6.8), Yard.MARK)
+		_pad_trim(paint + Vector3(side * 5.25, 0, 0), Vector3(0.15, 0.008, 19.6), Yard.MARK)
+		_pad_trim(paint + Vector3(0, 0, side * 9.8), Vector3(10.5, 0.008, 0.15), Yard.MARK)
 		for z in [-9.54, -4.78, 0.0, 4.78, 9.54]:
-			_box(paint + Vector3(side * 5.45, 0.036, z), Vector3(0.18, 0.08, 0.28), HELIPAD_LIGHT)
+			_pad_trim(paint + Vector3(side * 5.45, 0.036, z), Vector3(0.18, 0.08, 0.28), HELIPAD_LIGHT)
+
+
+func _pad_trim(at: Vector3, size: Vector3, color: Color) -> void:
+	# Paint and lights must vanish with their supporting tile, even across seams.
+	var bounds := AABB(at - size/2, size)
+	for panel in roof_panels:
+		var volume := AABB(panel.position - Vector3(2.5,1,3), Vector3(5,2,6))
+		var clip := bounds.intersection(volume)
+		if clip.has_volume():
+			_facade_trim(panel, clip.get_center() - panel.position, clip.size, color)
+			if color == HELIPAD_LIGHT:
+				var art := panel.get_child(-1) as MeshInstance3D
+				var mat: StandardMaterial3D = art.mesh.material.duplicate()
+				mat.emission_enabled = true
+				mat.emission = color
+				mat.emission_energy_multiplier = 1.6
+				art.material_override = mat
 
 
 func _build_objective_sites() -> void:
