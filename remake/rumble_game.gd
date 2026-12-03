@@ -61,7 +61,6 @@ var brains: Dictionary = {}
 var commands: Dictionary = {}
 var command_times: Dictionary = {}
 var charge_starts: Dictionary = {}
-const THROW_BUFFER := 0.10
 var buffered_taps: Dictionary = {}
 var attack_ready: Dictionary = {}
 var killstreaks: Dictionary = {}
@@ -648,7 +647,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if actor.riding or roof.pilot == actor.actor_id or planes.has(actor.actor_id) or arena.in_break_room(actor.position):
 			return
-		if actor.health <= 0.0 or phase == "setup" or _now() + THROW_BUFFER < local_throw_ready:
+		if actor.health <= 0.0 or phase == "setup":
 			return
 		local_charge = maxf(local_throw_ready, _now())
 		actor.set_meta("charging", true)
@@ -745,10 +744,10 @@ func _physics_process(delta: float) -> void:
 		for id: int in actors:
 			var actor: RumbleActor = actors[id]
 			if buffered_taps.has(id) and _now() >= float(attack_ready.get(id, 0.0)):
-				buffered_taps.erase(id)
-				if charge_starts.has(id):
-					charge_starts[id] = _now()
-					perform_action(id, "fire")
+				buffered_taps[id] -= 1
+				if buffered_taps[id] == 0:
+					buffered_taps.erase(id)
+				perform_action(id, "quick_throw")
 			if actor.health <= 0.0 and _now() >= actor.dead_until:
 				_release_hold(id)
 				# Respawning clears your placed shields and CRT bots, like going back to HR.
@@ -1078,26 +1077,25 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 				_place_shield(actor)
 		"charge":
 			var ready := float(attack_ready.get(id, 0.0))
-			if not actor.weapon_kind.is_empty() and now + THROW_BUFFER >= ready and not charge_starts.has(id) and not is_shielding(actor):
-				buffered_taps.erase(id)
+			if not actor.weapon_kind.is_empty() and not charge_starts.has(id) and not is_shielding(actor):
 				charge_starts[id] = maxf(now, ready)
 				_broadcast("combat_event", ["charge", id, 0, actor.position, actor.weapon_kind, actor.remaining_parts[0]])
 		"fire", "quick_throw":
 			var quick := action == "quick_throw"
 			if actor.weapon_kind.is_empty() or actor.weapon_kind in POWER_TOOLS:
 				return
-			if (quick and charge_starts.has(id)) or (not quick and not charge_starts.has(id)):
+			if not quick and not charge_starts.has(id):
 				return
 			var elapsed := 0.0 if quick else now - float(charge_starts[id])
-			if not quick and now < float(attack_ready.get(id, 0.0)):
-				buffered_taps[id] = true
-				return
-			buffered_taps.erase(id)
-			charge_starts.erase(id)
+			if not quick:
+				charge_starts.erase(id)
+				if now < float(attack_ready.get(id, 0.0)):
+					buffered_taps[id] = mini(actor.remaining_parts.size(), int(buffered_taps.get(id, 0)) + 1)
+					return
 			if is_shielding(actor):
 				# Riot Shield: the table or desk is never thrown.
 				return
-			if projectiles.size() >= 64 or not held_bodies.has(id):
+			if not held_bodies.has(id):
 				return
 			var prop: RumblePickup = pickups.get(held_bodies[id])
 			if not prop or prop.holder_id != id or prop.remaining_parts.is_empty():
@@ -1108,25 +1106,20 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 			var direction := actor.get_aim_direction()
 			var source := prop.component_world_transform(component_id)
 			var release := Transform3D(source.basis, source * spec.bounds.get_center())
-			if prop.carry_blocked:
-				var space := get_world_3d().direct_space_state
-				var excluded := prop.collision_rids()
-				for entry in Catalog.physics_shapes(prop.kind, PackedStringArray([component_id])):
-					if RumblePickup.clear_visual_travel(space, entry.shape, source * entry.transform, Vector3.ZERO, excluded) < 0.0:
-						_action_notice(id, "That part is blocked. Move the object into view.")
-						return
-			if actor.position.distance_to(release.origin) > 4.5 or not _line_clear(actor.camera.global_position, release.origin):
-				_action_notice(id, "That part is blocked. Move the object into view.")
-				return
+			var whole := (prop.kind == "bookcase" and component_id == "frame") or prop.kind in Catalog.MOUNTED or prop.kind == "locker"
+			var offset := _throw_release_offset(actor, prop, source, release.origin, whole)
+			release.origin += offset
 			var aim_origin := actor.camera.global_position
 			var aim_query := PhysicsRayQueryParameters3D.create(aim_origin, aim_origin + direction * 75.0, 1 | 2 | 4 | RoofAccess.HELICOPTER_LAYER)
 			aim_query.exclude = actor.collision_rids() + _pickup_rids(prop)
 			var aim_hit := get_world_3d().direct_space_state.intersect_ray(aim_query)
 			var target: Vector3 = aim_hit.get("position", aim_origin + direction * 75.0)
-			direction = (target - release.origin).normalized()
+			if (target - release.origin).dot(direction) > 0.0:
+				direction = (target - release.origin).normalized()
 			var inherited := prop.component_velocity(component_id)
-			if (prop.kind == "bookcase" and component_id == "frame") or prop.kind in Catalog.MOUNTED or prop.kind == "locker":
+			if whole:
 				# Launch the same rigid body so every remaining book travels with it.
+				prop.drive_hold(prop.global_transform.translated(offset))
 				_release_hold(id, false)
 				if not prop.wind_hit.is_connected(_wind_object_hit):
 					prop.wind_hit.connect(_wind_object_hit)
@@ -1145,6 +1138,7 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 				var hop := Vector3(direction.x, 0.0, direction.z).normalized() * lerpf(3.0, 6.0, charge) + Vector3.UP * 3.0
 				_spawn_minion(minion_serial + 1, id, Transform3D(Basis(Vector3.UP, actor.aim_yaw), release.origin - Vector3.UP * 0.3), hop)
 			else:
+				_make_throw_room()
 				projectile_serial += 1
 				var shot := _spawn_shot(projectile_serial, id, actor.weapon_kind, component_id, charge, release, inherited + direction * float(spec.speed) * lerpf(1.0, 1.45, charge))
 				shot.arm(id, actor.collision_rids() + _pickup_rids(prop))
@@ -1274,6 +1268,31 @@ func _aim_query(actor: RumbleActor, distance: float) -> Dictionary:
 	if held and held.holder_id == actor.actor_id:
 		query.exclude.append_array(held.collision_rids())
 	return get_world_3d().direct_space_state.intersect_ray(query)
+
+
+## Detach at the physical component unless the grip has clipped or lagged
+## behind. In tight quarters release near the holder and let physics hit the wall.
+func _throw_release_offset(actor: RumbleActor, prop: RumblePickup, source: Transform3D, center: Vector3, whole: bool) -> Vector3:
+	var eye := actor.camera.global_position
+	var aim := actor.get_aim_direction()
+	var parts := prop.remaining_parts if whole else prop.remaining_parts.slice(0, 1)
+	var shapes := Catalog.physics_shapes(prop.kind, parts)
+	var excluded := prop.collision_rids()
+	var space := get_world_3d().direct_space_state
+	var chest := actor.global_position + Vector3.UP * 1.2
+	for candidate: Vector3 in [center, chest + aim * 0.35, chest, chest - aim * 0.4, eye]:
+		if actor.position.distance_to(candidate) > 4.5 or not _line_clear(eye, candidate):
+			continue
+		var offset := candidate - center
+		var frame := prop.global_transform if whole else source
+		var clear := true
+		for entry in shapes:
+			if RumblePickup.clear_visual_travel(space, entry.shape, frame.translated(offset) * entry.transform, Vector3.ZERO, excluded) < 0.0:
+				clear = false
+				break
+		if clear:
+			return offset
+	return eye - center
 
 
 func _hold_pose(actor: RumbleActor, prop: RumblePickup) -> Transform3D:
@@ -1780,6 +1799,24 @@ func _spawn_shot(serial: int, owner: int, kind: String, component_id: String, ch
 			shot.angular_velocity = Vector3(2.0, 1.0, -1.5) / maxf(1.0, sqrt(shot.mass))
 	projectiles[serial] = shot
 	return shot
+
+
+func _make_throw_room() -> void:
+	if projectiles.size() < 64:
+		return
+	# Dictionary order is spawn order. Prefer spent debris over active shots;
+	# objective items must stay recoverable.
+	var oldest: RumbleProjectile
+	for shot: RumbleProjectile in projectiles.values():
+		if shot.kind in Catalog.OBJECTIVE_ITEMS:
+			continue
+		if not shot.armed:
+			_remove_shot(shot)
+			return
+		if not oldest:
+			oldest = shot
+	if oldest:
+		_remove_shot(oldest)
 
 
 func _remove_shot(shot: RumbleProjectile) -> void:

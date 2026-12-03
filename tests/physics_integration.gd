@@ -95,6 +95,7 @@ func _run() -> void:
 		starter.reset_home(Transform3D(Basis.IDENTITY, Vector3(30, 50.05, 20)), starter.remaining_parts)
 	furniture_impact(actor)
 	await hold_and_fire(actor)
+	await obstructed_quick_throws(actor)
 	await desk_followup(actor)
 	await held_shield(actor)
 	await debris_and_damage(actor, victim)
@@ -238,6 +239,40 @@ func hold_and_fire(actor: Node) -> void:
 	check(not game.held_bodies.has(1) and (not prop.visible or prop.is_queued_for_deletion()), "depletion releases hold and removes ghost geometry")
 
 
+func obstructed_quick_throws(actor: Node) -> void:
+	var ids := Catalog.component_ids("chair")
+	var prop: RumblePickup = game._new_pickup("chair", ids, actor.global_transform)
+	game._take_hold(actor, prop)
+	game._drive_holds()
+	var aim: Vector3 = actor.get_aim_direction()
+	var eye: Vector3 = actor.camera.global_position
+	var wall := box(eye + aim * 0.55, Vector3(8, 4, 0.12))
+	wall.look_at(wall.position + aim)
+	await physics_frame
+	for index in 2:
+		# First piece intersects the wall; second is stranded far beyond it.
+		var source := prop.component_world_transform(ids[index])
+		var bounds: AABB = Catalog.component("chair", ids[index]).bounds
+		var center: Vector3 = source * bounds.get_center()
+		prop.drive_hold(prop.global_transform.translated(wall.position + aim * (8.0 * index) - center))
+		prop.carry_blocked = true
+		while game.projectiles.size() < 64:
+			game.projectile_serial += 1
+			var debris = game._spawn_shot(game.projectile_serial, 1, "chair", ids[0], 0.0,
+				Transform3D(Basis.IDENTITY, Vector3(30, 52, 20)), Vector3.ZERO)
+			debris.armed = false
+		var serial: int = game.projectile_serial + 1
+		game.perform_action(1, "quick_throw")
+		if check(game.projectiles.has(serial), "blocked quick throw succeeds with a full projectile pool"):
+			var shot = game.projectiles[serial]
+			check((shot.position - wall.position).dot(aim) < 0.0, "blocked component releases on the player's side")
+			check(shot.linear_velocity.dot(aim) > 0.0, "piece travels toward the aimed-at wall")
+		check(prop.remaining_parts == ids.slice(index + 1) and game.projectiles.size() == 64, "click removes one part and replaces one projectile")
+	game._release_hold(1, false)
+	game._remove_drop(prop.pickup_id)
+	wall.free()
+
+
 func desk_followup(actor: Node) -> void:
 	# Clear leftover fired pieces so stray debris cannot chip the fresh desk.
 	for id in game.projectiles.keys():
@@ -258,12 +293,12 @@ func desk_followup(actor: Node) -> void:
 	game.perform_action(1, "fire")
 	if check(game.projectiles.has(serial), "desk drawer launches"):
 		check(game.projectiles[serial].charged == 1.0, "half-second hold fully charges drawer")
-		game.attack_ready[1] = game._now() + 0.08
+		game.attack_ready[1] = game._now() + 0.35
 		game.perform_action(1, "charge")
 		game.perform_action(1, "fire")
 		game.perform_action(1, "fire")
 		check(prop.remaining_parts == ids.slice(1), "buffer cannot fire before recovery")
-		await wait_real(0.16)
+		await wait_real(0.45)
 		check(prop.remaining_parts == ids.slice(2), "early tap releases exactly one follow-up drawer")
 		check(game.projectiles.has(serial + 1) and game.projectiles[serial + 1].charged < 0.01, "buffer adds no charge")
 	game._release_hold(1)
