@@ -11,7 +11,7 @@ signal purchase_requested(kind: String, buy: bool)
 signal chat_requested(text: String)
 
 const LoadoutRules = preload("res://remake/loadouts.gd")
-const LockerCatalog = preload("res://remake/weapon_catalog.gd")
+const SUPPLY_GREEN := Color("305e4f")
 
 const PAPER := Color("ece7d8")
 const INK := Color("37332f")
@@ -79,7 +79,7 @@ var _members: Label
 var _presence: Label
 var _desk_clock: Label
 var _balance: Label
-var _shop: BoxContainer
+var _shop: PanelContainer
 var _chat: BoxContainer
 var _shop_tab: Button
 var _chat_tab: Button
@@ -705,25 +705,7 @@ func _build_desktop() -> void:
 		for state in ["font_color", "font_hover_color", "font_focus_color", "font_pressed_color", "font_hover_pressed_color"]:
 			tab.add_theme_color_override(state, Color.WHITE)
 	_desk_clock = _label(bar, "", 15, Color.WHITE)
-	_shop = _box(column)
-	_shop.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_balance = _label(_shop, "", 18)
-	_wrap(_label(_shop, "One credit per upgrade. Refunds accepted until the shift starts.", 14, MUTED))
-	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.follow_focus = true
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_shop.add_child(scroll)
-	var rows := _box(scroll)
-	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	for kind: String in LoadoutRules.locker_kinds():
-		var row_panel := _panel(rows)
-		var row := _box(row_panel, true)
-		var info := _box(row)
-		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		_label(info, "%s  /  %s" % [LockerCatalog.spec(kind).title, LoadoutRules.alt_name(kind)], 16)
-		_wrap(_label(info, LoadoutRules.summary(kind), 13, MUTED))
-		_buy_buttons[kind] = _button(row, "Buy", func() -> void: purchase_requested.emit(kind, kind not in _owned))
+	_build_supply_form(column)
 	_chat = _box(column, true)
 	_chat.add_theme_constant_override("separation", 0)
 	_chat.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -789,6 +771,50 @@ func _build_desktop() -> void:
 	desktop.hide()
 
 
+func _supply_rule(parent: Control) -> void:
+	var line := ColorRect.new()
+	line.color = Color("c8c9bc")
+	line.custom_minimum_size.y = 1
+	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(line)
+
+
+func _build_supply_form(parent: Control) -> void:
+	_shop = _panel(parent)
+	_shop.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_shop.add_theme_stylebox_override("panel", _flat(Color("f6f5ed"), 28))
+	var page := _box(_shop)
+	page.add_theme_constant_override("separation", 6)
+	_label(page, "PROCUREMENT     /     EQUIPMENT REQUISITION", 14, SUPPLY_GREEN)
+	var header := _box(page, true)
+	_label(header, "Office Supply", 32).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_balance = _label(header, "", 20, SUPPLY_GREEN)
+	_supply_rule(page)
+	for kind: String in LoadoutRules.locker_kinds():
+		var row := _box(page, true)
+		row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		var item := _label(row, kind.to_upper(), 15, MUTED)
+		item.custom_minimum_size.x = 90
+		var info := _box(row)
+		info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info.add_theme_constant_override("separation", 2)
+		_label(info, LoadoutRules.alt_name(kind), 21)
+		_wrap(_label(info, LoadoutRules.summary(kind), 16, MUTED))
+		var button := _button(row, "", func() -> void: purchase_requested.emit(kind, kind not in _owned))
+		button.custom_minimum_size = Vector2(202, 38)
+		button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		button.size_flags_horizontal = Control.SIZE_SHRINK_END
+		button.add_theme_stylebox_override("normal", _style(Color("e8eee6"), Color("9eafa1")))
+		button.add_theme_stylebox_override("hover", _style(Color("d6e3d8"), SUPPLY_GREEN))
+		button.add_theme_stylebox_override("focus", _style(Color.TRANSPARENT, SUPPLY_GREEN, 2))
+		button.add_theme_stylebox_override("disabled", _flat(Color("eae9df"), 7))
+		button.add_theme_color_override("font_color", SUPPLY_GREEN)
+		_buy_buttons[kind] = button
+		_supply_rule(page)
+	_label(page, "Issued for this round only. Refunds close at the start of the shift.", 15, MUTED)
+
+
 func _flat(color: Color, margin: int) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
 	style.bg_color = color
@@ -849,10 +875,11 @@ func update_desktop(seconds: float, owned: PackedStringArray, history: Array, qu
 		crt.gui_release_focus()
 	_desk_clock.text = "Shift starts in %02ds" % maxi(0, ceili(seconds))
 	_owned = owned
-	_balance.text = "Office Supply   /   %d company credits available" % (LoadoutRules.DESK_CREDITS - owned.size())
+	var balance := LoadoutRules.DESK_CREDITS - owned.size()
+	_balance.text = "Balance: %d %s" % [balance, "credit" if balance == 1 else "credits"]
 	for kind: String in _buy_buttons:
 		var button: Button = _buy_buttons[kind]
-		button.text = "Refund" if kind in owned else "Buy · 1 credit"
+		button.text = "✓ Purchased · Refund" if kind in owned else "Buy · 1 credit"
 		button.disabled = kind not in owned and owned.size() >= LoadoutRules.DESK_CREDITS
 
 

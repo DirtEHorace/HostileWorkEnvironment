@@ -8,8 +8,8 @@ const Catalog = preload("res://remake/weapon_catalog.gd")
 const ALTS := {
 	"chair": {"name": "Hot Seat", "summary": "Deals 30% less throw damage. A hit pins the target in a chair for half a second."},
 	"monitor": {"name": "Mini Computers", "summary": "Each part deploys a walking CRT bot that hunts enemies."},
-	"desk": {"name": "Riot Shield", "summary": "Carried upright as a shield. Blocks hits from the front; each block knocks off a piece."},
-	"table": {"name": "Riot Shield", "summary": "Carried upright as a shield. Blocks hits from the front; each block knocks off a piece."},
+	"desk": {"name": "Riot Shield", "summary": "Carry the desk upright to block up to five frontal hits."},
+	"table": {"name": "Riot Shield", "summary": "Carry the table upright to block up to two frontal hits."},
 }
 const DEFAULT_NAME := "Throw"
 const DESK_CREDITS := 2

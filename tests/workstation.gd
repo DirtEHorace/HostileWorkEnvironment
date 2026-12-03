@@ -83,6 +83,15 @@ func run() -> void:
 	click(ui._buy_buttons["chair"])
 	await process_frame
 	check(game.uses_alt(1, "chair"), "projected purchase reaches authority")
+	click(ui._buy_buttons["table"])
+	await process_frame
+	await process_frame
+	check(game.uses_alt(1, "table") and ui._buy_buttons["desk"].disabled and not ui._buy_buttons["chair"].disabled, "last row is reachable and refunds remain available at zero balance")
+	await capture("powerups")
+	click(ui._buy_buttons["chair"])
+	await process_frame
+	await process_frame
+	check(not game.uses_alt(1, "chair") and not ui._buy_buttons["desk"].disabled, "refund restores purchasing power in the form")
 	click(ui._chat_tab)
 	await process_frame
 	for letter in "draft":
