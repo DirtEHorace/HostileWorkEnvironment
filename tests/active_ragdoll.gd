@@ -140,6 +140,21 @@ func run() -> void:
 	check(escape.x < -0.14, "an overlapping collider still permits motion away from its surface")
 	var deeper := actor._rig.slide_motion(overlap, Vector3.RIGHT * 0.15, actor.collision_rids())
 	check(deeper.x < 0.005, "an overlap cannot be used to push farther into the wall")
+	actor.reset_at(Vector3(0, 0, -70))
+	var debris: Array[RumbleProjectile] = []
+	for i in 8:
+		var piece := RumbleProjectile.new()
+		piece.kind = "desk"
+		piece.component_id = "drawer_0"
+		piece.simulation_enabled = false
+		piece.armed = false
+		piece.position = Vector3(0.6 + i * 0.6, 0.18, -70)
+		root.add_child(piece)
+		debris.append(piece)
+	await frames(52, {"move": Vector2.RIGHT, "sprint": true})
+	check(actor.position.x > 5.5 and actor.velocity.x > 7.0 and absf(actor.position.y) < 0.12, "sprint crosses spent debris without snagging or stepping onto it")
+	for piece in debris:
+		piece.queue_free()
 	await frames(50)
 	actor.set_weapon("keyboard")
 	var inventory := actor.remaining_parts.duplicate()

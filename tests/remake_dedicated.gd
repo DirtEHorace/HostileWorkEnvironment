@@ -410,6 +410,7 @@ func client() -> void:
 			saw_revive = true
 			check(victim.motor_enabled and victim.get_instance_id() == victim_instance, "respawn reuses actor and restores motors")
 	check(game.last_snapshot > initial_frame + 10, "snapshots continue during ten-second observation")
+	check(game.local_pose_frame > initial_frame, "local pose datagrams advance independently of complete world snapshots")
 	if id == humans().back():
 		check(grip_samples >= 5, "observed moving local grip over network")
 	check(saw_ko and saw_revive and saw_counter, "client lifecycle KO=%s revive=%s counter=%s" % [saw_ko, saw_revive, saw_counter])

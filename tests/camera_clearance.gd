@@ -8,7 +8,7 @@ func _initialize() -> void:
 	run.call_deferred()
 
 
-func panel(z: float, size: Vector3, color: Color) -> void:
+func panel(z: float, size: Vector3, color: Color) -> StaticBody3D:
 	var body := StaticBody3D.new()
 	var shape := BoxShape3D.new()
 	shape.size = size
@@ -26,6 +26,7 @@ func panel(z: float, size: Vector3, color: Color) -> void:
 	body.add_child(art)
 	root.add_child(body)
 	body.position.z = z
+	return body
 
 
 func run() -> void:
@@ -54,5 +55,24 @@ func run() -> void:
 				push_error("Near wall did not occlude marker: %s at yaw %s" % [pixel, yaw])
 				quit(1)
 				return
+	actor.reset_at(Vector3.ZERO)
+	actor.simulate(0.016, {"yaw": 0.0})
+	var close_wall := panel(-0.38, Vector3(4, 4, 0.08), Color.GREEN)
+	await physics_frame
+	await physics_frame
+	actor._process(0.016)
+	var arms: AABB = actor._view.global_transform * actor._arm_bounds
+	if actor._view.visible and arms.position.z < -0.34:
+		push_error("First-person arms extend through a close wall")
+		quit(1)
+		return
+	close_wall.free()
+	await physics_frame
+	await physics_frame
+	actor._process(0.016)
+	if not actor._view.visible:
+		push_error("First-person arms did not return in clear space")
+		quit(1)
+		return
 	print("CAMERA CLEARANCE: thin wall occludes marker head-on and at both angles")
 	quit()

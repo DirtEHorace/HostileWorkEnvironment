@@ -6,6 +6,8 @@ signal expired(projectile: RumbleProjectile)
 
 const Catalog = preload("res://remake/weapon_catalog.gd")
 const MAX_LIFE := 25.0
+const FLIGHT_LAYER := 8
+const DEBRIS_LAYER := 64
 
 var projectile_id: int = 0
 var owner_id: int = 0
@@ -34,6 +36,12 @@ var armed: bool = true:
 	set(value):
 		armed = value
 		set_meta("armed", value)
+		# Spent pieces stay physical against the world and each other, but
+		# neither they nor the player rig request contact with each other.
+		var layer := FLIGHT_LAYER if value else DEBRIS_LAYER
+		if collision_layer != layer:
+			collision_layer = layer
+			collision_mask = 1 | 4 | FLIGHT_LAYER | DEBRIS_LAYER | (2 | 16 | 32 if value else 0)
 var impact_velocity: Vector3 = Vector3.ZERO
 
 var _model: Node3D
@@ -59,9 +67,6 @@ func _ready() -> void:
 	mass = maxf(0.001, float(descriptor["mass"]))
 	radius = bounds.size.length() * 0.5
 	_special = descriptor["special"]
-	collision_layer = 8
-	# 16 = roof helicopter; 32 = walking CRT bots, which any armed piece knocks out.
-	collision_mask = 1 | 2 | 4 | 8 | 16 | 32
 	continuous_cd = true
 	contact_monitor = true
 	max_contacts_reported = 32

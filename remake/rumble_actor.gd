@@ -71,6 +71,8 @@ var _head: Node3D
 var _arms: Array[Node3D] = []
 var _legs: Array[Node3D] = []
 var _view: Node3D
+var _arm_bounds: AABB
+var _arm_shape := BoxShape3D.new()
 var _world_carry: Node3D
 var _view_carry: Node3D
 var _nameplate: Label3D
@@ -129,6 +131,10 @@ func _ready() -> void:
 		var hand := _rounded(_view, palm, Vector3(0.102,0.082,0.14), skin)
 		hand.rotation.x = 0.22
 		_rounded(_view, palm+Vector3(-side*0.040,0.017,-0.026), Vector3(0.051,0.046,0.077), skin)
+	for arm: MeshInstance3D in _view.get_children():
+		var bounds := arm.transform * arm.get_aabb()
+		_arm_bounds = bounds if not _arm_bounds.has_volume() else _arm_bounds.merge(bounds)
+	_arm_shape.size = _arm_bounds.size
 	_view_carry = Node3D.new()
 	_view_carry.position = Vector3(0.24, -0.18, -0.84)
 	_view.add_child(_view_carry)
@@ -569,15 +575,14 @@ func _process(delta: float) -> void:
 	# Move the local replica with the final rendered eye, not last tick's pelvis.
 	var held := _rig.held_pickup
 	if is_local and is_instance_valid(held) and held.holder_id == actor_id:
+		if not simulation_enabled:
+			held.local_grip = true
+			var anchor := _camera_position - Vector3.UP * 0.33
+			var pose := held.shield_pose(global_position, aim_yaw) if bool(get_meta("shielding", false)) else held.grip_pose(anchor, aim_yaw, aim_pitch)
+			held.drive_clear_hold(pose, anchor)
 		var gesture_scale := 0.35 if _reduced_motion else 1.0
 		var offset := Vector3(0.065, 0.035, 0.14) * _charge_pose + Vector3(-0.04, -0.025, -0.24) * fire
-		held.pose_art(Basis.from_euler(Vector3(aim_pitch, aim_yaw, 0.0), EULER_ORDER_YXZ) * offset * gesture_scale)
-	if is_local and not simulation_enabled and is_instance_valid(held) and held.holder_id == actor_id:
-		held.local_grip = true
-		if bool(get_meta("shielding", false)):
-			held.drive_hold(held.shield_pose(global_position, aim_yaw))
-		else:
-			held.drive_hold(held.grip_pose(_camera_position - Vector3.UP * 0.33, aim_yaw, aim_pitch))
+		held.pose_clear_art(Basis.from_euler(Vector3(aim_pitch, aim_yaw, 0.0), EULER_ORDER_YXZ) * offset * gesture_scale)
 	# Feedback never modifies authoritative aim, and settles to the exact aim pose.
 	camera.rotation = Vector3(aim_pitch, aim_yaw, sin(_impact * 15.0) * _impact * 0.025 * motion)
 	camera.fov = lerpf(camera.fov, clampf(_base_fov + maxf(speed - WALK_SPEED, 0.0) * 1.1 * motion, 60.0, 120.0), 1.0 - exp(-delta * 8.0))
@@ -602,6 +607,20 @@ func _process(delta: float) -> void:
 	var distance_factor := maxf(0.95, tan(deg_to_rad(39.0)) / tan(deg_to_rad(camera.fov * 0.5)))
 	distance_factor *= maxf(1.0, 1.25 / maxf(aspect, 0.1))
 	_view.position.z -= 0.84 * (distance_factor - 1.0)
+	if _view.visible:
+		_guard_view_arms()
+
+
+func _guard_view_arms() -> void:
+	var center := _view.global_transform * _arm_bounds.get_center()
+	var local_center := camera.to_local(center)
+	var tucked := camera.to_global(Vector3(local_center.x, local_center.y, -0.24))
+	var travel := center - tucked
+	var fraction := RumblePickup.clear_visual_travel(get_world_3d().direct_space_state, _arm_shape,
+		Transform3D(_view.global_basis, tucked), travel, _rig.movement_exclusions())
+	_view.visible = fraction >= 0.0
+	if _view.visible:
+		_view.global_position -= travel * (1.0 - fraction)
 
 
 func _update_visibility() -> void:

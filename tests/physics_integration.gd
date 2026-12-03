@@ -168,17 +168,20 @@ func hold_and_fire(actor: Node) -> void:
 	game.perform_action(1, "pickup", {"id": prop.pickup_id})
 	if not check(game.held_bodies.get(1, -1) == prop.pickup_id, "same body can be reacquired"):
 		return
-	# A displaced grip must recover across an obstacle without an automatic drop.
+	# A displaced grip must stay on the near side or tuck away without an automatic drop.
 	prop.reset_home(Transform3D(Basis.IDENTITY, Vector3(0, 50.3, -7)), ids)
 	prop.begin_hold(1, actor.collision_rids())
 	var wall := box(Vector3(0, 52, -1.3), Vector3(8, 4, 0.15))
 	await wait_real(1.2)
 	game._drive_holds()
-	check(game.held_bodies.get(1, -1) == prop.pickup_id and prop.global_transform.is_equal_approx(game._hold_pose(actor, prop)), "wall cannot dislodge a held item")
-	game.perform_action(1, "drop")
-	check(prop.holder_id == 1 and prop.collision_layer == 0, "a drop blocked by a wall leaves furniture safely held")
+	check(game.held_bodies.get(1, -1) == prop.pickup_id, "wall cannot dislodge a held item")
+	var held_bounds: AABB = prop.global_transform * prop._carry_bounds()
+	check(prop.carry_blocked or held_bounds.position.z >= -1.225 - 0.005, "the whole visible item stays on the player's side of the wall")
+	if prop.carry_blocked:
+		check(not prop.visible, "a blocked grip never exposes a prop on the far side of the wall")
 	wall.free()
 	await wait_real(0.5)
+	check(not prop.carry_blocked and prop.visible, "the grip returns when clear space opens")
 	for index in ids.size():
 		var deadline := Time.get_ticks_msec() + 2500
 		while game._now() < float(game.attack_ready.get(1, 0.0)) and Time.get_ticks_msec() < deadline:

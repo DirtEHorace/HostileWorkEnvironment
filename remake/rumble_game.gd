@@ -100,6 +100,7 @@ var snapshot_clock := 0.0
 var input_clock := 0.0
 var input_tick := 0
 var last_sent_input: Dictionary = {}
+var local_pose_frame := -1
 var local_yaw := 0.0
 var local_pitch := 0.0
 var local_charge := -1.0
@@ -296,6 +297,7 @@ func leave_session(message: String = "") -> void:
 	input_clock = 0.0
 	input_tick = 0
 	last_sent_input.clear()
+	local_pose_frame = -1
 	local_radar_pings.clear()
 	local_radar_until = 0.0
 	local_throw_ready = 0.0
@@ -1050,6 +1052,9 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 			var prop: RumblePickup = pickups.get(held_bodies[id])
 			if not prop or prop.holder_id != id or prop.remaining_parts.is_empty():
 				return
+			if prop.carry_blocked:
+				_action_notice(id, "Move away from the obstacle to throw this.")
+				return
 			var component_id := prop.remaining_parts[0]
 			var spec := Catalog.component(actor.weapon_kind, component_id)
 			var charge := 0.0 if prop.kind == "helicopter_key" or component_id == "memo" else clampf(elapsed / Catalog.FULL_CHARGE_SECONDS, 0.0, 1.0)
@@ -1507,7 +1512,7 @@ func _clear_release(actor: RumbleActor, prop: RumblePickup, pose: Transform3D) -
 
 func _can_drop_held(actor: RumbleActor) -> bool:
 	var prop: RumblePickup = pickups.get(int(held_bodies.get(actor.actor_id, -1)))
-	if not prop or _clear_release(actor, prop, prop.global_transform):
+	if not prop or (not prop.carry_blocked and _clear_release(actor, prop, prop.global_transform)):
 		return true
 	_action_notice(actor.actor_id, "There is no room to drop this here.")
 	return false
@@ -1520,7 +1525,7 @@ func _release_hold(id: int, check_clearance: bool = true) -> void:
 	var actor: RumbleActor = actors.get(id)
 	held_bodies.erase(id)
 	if prop:
-		if check_clearance and multiplayer.is_server() and actor and prop.available and not prop.remaining_parts.is_empty() and not _clear_release(actor, prop, prop.global_transform):
+		if check_clearance and multiplayer.is_server() and actor and prop.available and not prop.remaining_parts.is_empty() and (prop.carry_blocked or not _clear_release(actor, prop, prop.global_transform)):
 			_release_blocked_prop(actor, prop)
 		prop.end_hold()
 		if prop.dynamic_drop:
@@ -1561,7 +1566,7 @@ func _drive_holds() -> void:
 		if not actor or not prop or actor.health <= 0.0 or not prop.available or prop.remaining_parts.is_empty():
 			_release_hold(id)
 			continue
-		prop.drive_hold(_hold_pose(actor, prop))
+		prop.drive_clear_hold(_hold_pose(actor, prop), actor.position + Vector3.UP * 1.2)
 		prop.set_component_highlight(prop.remaining_parts[0], charge_starts.has(id))
 		if actor.remaining_parts != prop.remaining_parts:
 			actor.set_weapon(prop.kind, prop.remaining_parts)
@@ -2396,7 +2401,7 @@ func _update_local_ui(delta: float) -> void:
 	var roof_action := roof.interaction(actor) if _input_active() and actor.health > 0.0 else ""
 	if _input_active() and actor.health > 0.0 and roof_action.is_empty() and actor.weapon_kind != "helicopter_key":
 		var from := actor.camera.global_position
-		var query := PhysicsRayQueryParameters3D.create(from, from + actor.get_aim_direction() * 3.4, 1 | 4 | 8)
+		var query := PhysicsRayQueryParameters3D.create(from, from + actor.get_aim_direction() * 3.4, 1 | 4 | Shot.FLIGHT_LAYER | Shot.DEBRIS_LAYER)
 		query.exclude = actor.collision_rids()
 		var held: RumblePickup = pickups.get(int(held_bodies.get(actor.actor_id, -1)))
 		if held:
@@ -2596,6 +2601,13 @@ func _send_snapshot() -> void:
 	var supplies: Array = state.supplies
 	state.supplies = []
 	var recipients := _connected_recipients()
+	# A missing furniture or projectile fragment must not stall the local
+	# player's pose and input acknowledgements. Old clients ignore this dictionary.
+	for data: Dictionary in state.actors:
+		var id := int(data.id)
+		if id in recipients and data.hp > 0.0 and data.seat <= 0.0 and data.grip == 0 and data.grabbed == 0 and id != state.roof.pilot and id != state.segway[0] and phase != "results":
+			var local_pose := {"rig": data.rig, "movement": data.movement, "sim_time": state.sim_time, "warp": data.roof_warp}
+			supply_batch.rpc_id(id, round_number, snapshot_serial, var_to_bytes(local_pose).compress(FileAccess.COMPRESSION_DEFLATE))
 	for offset in range(0, supplies.size(), 8):
 		_send_supply_batch(supplies.slice(offset, offset + 8), recipients)
 	var encoded := var_to_bytes(state)
@@ -2636,6 +2648,23 @@ func supply_batch(round_id: int, frame: int, packet: PackedByteArray) -> void:
 	var items: Variant = bytes_to_var(decoded) if not decoded.is_empty() else null
 	if items is Array:
 		_apply_supplies(items, frame, false)
+	elif items is Dictionary:
+		_apply_local_pose(frame, items)
+
+
+func _apply_local_pose(frame: int, data: Dictionary) -> void:
+	if frame <= maxi(last_snapshot, local_pose_frame) or phase == "results" or not data.has("rig"):
+		return
+	var actor: RumbleActor = actors.get(multiplayer.get_unique_id())
+	if not actor or actor.health <= 0.0 or actor.riding or actor.piloting or actor.grapple_holder != 0 or actor.grapple_target != 0 or actor.seated_until > _now():
+		return
+	if int(data.warp) != int(actor.get_meta("roof_warp", 0)):
+		return
+	var rig := Actor.ActiveRagdoll.unpack_pose(data.rig)
+	if rig.is_empty():
+		return
+	local_pose_frame = frame
+	actor.apply_physics(rig, false, float(data.sim_time), data.movement)
 
 
 @rpc("authority", "call_remote", "unreliable", 3)
@@ -2670,6 +2699,7 @@ func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
 	if new_round:
 		local_radar_pings.clear()
 		local_radar_until = 0.0
+		local_pose_frame = -1
 	var previous_phase := phase
 	round_number = state.round
 	phase = state.phase
@@ -2735,8 +2765,10 @@ func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
 			actor.set_meta("charge_progress", float(data.get("charge", 0.0)))
 		loadouts[id] = LoadoutRules.sanitize(data.get("alts", []))
 		actor.seated_until = _now() + float(data.get("seat", 0.0))
-		var rig: Array = Actor.ActiveRagdoll.unpack_pose(data.rig) if data.rig is PackedByteArray else data.rig
-		actor.apply_physics(rig, force_snap or fresh or new_round or revived or warped, float(state.get("sim_time", float(state.frame) * 0.05)), data.get("movement", {}))
+		var snap := force_snap or fresh or new_round or revived or warped
+		if snap or not actor.is_local or int(state.frame) > local_pose_frame:
+			var rig: Array = Actor.ActiveRagdoll.unpack_pose(data.rig) if data.rig is PackedByteArray else data.rig
+			actor.apply_physics(rig, snap, float(state.get("sim_time", float(state.frame) * 0.05)), data.get("movement", {}))
 	for id: int in actors.keys():
 		if id not in present:
 			_remove_actor(id)

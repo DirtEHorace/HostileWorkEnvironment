@@ -72,6 +72,12 @@ func build(actor: Node3D, authoritative: bool) -> void:
 			var limb := CapsuleShape3D.new()
 			limb.radius = minf(sizes[i].x, sizes[i].z) * 0.5
 			limb.height = sizes[i].y
+			if i in [3, 5]:
+				limb.radius = 0.105
+				limb.height = 0.29
+			elif i in [4, 6]:
+				limb.radius = 0.09
+				collider.position.y = -0.04
 			collider.shape = limb
 		else:
 			var shape := BoxShape3D.new()
@@ -277,7 +283,7 @@ func step(delta: float, wish: Vector3, yaw: float, jump: bool, motors: bool, bra
 	# Forward support anticipates steps, but cannot teleport over walls or gaps.
 	for offset: Vector3 in [Vector3.ZERO, wish.normalized() * 0.42]:
 		var start := pelvis.global_position + offset + Vector3.UP * 0.25
-		var query := PhysicsRayQueryParameters3D.create(start, start + Vector3.DOWN * 1.55, 1 | 4 | 8, excluded)
+		var query := PhysicsRayQueryParameters3D.create(start, start + Vector3.DOWN * 1.55, 1 | 4, excluded)
 		var hit := space.intersect_ray(query)
 		if not hit.is_empty() and Vector3(hit.normal).y > WALKABLE_NORMAL_Y:
 			if offset != Vector3.ZERO and float(hit.position.y) > pelvis.global_position.y - PELVIS_HEIGHT + STEP_CLEARANCE + 0.04:

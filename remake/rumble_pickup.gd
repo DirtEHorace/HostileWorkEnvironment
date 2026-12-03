@@ -2,6 +2,7 @@ class_name RumblePickup
 extends RigidBody3D
 
 const Catalog = preload("res://remake/weapon_catalog.gd")
+const CARRY_SOLIDS := 1 | 4 | RumbleProjectile.DEBRIS_LAYER
 signal wind_hit(victim: Node, owner_id: int, speed: float, motion: Vector3, point: Vector3)
 
 var wind_owner := 0
@@ -29,6 +30,10 @@ var support_id: int = -1
 var planted: bool = false
 ## Who planted it; their stuff outside is cleared when they go back to the break room.
 var planted_by: int = 0
+var carry_blocked := false:
+	set(value):
+		carry_blocked = value
+		visible = available and not remaining_parts.is_empty() and not value
 var home_position := Vector3.ZERO
 var holder_id: int = 0:
 	set(value):
@@ -37,6 +42,9 @@ var holder_id: int = 0:
 				pose_art(Vector3.ZERO)
 			holder_id = value
 			local_grip = false
+			carry_blocked = false
+			physics_interpolation_mode = PHYSICS_INTERPOLATION_MODE_OFF if value != 0 else PHYSICS_INTERPOLATION_MODE_INHERIT
+			reset_physics_interpolation()
 			if is_node_ready():
 				_update_collision_filters()
 				_apply_highlight()
@@ -61,7 +69,6 @@ var local_grip := false:
 	set(value):
 		if local_grip != value:
 			local_grip = value
-			physics_interpolation_mode = PHYSICS_INTERPOLATION_MODE_OFF if value else PHYSICS_INTERPOLATION_MODE_INHERIT
 			reset_physics_interpolation()
 var _replica_settled := false
 var _highlighted := false
@@ -69,6 +76,7 @@ var _selection_material: StandardMaterial3D
 var _highlighted_component := ""
 var _component_charging := false
 var _component_material: StandardMaterial3D
+var _carry_shape := BoxShape3D.new()
 
 
 func _init() -> void:
@@ -227,7 +235,7 @@ func set_available(value: bool) -> void:
 
 func _apply_availability() -> void:
 	var usable := available and not remaining_parts.is_empty()
-	visible = usable
+	visible = usable and not carry_blocked
 	freeze = not usable or not simulation_enabled or holder_id != 0 or planted
 	if freeze:
 		clear_wind()
@@ -342,9 +350,65 @@ func drive_hold(target: Transform3D) -> void:
 	global_transform = target
 
 
+static func clear_visual_travel(space: PhysicsDirectSpaceState3D, shape: Shape3D, start: Transform3D, motion: Vector3, excluded: Array[RID]) -> float:
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = shape
+	query.transform = start
+	query.collision_mask = CARRY_SOLIDS
+	query.exclude = excluded
+	if not space.intersect_shape(query, 1).is_empty():
+		return -1.0
+	if motion.is_zero_approx():
+		return 1.0
+	query.motion = motion
+	return space.cast_motion(query)[0]
+
+
+func drive_clear_hold(target: Transform3D, anchor: Vector3) -> void:
+	var bounds := _carry_bounds()
+	var half_height := 0.5 * (target.basis.inverse() * Vector3.UP).abs().dot(_carry_shape.size)
+	var minimum_y := anchor.y - 1.2 + half_height + 0.025
+	anchor.y = maxf(anchor.y, minimum_y)
+	var target_center_y := (target * bounds.get_center()).y
+	target.origin.y += maxf(0.0, minimum_y - target_center_y)
+	var center := target * bounds.get_center()
+	var motion := center - anchor
+	var fraction := clear_visual_travel(get_world_3d().direct_space_state, _carry_shape,
+		Transform3D(target.basis, anchor), motion, collision_rids())
+	# If even the tucked grip would put the prop next to the eye, leave it
+	# carried but hidden until there's room to present it again.
+	var direction := motion.normalized()
+	var depth := 0.5 * (target.basis.inverse() * direction).abs().dot(_carry_shape.size)
+	carry_blocked = fraction < 0.0 or (fraction < 1.0 and fraction * motion.length() < depth + 0.16)
+	if not carry_blocked:
+		target.origin -= motion * (1.0 - fraction)
+		drive_hold(target)
+
+
+func pose_clear_art(offset: Vector3) -> void:
+	if carry_blocked or offset.is_zero_approx():
+		pose_art(Vector3.ZERO)
+		return
+	var bounds := _carry_bounds()
+	var start := Transform3D(global_basis, global_transform * bounds.get_center())
+	var fraction := clear_visual_travel(get_world_3d().direct_space_state, _carry_shape, start, offset, collision_rids())
+	pose_art(offset * maxf(0.0, fraction))
+
+
+func _carry_bounds() -> AABB:
+	var bounds := Catalog.assembly_bounds(kind, remaining_parts)
+	for id: String in _bodies:
+		var relative: Transform3D = global_transform.affine_inverse() * _bodies[id].global_transform
+		bounds = bounds.merge(relative * Catalog.component(kind, id).bounds)
+	var size := bounds.size + Vector3.ONE * 0.024
+	if not _carry_shape.size.is_equal_approx(size):
+		_carry_shape.size = size
+	return bounds
+
+
 func release_is_clear(pose: Transform3D) -> bool:
 	var query := PhysicsShapeQueryParameters3D.new()
-	query.collision_mask = 1 | 2 | 4 | 8
+	query.collision_mask = CARRY_SOLIDS | 2 | RumbleProjectile.FLIGHT_LAYER
 	query.exclude = collision_rids()
 	var change := pose * global_transform.affine_inverse()
 	var space := get_world_3d().direct_space_state
@@ -385,6 +449,8 @@ func reset_home(pose: Transform3D, full_parts: PackedStringArray) -> void:
 
 func capture_physics() -> Dictionary:
 	var state := {"t": global_transform, "v": linear_velocity, "w": angular_velocity, "sleep": sleeping}
+	if carry_blocked:
+		state["carry_blocked"] = true
 	var joints := {}
 	for id in _bodies:
 		var body: RigidBody3D = _bodies[id]
@@ -404,6 +470,9 @@ func _write_state(body: RigidBody3D, state: Dictionary) -> void:
 func apply_physics(state: Dictionary, snap: bool = false) -> void:
 	if simulation_enabled:
 		return
+	if not local_grip:
+		snap = snap or (carry_blocked and not bool(state.get("carry_blocked", false)))
+		carry_blocked = bool(state.get("carry_blocked", false))
 	_target = state
 	_replica_settled = false
 	if snap:
@@ -509,6 +578,10 @@ func _physics_process(delta: float) -> void:
 		body.linear_velocity = state.get("v", Vector3.ZERO)
 		body.angular_velocity = state.get("w", Vector3.ZERO)
 		body.sleeping = state.get("sleep", false)
+	if holder_id != 0 and not carry_blocked:
+		var bounds := _carry_bounds()
+		var center := Transform3D(global_basis, global_transform * bounds.get_center())
+		visible = available and clear_visual_travel(get_world_3d().direct_space_state, _carry_shape, center, Vector3.ZERO, collision_rids()) >= 0.0
 
 
 func component_world_transform(id: String) -> Transform3D:
