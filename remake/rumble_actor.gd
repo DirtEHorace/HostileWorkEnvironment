@@ -73,6 +73,7 @@ var _legs: Array[Node3D] = []
 var _view: Node3D
 var _arm_bounds: AABB
 var _arm_shape := BoxShape3D.new()
+var _rifle_bounds: AABB
 var _world_carry: Node3D
 var _view_carry: Node3D
 var _rifle_art: Node3D
@@ -187,7 +188,9 @@ func _advance_view(wish: Vector3, delta: float, jump_started: bool) -> void:
 	var destination := _view_origin + (_view_position + _view_velocity * delta - _view_origin).limit_length(MAX_VIEW_LEAD)
 	var motion := destination - _view_position
 	if not motion.is_zero_approx():
-		var slide := _rig.slide_motion(_view_position, motion, _rig.movement_exclusions())
+		var offset := _view_position - _rig.bodies[0].global_position - _view_lead
+		offset.y = 0.0
+		var slide := _rig.slide_motion(_view_position, motion, _rig.movement_exclusions(), aim_yaw, aim_pitch, offset)
 		_view_position += slide
 		if not slide.is_equal_approx(motion):
 			_view_velocity = slide / delta
@@ -258,7 +261,7 @@ func _physics_process(delta: float) -> void:
 		var wish := _wish_velocity(_motor_input)
 		var brace := bool(_motor_input.get("slide", false))
 		var jump: bool = grapple_holder == 0 and grapple_target == 0 and _motor_input.get("jump", false)
-		_rig.step(delta, wish, aim_yaw, jump and not _jump_held and not riding, not piloting and motor_enabled and health > 0.0 and dead_until <= Time.get_ticks_msec() * 0.001, brace and not riding, riding)
+		_rig.step(delta, wish, aim_yaw, jump and not _jump_held and not riding, not piloting and motor_enabled and health > 0.0 and dead_until <= Time.get_ticks_msec() * 0.001, brace and not riding, riding, aim_pitch)
 		last_input_tick = int(_motor_input.get("input_tick", last_input_tick))
 		_jump_held = jump
 	else:
@@ -378,12 +381,16 @@ func set_rifle_active(active: bool) -> void:
 	if active == _rifle_active:
 		return
 	_rifle_active = active
+	_rig.rifle_active = active
 	if active and not is_instance_valid(_rifle_art):
 		_rifle_art = preload("res://remake/m16_art.gd").new()
 		if is_local:
 			_view.add_child(_rifle_art)
 			_rifle_art.position = Vector3(0.23, -0.28, -0.67)
 			_rifle_art.rotation.y = 0.14
+			for piece: MeshInstance3D in _rifle_art.get_children():
+				var bounds := _rifle_art.transform * piece.transform * piece.get_aabb()
+				_rifle_bounds = bounds if not _rifle_bounds.has_volume() else _rifle_bounds.merge(bounds)
 		else:
 			_world_carry.get_parent().add_child(_rifle_art)
 			_rifle_art.transform = _world_carry.transform
@@ -604,6 +611,7 @@ func _process(delta: float) -> void:
 	# Feedback never modifies authoritative aim, and settles to the exact aim pose.
 	camera.rotation = Vector3(aim_pitch, aim_yaw, sin(_impact * 15.0) * _impact * 0.025 * motion)
 	camera.fov = lerpf(camera.fov, clampf(_base_fov + maxf(speed - WALK_SPEED, 0.0) * 1.1 * motion, 60.0, 120.0), 1.0 - exp(-delta * 8.0))
+	_view.scale = Vector3.ONE
 	_view.position = Vector3(wave * 0.012, absf(cos(_phase)) * stride * 0.012, _impact * 0.045) * motion
 	_view.rotation = Vector3(0.0, 0.0, wave * 0.015 * motion)
 	# Keep readable held poses with reduced motion, without shake or camera aim changes.
@@ -630,15 +638,31 @@ func _process(delta: float) -> void:
 
 
 func _guard_view_arms() -> void:
-	var center := _view.global_transform * _arm_bounds.get_center()
+	var bounds := _arm_bounds.merge(_rifle_bounds) if _rifle_active and _rifle_bounds.has_volume() else _arm_bounds
+	if not _arm_shape.size.is_equal_approx(bounds.size):
+		_arm_shape.size = bounds.size
+	var center := _view.global_transform * bounds.get_center()
 	var local_center := camera.to_local(center)
 	var tucked := camera.to_global(Vector3(local_center.x, local_center.y, -0.24))
 	var travel := center - tucked
-	var fraction := RumblePickup.clear_visual_travel(get_world_3d().direct_space_state, _arm_shape,
-		Transform3D(_view.global_basis, tucked), travel, _rig.movement_exclusions())
-	_view.visible = fraction >= 0.0
-	if _view.visible:
+	var space := get_world_3d().direct_space_state
+	var excluded := _rig.movement_exclusions()
+	var fraction := RumblePickup.clear_visual_travel(space, _arm_shape,
+		Transform3D(_view.global_basis, tucked), travel, excluded)
+	if fraction >= 0.0:
 		_view.global_position -= travel * (1.0 - fraction)
+		return
+	for depth: float in [-0.14, -0.04, 0.06]:
+		var closer := camera.to_global(Vector3(local_center.x, local_center.y, depth))
+		var pose := Transform3D(_view.global_basis, closer)
+		if RumblePickup.clear_visual_travel(space, _arm_shape, pose, Vector3.ZERO, excluded) >= 0.0:
+			_view.global_position += closer - center
+			return
+	# A quick turn in an already jammed space can block every full-size pose.
+	# Keep the hands within the eye's clear volume until the player backs out.
+	_view.scale = Vector3.ONE * (0.072 / bounds.size.length())
+	var close := camera.to_global(Vector3(0.0, -0.018, -0.079))
+	_view.global_position += close - _view.global_transform * bounds.get_center()
 
 
 func _update_visibility() -> void:

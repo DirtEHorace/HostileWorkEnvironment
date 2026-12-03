@@ -37,10 +37,7 @@ var support_id: int = -1
 var planted: bool = false
 ## Who planted it; their stuff outside is cleared when they go back to the break room.
 var planted_by: int = 0
-var carry_blocked := false:
-	set(value):
-		carry_blocked = value
-		visible = available and not remaining_parts.is_empty() and not value
+var carry_blocked := false
 var home_position := Vector3.ZERO
 var holder_id: int = 0:
 	set(value):
@@ -242,7 +239,7 @@ func set_available(value: bool) -> void:
 
 func _apply_availability() -> void:
 	var usable := available and not remaining_parts.is_empty()
-	visible = usable and not carry_blocked
+	visible = usable
 	freeze = not usable or not simulation_enabled or holder_id != 0 or planted
 	if freeze:
 		clear_wind()
@@ -384,8 +381,8 @@ func drive_clear_hold(target: Transform3D, anchor: Vector3) -> void:
 	var motion := center - anchor
 	var fraction := clear_visual_travel(get_world_3d().direct_space_state, _carry_shape,
 		Transform3D(target.basis, anchor), motion, collision_rids())
-	# If even the tucked grip would put the prop next to the eye, leave it
-	# carried but hidden until there's room to present it again.
+	# Keep the last safe pose if the player turns toward a surface while
+	# already touching it. The carried object's boundary still stops walking.
 	var direction := motion.normalized()
 	var depth := 0.5 * (target.basis.inverse() * direction).abs().dot(_carry_shape.size)
 	carry_blocked = fraction < 0.0 or (fraction < 1.0 and fraction * motion.length() < depth + 0.16)
@@ -394,13 +391,17 @@ func drive_clear_hold(target: Transform3D, anchor: Vector3) -> void:
 		drive_hold(target)
 
 
+func carry_boundary(offset := Vector3.ZERO) -> Dictionary:
+	var bounds := _carry_bounds()
+	return {"shape": _carry_shape, "pose": Transform3D(global_basis, global_transform * bounds.get_center() + offset)}
+
+
 func pose_clear_art(offset: Vector3) -> void:
 	if carry_blocked or offset.is_zero_approx():
 		pose_art(Vector3.ZERO)
 		return
-	var bounds := _carry_bounds()
-	var start := Transform3D(global_basis, global_transform * bounds.get_center())
-	var fraction := clear_visual_travel(get_world_3d().direct_space_state, _carry_shape, start, offset, collision_rids())
+	var boundary := carry_boundary()
+	var fraction := clear_visual_travel(get_world_3d().direct_space_state, boundary.shape, boundary.pose, offset, collision_rids())
 	pose_art(offset * maxf(0.0, fraction))
 
 
@@ -578,7 +579,13 @@ func _physics_process(delta: float) -> void:
 		return
 	var weight := 1.0 - exp(-18.0 * delta)
 	_replica_settled = global_transform.is_equal_approx(_target.t)
-	global_transform = global_transform.interpolate_with(_target.get("t", global_transform), weight)
+	var pose := global_transform.interpolate_with(_target.get("t", global_transform), weight)
+	if holder_id != 0:
+		var bounds := _carry_bounds()
+		var center := Transform3D(pose.basis, pose * bounds.get_center())
+		if clear_visual_travel(get_world_3d().direct_space_state, _carry_shape, center, Vector3.ZERO, collision_rids()) < 0.0:
+			return
+	global_transform = pose
 	linear_velocity = _target.get("v", Vector3.ZERO)
 	angular_velocity = _target.get("w", Vector3.ZERO)
 	sleeping = _target.get("sleep", false)
@@ -590,10 +597,6 @@ func _physics_process(delta: float) -> void:
 		body.linear_velocity = state.get("v", Vector3.ZERO)
 		body.angular_velocity = state.get("w", Vector3.ZERO)
 		body.sleeping = state.get("sleep", false)
-	if holder_id != 0 and not carry_blocked:
-		var bounds := _carry_bounds()
-		var center := Transform3D(global_basis, global_transform * bounds.get_center())
-		visible = available and clear_visual_travel(get_world_3d().direct_space_state, _carry_shape, center, Vector3.ZERO, collision_rids()) >= 0.0
 
 
 func component_world_transform(id: String) -> Transform3D:

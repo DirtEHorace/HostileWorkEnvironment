@@ -140,6 +140,11 @@ func run() -> void:
 	check(escape.x < -0.14, "an overlapping collider still permits motion away from its surface")
 	var deeper := actor._rig.slide_motion(overlap, Vector3.RIGHT * 0.15, actor.collision_rids())
 	check(deeper.x < 0.005, "an overlap cannot be used to push farther into the wall")
+	actor.reset_at(Vector3(0, 0, -55))
+	await frames(45, {"move": Vector2.UP, "sprint": true})
+	check(actor.position.z > -56.3 and absf(actor.velocity.z) < 0.25, "hands stop a forward sprint before the core reaches the wall")
+	await frames(20, {"move": Vector2.RIGHT})
+	check(actor.position.x > 0.9, "hands against the wall still let the player slide sideways")
 	actor.reset_at(Vector3(0, 0, -70))
 	var debris: Array[RumbleProjectile] = []
 	for i in 8:

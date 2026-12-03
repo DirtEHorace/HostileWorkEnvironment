@@ -62,8 +62,8 @@ func run() -> void:
 	await physics_frame
 	actor._process(0.016)
 	var arms: AABB = actor._view.global_transform * actor._arm_bounds
-	if actor._view.visible and arms.position.z < -0.34:
-		push_error("First-person arms extend through a close wall")
+	if not actor._view.visible or arms.position.z < -0.34:
+		push_error("First-person arms disappear or extend through a close wall")
 		quit(1)
 		return
 	close_wall.free()

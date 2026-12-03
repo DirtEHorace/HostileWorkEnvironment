@@ -31,11 +31,16 @@ var gust_time := 0.0
 var gust_motion := Vector3.ZERO
 var scattered := false
 var _movement_shape := CapsuleShape3D.new()
+var _arm_clearance := BoxShape3D.new()
+var _rifle_clearance := BoxShape3D.new()
+var rifle_active := false
 
 
 func build(actor: Node3D, authoritative: bool) -> void:
 	_movement_shape.radius = 0.34
 	_movement_shape.height = 1.68 - STEP_CLEARANCE
+	_arm_clearance.size = Vector3(0.76, 0.42, 0.50)
+	_rifle_clearance.size = Vector3(0.25, 0.38, 0.98)
 	var positions := [Vector3(0, 0.80, 0), Vector3(0, 1.12, 0), Vector3(0, 1.48, 0),
 		Vector3(-0.35, 1.10, 0), Vector3(-0.35, 0.84, 0),
 		Vector3(0.35, 1.10, 0), Vector3(0.35, 0.84, 0),
@@ -227,7 +232,7 @@ static func ground_velocity(horizontal: Vector3, wish: Vector3, delta: float) ->
 	return horizontal.move_toward(wish, traction * delta)
 
 
-func slide_motion(pelvis_position: Vector3, motion: Vector3, excluded: Array[RID]) -> Vector3:
+func slide_motion(pelvis_position: Vector3, motion: Vector3, excluded: Array[RID], yaw := 0.0, pitch := 0.0, carry_offset := Vector3.ZERO) -> Vector3:
 	if motion.is_zero_approx():
 		return motion
 	var space := get_world_3d().direct_space_state
@@ -239,8 +244,44 @@ func slide_motion(pelvis_position: Vector3, motion: Vector3, excluded: Array[RID
 	query.collision_mask = 1 | 4
 	query.exclude = excluded
 	query.margin = 0.004
+	var core := query.transform
+	var moved := _slide_shape(space, query, motion)
+	if moved.is_zero_approx():
+		return moved
+	var aim := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch)
+	var shoulder := pelvis_position + Vector3.UP * 0.61
+	var held_boundary: Dictionary = {}
+	if is_instance_valid(held_pickup) and held_pickup.holder_id != 0:
+		held_boundary = held_pickup.carry_boundary(carry_offset)
+	var boundaries := [
+		[_arm_clearance, Transform3D(aim, shoulder + aim * Vector3(0.0, -0.23, -0.48))]
+	]
+	if rifle_active:
+		boundaries.append([_rifle_clearance, Transform3D(aim, shoulder + aim * Vector3(0.16, -0.16, -0.82))])
+	if not held_boundary.is_empty():
+		boundaries.append([held_boundary.shape, held_boundary.pose])
+	for boundary: Array in boundaries:
+		query.shape = boundary[0]
+		query.transform = boundary[1]
+		moved = _slide_shape(space, query, moved, false)
+	# A later contact can redirect motion. Check that the redirected step
+	# still clears the core and everything farther forward.
+	if not moved.is_zero_approx() and not moved.is_equal_approx(motion):
+		boundaries.append([_movement_shape, core])
+		for boundary: Array in boundaries:
+			query.shape = boundary[0]
+			query.transform = boundary[1]
+			query.motion = moved
+			moved *= space.cast_motion(query)[0]
+			if moved.is_zero_approx():
+				break
+	return moved
+
+
+func _slide_shape(space: PhysicsDirectSpaceState3D, query: PhysicsShapeQueryParameters3D, motion: Vector3, keep_walkable := true) -> Vector3:
 	var moved := Vector3.ZERO
-	var remaining := _slide_off_surface(motion, space.get_rest_info(query))
+	query.motion = Vector3.ZERO
+	var remaining := _slide_off_surface(motion, space.get_rest_info(query), keep_walkable)
 	# One additional pass lets a glancing step clear a wall without sliding
 	# into the other wall of a corner.
 	for _pass in 2:
@@ -259,13 +300,13 @@ func slide_motion(pelvis_position: Vector3, motion: Vector3, excluded: Array[RID
 		if hit.is_empty():
 			break
 		query.transform.origin = start + clear
-		remaining = _slide_off_surface(remaining - clear, hit)
+		remaining = _slide_off_surface(remaining - clear, hit, keep_walkable)
 	return moved
 
 
-func _slide_off_surface(motion: Vector3, hit: Dictionary) -> Vector3:
+func _slide_off_surface(motion: Vector3, hit: Dictionary, keep_walkable: bool) -> Vector3:
 	var normal: Vector3 = hit.get("normal", Vector3.ZERO)
-	if absf(normal.y) >= WALKABLE_NORMAL_Y:
+	if keep_walkable and absf(normal.y) >= WALKABLE_NORMAL_Y:
 		return motion
 	normal.y = 0.0
 	normal = normal.normalized()
@@ -273,7 +314,7 @@ func _slide_off_surface(motion: Vector3, hit: Dictionary) -> Vector3:
 	return motion - normal * minf(0.0, motion.dot(normal))
 
 
-func step(delta: float, wish: Vector3, yaw: float, jump: bool, motors: bool, brace: bool = false, riding: bool = false) -> void:
+func step(delta: float, wish: Vector3, yaw: float, jump: bool, motors: bool, brace: bool = false, riding: bool = false, aim_pitch := 0.0) -> void:
 	stagger = maxf(0.0, stagger - delta)
 	jump_lock = maxf(0.0, jump_lock - delta)
 	var pelvis := bodies[0]
@@ -310,7 +351,7 @@ func step(delta: float, wish: Vector3, yaw: float, jump: bool, motors: bool, bra
 	var acceleration := ((wish - horizontal) * (7.0 if grounded else 1.8)).limit_length(32.0) * strength
 	if not riding and stagger <= 0.0:
 		var velocity := ground_velocity(horizontal, wish, delta) if grounded else horizontal + acceleration * delta
-		var motion := slide_motion(pelvis.global_position, velocity * delta, excluded)
+		var motion := slide_motion(pelvis.global_position, velocity * delta, excluded, yaw, aim_pitch)
 		acceleration = (motion / delta - horizontal) / delta
 	var speed := horizontal.length()
 	var lift := support * strength

@@ -168,20 +168,23 @@ func hold_and_fire(actor: Node) -> void:
 	game.perform_action(1, "pickup", {"id": prop.pickup_id})
 	if not check(game.held_bodies.get(1, -1) == prop.pickup_id, "same body can be reacquired"):
 		return
-	# A displaced grip must stay on the near side or tuck away without an automatic drop.
-	prop.reset_home(Transform3D(Basis.IDENTITY, Vector3(0, 50.3, -7)), ids)
-	prop.begin_hold(1, actor.collision_rids())
-	var wall := box(Vector3(0, 52, -1.3), Vector3(8, 4, 0.15))
-	await wait_real(1.2)
+	# Walk up to a wall with the chair still extended in front.
+	var wall := box(Vector3(0, 52, -3.0), Vector3(8, 4, 0.15))
+	game.set_physics_process(false)
+	for i in 55:
+		actor.simulate(1.0 / 60.0, {"move": Vector2.UP})
+		game._drive_holds()
+		await physics_frame
+	actor.simulate(1.0 / 60.0, {})
+	game.set_physics_process(true)
 	game._drive_holds()
 	check(game.held_bodies.get(1, -1) == prop.pickup_id, "wall cannot dislodge a held item")
 	var held_bounds: AABB = prop.global_transform * prop._carry_bounds()
-	check(prop.carry_blocked or held_bounds.position.z >= -1.225 - 0.005, "the whole visible item stays on the player's side of the wall")
-	if prop.carry_blocked:
-		check(not prop.visible, "a blocked grip never exposes a prop on the far side of the wall")
+	check(prop.visible and held_bounds.position.z >= -2.93, "the chair stays visible on the player's side of the wall")
+	check(actor.position.z > -2.05 and absf(actor.velocity.z) < 0.2, "contact with the chair stops the player before their body reaches the wall")
 	wall.free()
 	await wait_real(0.5)
-	check(not prop.carry_blocked and prop.visible, "the grip returns when clear space opens")
+	check(not prop.carry_blocked and prop.visible, "the grip extends again when clear space opens")
 	for index in ids.size():
 		var deadline := Time.get_ticks_msec() + 2500
 		while game._now() < float(game.attack_ready.get(1, 0.0)) and Time.get_ticks_msec() < deadline:
