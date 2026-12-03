@@ -45,7 +45,6 @@ func _run() -> void:
 	var views := {
 		"restroom": [Vector3(15, 2.5, 10.5), Vector3(21, 1, 15.5)],
 		"cafe": [Vector3(-14.6, 2.5, 8.8), Vector3(-19, 1, 14)],
-		"break": [Vector3(-4.3, 1.8, 18.9), Vector3(0, 1.6, 25)],
 		"conference": [Vector3(-14.4, 2.5, 4.2), Vector3(-19, 1, -1.5)],
 		"upper-lounge": [Vector3(6, 6.2, 9), Vector3(0, 4.6, 14)],
 		"toilet": [Vector3(20.5, 1.5, 14), Vector3(20.4, 0.5, 16.7)],

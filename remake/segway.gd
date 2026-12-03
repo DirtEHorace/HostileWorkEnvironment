@@ -84,7 +84,7 @@ func step(game) -> void:
 		if offset.length() > 1.4:
 			touching.erase(target.actor_id)
 			continue
-		if touching.has(target.actor_id) or absf(offset.y) > 0.8 or speed < 1.2 or not game._can_damage(target, rider) or game.arena.in_break_room(actor.position):
+		if touching.has(target.actor_id) or absf(offset.y) > 0.8 or speed < 1.2 or not game._can_damage(target, rider):
 			continue
 		offset.y = 0
 		if offset.length() > 1.05 or motion.normalized().dot(offset.normalized()) < 0.55 or not game._line_clear(actor.position + Vector3.UP, target.position + Vector3.UP):

@@ -10,7 +10,6 @@ const UPPER_WALL_HEIGHT := ROOF_Y - SECOND_FLOOR_Y + 0.01
 var wall_material: StandardMaterial3D
 var floor_material: StandardMaterial3D
 var bathroom_floor_material: StandardMaterial3D
-var break_floor_material: StandardMaterial3D
 var glass_material: StandardMaterial3D
 var ceiling_material: StandardMaterial3D
 var stair_material: StandardMaterial3D
@@ -22,7 +21,7 @@ var sprinklers_active := false
 func _ready() -> void:
 	_build_map()
 	if "--smoke-map-layout" in OS.get_cmdline_user_args():
-		call_deferred("_smoke_break_room_routes")
+		call_deferred("_smoke_map_layout")
 
 
 func reset_map() -> void:
@@ -95,7 +94,6 @@ func _build_map() -> void:
 	_create_cubicles()
 	_create_conference_rooms()
 	_create_private_offices()
-	_create_break_room()
 	_create_bathrooms()
 	_create_copy_and_server_rooms()
 	_create_staircases()
@@ -108,7 +106,6 @@ func _create_materials() -> void:
 	wall_material = _material(Color(0.72, 0.7, 0.64), 0.85)
 	floor_material = _material(Color(0.22, 0.24, 0.27), 0.95)
 	bathroom_floor_material = _material(Color(0.34, 0.42, 0.44), 0.75)
-	break_floor_material = _material(Color(0.36, 0.29, 0.2), 0.9)
 	glass_material = _material(Color(0.28, 0.55, 0.65, 0.38), 0.12)
 	glass_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	ceiling_material = _material(Color(0.76, 0.77, 0.74), 0.9)
@@ -118,7 +115,6 @@ func _create_materials() -> void:
 func _create_shell() -> void:
 	_add_static_box("MainFloor", Vector3(0, -0.08, 0), Vector3(50, 0.16, 36), floor_material)
 	_add_static_box("BathroomFloor", Vector3(19, 0.01, 12.5), Vector3(12, 0.04, 11), bathroom_floor_material, false)
-	_add_static_box("BreakRoomFloor", Vector3(-19, 0.01, 12), Vector3(12, 0.04, 12), break_floor_material, false)
 	# The inter-floor slab is segmented around both stair openings.
 	_add_static_box("SecondFloorNorthSlab", Vector3(0, SECOND_FLOOR_Y, -4.8), Vector3(50, 0.18, 26.4), ceiling_material)
 	_add_static_box("SecondFloorSouthSlab", Vector3(0, SECOND_FLOOR_Y, 17.2), Vector3(50, 0.18, 1.6), ceiling_material)
@@ -138,8 +134,6 @@ func _create_rooms() -> void:
 	_wall_x("SouthBandLeftB", -17.5, -5, 7)
 	_wall_x("SouthBandRightA", 5, 17.25, 7)
 	_wall_x("SouthBandRightB", 20.75, 25, 7)
-	# The southeast exit opens behind the foot of the stairs, not under the ramp.
-	_wall_z("BreakDivider", 7, 15.4, -13)
 	_wall_z("BathroomDivider", 7, 18, 13)
 
 	# Conference rooms on both sides, with broad door gaps to prevent dead ends.
@@ -164,7 +158,6 @@ func _create_rooms() -> void:
 	_wall_z("UtilitySideRight", -10, -4, 3.2)
 
 	_add_label("RECEPTION", Vector3(0, 2.65, 7.12), Color(0.9, 0.72, 0.24))
-	_add_label("BREAK ROOM", Vector3(-19, 2.55, 7.12), Color(0.95, 0.88, 0.72))
 	_add_label("RESTROOMS", Vector3(19, 2.55, 7.12), Color(0.72, 0.9, 0.95))
 
 
@@ -215,24 +208,12 @@ func _create_private_offices() -> void:
 		_add_prop(OfficeProp.Kind.PLANT, Vector3(x + 4.4, 0, -16.9), 0.0, "Office Plant")
 
 
-func _create_break_room() -> void:
-	_add_prop(OfficeProp.Kind.FRIDGE, Vector3(-23.7, 0, 9), 0.0, "Break Room Fridge")
-	_add_prop(OfficeProp.Kind.COPY_MACHINE, Vector3(-21.8, 0, 8.2), 0.0, "Vending Machine", Color(0.08, 0.22, 0.48))
-	_add_prop(OfficeProp.Kind.WATER_COOLER, Vector3(-14.2, 0, 9), 0.0, "Water Cooler", Color(0.78, 0.8, 0.82))
-	_add_prop(OfficeProp.Kind.COFFEE_MACHINE, Vector3(-17, 0.85, 17.1), PI, "Coffee Machine", Color(0.36, 0.08, 0.04))
-	_add_prop(OfficeProp.Kind.MICROWAVE, Vector3(-19, 0.85, 17.05), PI, "Microwave")
-	_add_prop(OfficeProp.Kind.DESK, Vector3(-18.8, 0, 13), 0.0, "Break Table", Color(0.5, 0.38, 0.18))
-	for offset in [-2.0, 2.0]:
-		_add_prop(OfficeProp.Kind.CHAIR, Vector3(-18.8 + offset, 0, 14.2), PI, "Break Chair", Color(0.5, 0.18, 0.08))
-	_add_prop(OfficeProp.Kind.TRASH_BIN, Vector3(-15.5, 0, 16.8), 0.0, "Break Room Bin")
-
-
-func _smoke_break_room_routes() -> void:
+func _smoke_map_layout() -> void:
 	await get_tree().physics_frame
 	var capsule := CapsuleShape3D.new()
 	capsule.radius = 0.42
 	capsule.height = 1.7
-	# Sweep player clearance through each doorway and its furnished approaches.
+	# Sweep player clearance along the west conference entrance and open stair approach.
 	var routes := [
 		[Vector3(-19, 0.9, 5.5), Vector3(-19, 0.9, 10.5)],
 		[Vector3(-14.2, 0.9, 14.5), Vector3(-14.2, 0.9, 17), Vector3(-9, 0.9, 17)],
@@ -247,10 +228,10 @@ func _smoke_break_room_routes() -> void:
 			query.motion = route[index + 1] - route[index]
 			var space := get_world_3d().direct_space_state
 			if not space.intersect_shape(query, 1).is_empty() or space.cast_motion(query)[0] < 1.0:
-				push_error("Map layout smoke found break-room route %d blocked" % route_index)
+				push_error("Map layout smoke found ground-floor route %d blocked" % route_index)
 				get_tree().quit(1)
 				return
-	print("Map layout smoke validated two player-sized break-room routes")
+	print("Map layout smoke validated two player-sized ground-floor routes")
 	set_blackout(true)
 	var fixed_light_count := 0
 	for child in get_children():
@@ -498,8 +479,6 @@ func _add_static_box(box_name: String, box_position: Vector3, box_size: Vector3,
 	body.position = box_position
 	if box_name == "BathroomFloor":
 		body.set_meta("audio_surface", "tile")
-	elif box_name == "BreakRoomFloor":
-		body.set_meta("audio_surface", "wood")
 	elif box_name.contains("Floor") or box_name.contains("Slab"):
 		body.set_meta("audio_surface", "carpet")
 	add_child(body)

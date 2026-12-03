@@ -8,9 +8,9 @@ This is an implemented, playable remake under development, not a final commercia
 
 Aim at a book spine and press **Interact** (E by default) to pull out that book.
 Aim at the shelf frame to carry and throw the case with its remaining books.
-Cubicle panels, stall doors and partitions, counters, lockers, framed charts,
+Cubicle panels, stall doors and partitions, counters, framed charts,
 outlets, mirrors, and light fixtures use the same grab and throw controls.
-Clients and dedicated servers need protocol 19 for this office layout.
+Clients and dedicated servers need protocol 24 for this office layout.
 
 Both floors use the ground-floor **02 / Accounts** workstation as their visual reference.
 [Tour the cubicles, conference room, café, washroom, lounge, and Design office](docs/office-art/arena-tour.jpg).
@@ -72,7 +72,7 @@ On the host, use `readlink /opt/hwe/current` to see the deployed revision, `jour
 ## Play
 
 - Before each four-minute round, you get 30 seconds in your cubicle chair. Hold **Jump** to peek over the divider; coworkers can see you rise and turn your head. Aim at a pen, stapler, or keyboard and press **Interact** to pick it up, then **Attack** to toss it. Desk tosses bounce harmlessly and return to your desk.
-- Face your monitor and press **Interact** to use it. **Slacquer → #general** opens first; **Powerups** lets you spend your two credits. **Esc / B** returns to free look and keeps your draft. At zero you stand beside your chair. The break room stays a safe zone. Late arrivals during regulation spawn on the main floor; after the recap everyone returns to their desks.
+- Face your monitor and press **Interact** to use it. **Slacquer → #general** opens first; **Powerups** lets you spend your two credits. **Esc / B** returns to free look and keeps your draft. At zero you stand beside your chair. Late arrivals during regulation spawn on the main floor; after the recap everyone returns to their desks.
 - One KO earns one point. A positive tied lead at time expiry triggers up to thirty seconds of overtime: take the outright lead to win. A remaining tie is a draw.
 - Players are always physical: eleven rigid bodies and ten limited joints form a force-driven active ragdoll. A KO disables its motors for three seconds, then resets the same bodies, not a separate corpse.
 - Every throw detaches the next authored piece at its actual physical source pose with inherited point velocity. Left-click to throw one piece immediately; click repeatedly to empty the object. Hold right mouse and release for a charged throw (full power at half a second). Full-size rigid-body projectiles tumble, bounce, and remain as recoverable, disarmed debris when resting, with a 25-second lifetime.
@@ -148,7 +148,7 @@ godot --path . --script res://tests/component_capture.gd
 
 The capture script writes lobby, gameplay, upper-floor, standings, and results PNGs to `/tmp/opencode/remake-*.png`; compact captures use an `-800x600` suffix. These are staged views, not gameplay benchmarks. For a display that only supports the compatibility renderer, add `--rendering-method gl_compatibility`; that fallback does not validate the current Forward+ presentation.
 
-Room captures write `/tmp/opencode/component-room-*.png` for the restroom, break room, conference room, upper lounge, toilet, workstation, and optional upper departments. Component captures write `/tmp/opencode/components-*.png` for staged assembly/throw views and rendered checks.
+Room captures write `/tmp/opencode/component-room-*.png` for the restroom, conference room, upper lounge, toilet, workstation, and optional upper departments. Component captures write `/tmp/opencode/components-*.png` for staged assembly/throw views and rendered checks.
 
 Manual playtesting is still needed for movement and aiming feel, physical controller input/rebinding, menu focus, audio balance/spatial cues, and real network latency, jitter, and packet loss. Inspect both full-size and compact UI and play complete rounds with humans on both floors.
 
@@ -158,7 +158,7 @@ Loose furnishings use compound rigid-body collision; toilet lids, fridge doors, 
 
 The limits are 64 flying/debris pieces and 32 runtime pickup assemblies, including held starters and space reserved for roof objectives and crash wreckage. Ordinary runtime pickups expire only when unheld, sleeping, and past their 60-second deadline. Originals restock only when unavailable, at a clear home pose; blocked returns retry after two seconds. Global restocks skip existing active assemblies rather than repairing them.
 
-Protocol 24 shares workstation poses, desk tosses and grenade smoke, Slacquer history, food pickups, and poison status with arriving players. Clients interpolate frozen replicas, including orientations, with replicated velocities, sleep, and articulated-body state. Snapshots carry per-actor killstreak stacks, active plane poses, minions, and roof access state; camera pings use reliable targeted RPCs. Player/combat snapshots target 20 Hz on unreliable channel 3, bounded to 262144 decoded bytes and 64 fragments of 960 bytes. Authored furniture is sent in independent compressed batches so stale or lost batches do not stall player motion. Each compressed frame is still all-or-nothing. Local aim is immediate, but movement waits for server state.
+Protocol 25 shares workstation poses, desk tosses and grenade smoke, Slacquer history, food pickups, and poison status with arriving players. Clients interpolate frozen replicas, including orientations, with replicated velocities, sleep, and articulated-body state. Snapshots carry per-actor killstreak stacks, active plane poses, minions, and roof access state; camera pings use reliable targeted RPCs. Player/combat snapshots target 20 Hz on unreliable channel 3, bounded to 262144 decoded bytes and 64 fragments of 960 bytes. Authored furniture is sent in independent compressed batches so stale or lost batches do not stall player motion. Each compressed frame is still all-or-nothing. Local aim is immediate, but movement waits for server state.
 
 Active-ragdoll balance/locomotion, furniture mass and joint tuning, and fast rotating/thin-body CCD and contact-query edge cases remain risks. There is no rollback, lag compensation, replay, progression, matchmaking, or relay. Bot skill is randomized, not user-selected.
 

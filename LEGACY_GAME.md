@@ -46,7 +46,6 @@ The first floor contains:
 - Eight-workstation central cubicle farm
 - Two conference rooms
 - Four private offices
-- Break room and kitchenette
 - Large accessible restroom with four stalls, toilets, sink counter, mirrors, and dispensers
 - Copy/supply room
 - Server room

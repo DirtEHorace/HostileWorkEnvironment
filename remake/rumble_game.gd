@@ -13,7 +13,7 @@ const Effects = preload("res://remake/rumble_effects.gd")
 const RoofAccess = preload("res://remake/roof_access.gd")
 const Minion = preload("res://remake/rumble_minion.gd")
 const LoadoutRules = preload("res://remake/loadouts.gd")
-const PROTOCOL := 24
+const PROTOCOL := 25
 const DESK_GRENADE_SECONDS := 5.0
 const DESK_GRENADE_REACH := 2.4
 const FOOD_POISON_SECONDS := 5.0
@@ -125,8 +125,6 @@ var phase := "lobby":
 					music.play()
 			else:
 				music.stop()
-		if arena and arena.break_door:
-			arena.set_break_room_open(value in ["running", "overtime", "results"])
 var remaining := 0.0
 var round_number := 0
 var dedicated := false
@@ -787,8 +785,6 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if actor and roof.pilot == actor.actor_id:
 			_send_action("roof_fire")
-		elif actor and arena.in_break_room(actor.position):
-			return
 		elif actor and is_shielding(actor):
 			# Riot Shield is always up; attack does nothing while carrying it.
 			return
@@ -803,7 +799,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("charged_throw") and local_charge < 0.0:
 		if not actor or actor.remaining_parts.is_empty() or actor.weapon_kind in POWER_TOOLS or is_shielding(actor):
 			return
-		if actor.riding or roof.pilot == actor.actor_id or planes.has(actor.actor_id) or arena.in_break_room(actor.position):
+		if actor.riding or roof.pilot == actor.actor_id or planes.has(actor.actor_id):
 			return
 		if actor.health <= 0.0 or phase == "setup":
 			return
@@ -927,7 +923,7 @@ func _physics_process(delta: float) -> void:
 			if actor.health <= 0.0 and _now() >= actor.dead_until:
 				_release_hold(id)
 				# Respawning clears your placed shields and CRT bots, like going back to HR.
-				_recall_belongings(id, true)
+				_recall_belongings(id)
 				actor.reset_at(_safe_spawn(id))
 				actor.protected_until = _now() + 2.0
 				_give_starter(actor)
@@ -971,8 +967,6 @@ func _physics_process(delta: float) -> void:
 				pilot_command = command
 			actor.set_meta("charging", charge_starts.has(id))
 			actor.set_meta("charge_progress", _charge_fraction(float(charge_starts.get(id, _now()))))
-			if arena.in_break_room(actor.position):
-				_recall_belongings(id)
 			if roof.outside(actor.position):
 				if actor.riding:
 					segway.park(actors, true)
@@ -1085,11 +1079,6 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 			loadouts[id] = owned
 		return
 	if phase not in ["running", "overtime"] or actor.health <= 0.0:
-		return
-	if action in ["charge", "fire", "quick_throw", "shove", "bare_attack", "grapple", "power_tool"] and arena.in_break_room(actor.position):
-		# The break room is a safe zone: no attacks start inside it.
-		charge_starts.erase(id)
-		buffered_taps.erase(id)
 		return
 	if payload.has("yaw"):
 		var yaw := float(payload.yaw)
@@ -1407,7 +1396,7 @@ func _can_punch(actor: RumbleActor) -> bool:
 	return phase in ["running", "overtime"] and actor.health > 0.0 and actor.weapon_kind.is_empty() \
 		and not actor.at_workstation and not actor.piloting and not actor.riding \
 		and actor.grapple_holder == 0 and actor.grapple_target == 0 \
-		and not planes.has(actor.actor_id) and not arena.in_break_room(actor.position)
+		and not planes.has(actor.actor_id)
 
 
 func _step_punch(actor: RumbleActor, delta: float, attack_held: bool) -> void:
@@ -1473,7 +1462,7 @@ func _grapple_candidate(actor: RumbleActor) -> RumbleActor:
 
 
 func _grapple_intact(actor: RumbleActor, target: RumbleActor) -> bool:
-	return _can_damage(target, actor.actor_id) and actor.health > 0.0 and not actor.piloting and not arena.in_break_room(actor.position) and actor.position.distance_to(target.position) <= GRAPPLE_BREAK_DISTANCE and _line_clear(actor.position + Vector3.UP, target.position + Vector3.UP)
+	return _can_damage(target, actor.actor_id) and actor.health > 0.0 and not actor.piloting and actor.position.distance_to(target.position) <= GRAPPLE_BREAK_DISTANCE and _line_clear(actor.position + Vector3.UP, target.position + Vector3.UP)
 
 
 func _end_grapple(id: int) -> void:
@@ -1616,14 +1605,12 @@ func _place_shield(actor: RumbleActor) -> void:
 	_broadcast("combat_event", ["place", actor.actor_id, 0, pose.origin, prop.kind])
 
 
-## Going back into HR (the break room with the lockers) clears your placed shields and
-## CRT bots outside it; respawning clears all of them.
-func _recall_belongings(id: int, everywhere: bool = false) -> void:
+func _recall_belongings(id: int) -> void:
 	for minion: Minion in minions.values():
-		if minion.owner_id == id and (everywhere or not arena.in_break_room(minion.global_position)):
+		if minion.owner_id == id:
 			_destroy_minion(minion, 0)
 	for prop: RumblePickup in pickups.values():
-		if prop.planted and prop.planted_by == id and prop.available and (everywhere or not arena.in_break_room(prop.global_position)):
+		if prop.planted and prop.planted_by == id and prop.available:
 			prop.planted = false
 			prop.planted_by = 0
 			prop.set_available(false)
@@ -1659,14 +1646,6 @@ func _seat(target: RumbleActor) -> void:
 	_end_grapple(target.actor_id)
 	target.seated_until = _now() + LoadoutRules.SEAT_SECONDS
 	_broadcast("combat_event", ["seat", 0, target.actor_id, target.global_position + Vector3.UP * 0.6, "chair"])
-
-
-## Locker slot for each employee: humans first by join order, then NPCs.
-func locker_index(id: int) -> int:
-	var ids: Array = actors.keys()
-	ids.sort_custom(func(a: int, b: int) -> bool: return (a > 0 and b < 0) or ((a > 0) == (b > 0) and absi(a) < absi(b)))
-	var index := ids.find(id)
-	return index % arena.LOCKER_COUNT if index >= 0 else -1
 
 
 @rpc("authority", "reliable")
@@ -2387,7 +2366,7 @@ func _shielded_blast(target: RumbleActor, at: Vector3) -> float:
 
 func _can_damage(target: RumbleActor, attacker: int) -> bool:
 	return phase in ["running", "overtime"] and target.health > 0.0 and target.protected_until <= _now() \
-		and target.actor_id != attacker and not target.piloting and not arena.in_break_room(target.position)
+		and target.actor_id != attacker and not target.piloting
 
 
 func _thrown_hit(target: RumbleActor, shot: RumbleProjectile, at: Vector3) -> void:
@@ -2885,19 +2864,10 @@ func standings() -> Array:
 	return entries
 
 
-func _refresh_lockers() -> void:
-	var names: Dictionary = {}
-	for id: int in actors:
-		names[locker_index(id)] = actors[id].nickname
-	for index in arena.LOCKER_COUNT:
-		arena.set_locker_name(index, str(names.get(index, "VACANT")))
-
-
 func _update_local_ui(delta: float) -> void:
 	var actor: RumbleActor = actors.get(multiplayer.get_unique_id())
 	if not actor:
 		return
-	_refresh_lockers()
 	if phase == "setup":
 		var slot := int(actor.get_meta("desk_slot", desk_slots.get(actor.actor_id, -1)))
 		if slot < 0 or slot >= arena.workstation_monitors.size():
@@ -3039,11 +3009,10 @@ func _update_local_ui(delta: float) -> void:
 	var food_prompt := held and Catalog.FOOD.has(held.kind) and not active_plane and not grapple_prompt and roof_action.is_empty() and not ride_prompt
 	if food_prompt:
 		prompt = "%s  EAT %s" % [killstreak_binding, Catalog.spec(held.kind).title]
-		if not arena.in_break_room(actor.position):
-			prompt += "  /  %s THROW" % attack_binding
+		prompt += "  /  %s THROW" % attack_binding
 	ui.update_killstreaks(available_tiers, active_tiers, next_tier)
 	ui.update_hud({"kind": actor.weapon_kind, "parts": actor.remaining_parts, "pilot_status": pilot_status, "missile_reload": missile_reload, "gusts_left": held.gusts_left if held and held.kind == "leaf_blower" else -1,
-		"health": actor.health, "poisoned": actor.poisoned, "score": actor.score, "time": clock, "phase": phase, "room": arena.room_name(actor.position), "weapon": actor.weapon_kind.replace("_", " ") if not actor.weapon_kind.is_empty() else "Bare hands", "ammo": actor.ammo, "next_part": next_part, "charge": charge, "protected": actor.protected_until > _now() or phase == "setup" or arena.in_break_room(actor.position), "prompt": prompt, "event": event, "alive": actor.health > 0.0, "streak": streak, "radar_remaining": radar_remaining})
+		"health": actor.health, "poisoned": actor.poisoned, "score": actor.score, "time": clock, "phase": phase, "room": arena.room_name(actor.position), "weapon": actor.weapon_kind.replace("_", " ") if not actor.weapon_kind.is_empty() else "Bare hands", "ammo": actor.ammo, "next_part": next_part, "charge": charge, "protected": actor.protected_until > _now() or phase == "setup", "prompt": prompt, "event": event, "alive": actor.health > 0.0, "streak": streak, "radar_remaining": radar_remaining})
 	var map_pings: Array[Vector3] = []
 	if _now() < local_radar_until:
 		map_pings = local_radar_pings

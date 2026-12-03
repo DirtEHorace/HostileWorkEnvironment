@@ -54,9 +54,14 @@ func _run() -> void:
 		"Each workstation starts with both grenades")
 
 	_toss(1, DeskSupplies.SMOKE_GRENADE)
+	var smoke_start := game._now()
 	_pop(1, DeskSupplies.SMOKE_GRENADE, desk.position + Vector3.UP)
+	check(game.desk_smoke_until >= smoke_start + 5.0 and game.desk_smoke_until <= game._now() + 5.001,
+		"Smoke is scheduled for five seconds")
+	var snapshot_start := game._now()
 	var state := game._snapshot()
-	check(float(state.desk_smoke) > 4.8 and float(state.desk_smoke) <= 5.0, "Join state carries the five-second room smoke")
+	check(float(state.desk_smoke) > 0.0 and float(state.desk_smoke) <= game.desk_smoke_until - snapshot_start + 0.001
+		and float(state.desk_smoke) >= game.desk_smoke_until - game._now() - 0.001, "Join state carries the remaining room smoke")
 	var replica: DeskSupplies = DeskSupplies.new()
 	game.add_child(replica)
 	replica.build(kit.keyboard, kit.chair)
@@ -65,12 +70,13 @@ func _run() -> void:
 	replica.free()
 
 	_toss(1, DeskSupplies.EXPLOSIVE_GRENADE)
+	var blast_start := game._now()
 	_pop(1, DeskSupplies.EXPLOSIVE_GRENADE, desk.position + Vector3.UP)
 	check(not desk.available and not desk.visible and desk.collision_layer == 0, "Blast removes the occupied desk and its collider")
 	check(own_desk.available and game.actors[other_id].health == 100.0, "Blast leaves other desks and employee health alone")
 	if game.desk_blast_returns.has(slot):
 		var deadline: float = game.desk_blast_returns[slot]
-		check(deadline - game._now() > 4.8 and deadline - game._now() <= 5.0, "Desk respawn is scheduled for five seconds")
+		check(deadline >= blast_start + 5.0 and deadline <= game._now() + 5.001, "Desk respawn is scheduled for five seconds")
 		game._restore_blasted_desks(deadline - 0.01)
 		check(not desk.available, "Desk stays destroyed before its deadline")
 		game._restore_blasted_desks(deadline)

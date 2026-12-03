@@ -17,6 +17,11 @@ func _run() -> void:
 	var arena := Arena.new()
 	world.add_child(arena)
 	await physics_frame
+	var space := world.get_world_3d().direct_space_state
+	var ground := space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(0, 5, 22), Vector3(0, Arena.GROUNDS_Y - 1, 22), 1))
+	check(not ground.is_empty() and is_equal_approx(ground.position.y, Arena.GROUNDS_Y), "only the lawn remains behind reception")
+	var wall := space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(0, 1, 17), Vector3(0, 1, 19), 1))
+	check(not wall.is_empty(), "the reception facade closes the former doorway")
 	var lower := arena.minimap_obstacles(0.0)
 	var upper := arena.minimap_obstacles(Arena.SECOND_FLOOR_Y)
 	check(not lower.is_empty(), "ground floor has mapped obstacles")

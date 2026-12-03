@@ -62,9 +62,6 @@ func think(delta: float, actor: RumbleActor, game: Node3D) -> Dictionary:
 		for enemy: RumbleActor in game.actors.values():
 			if not is_instance_valid(enemy) or enemy == actor or enemy.health <= 0.0 or enemy.dead_until > now:
 				continue
-			# The break room is a safe zone; nobody inside can be hit.
-			if game.arena and game.arena.in_break_room(enemy.position):
-				continue
 			var score: float = feet.distance_to(enemy.global_position)
 			# Prefer a fight on this floor over a closer opponent through the slab.
 			if absf(feet.y - enemy.global_position.y) > 1.8:
