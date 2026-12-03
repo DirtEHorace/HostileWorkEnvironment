@@ -182,6 +182,19 @@ func hold_and_fire(actor: Node) -> void:
 	var held_bounds: AABB = prop.global_transform * prop._carry_bounds()
 	check(prop.visible and held_bounds.position.z >= -2.93, "the chair stays visible on the player's side of the wall")
 	check(actor.position.z > -2.05 and absf(actor.velocity.z) < 0.2, "contact with the chair stops the player before their body reaches the wall")
+	var start_x: float = actor.position.x
+	game.set_physics_process(false)
+	for i in 24:
+		actor.simulate(1.0 / 60.0, {"move": Vector2(1.0, -0.55)})
+		game._drive_holds()
+		await physics_frame
+	actor.simulate(1.0 / 60.0, {"yaw": 0.6})
+	game._drive_holds()
+	held_bounds = prop.global_transform * prop._carry_bounds()
+	check(actor.position.x > start_x + 0.9 and prop.visible and held_bounds.position.z >= -2.93,
+		"with the chair touching the wall, the player can strafe and turn without crossing it")
+	actor.simulate(1.0 / 60.0, {"yaw": 0.0})
+	game.set_physics_process(true)
 	wall.free()
 	await wait_real(0.5)
 	check(not prop.carry_blocked and prop.visible, "the grip extends again when clear space opens")

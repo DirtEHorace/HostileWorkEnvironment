@@ -70,9 +70,13 @@ var _head: Node3D
 var _arms: Array[Node3D] = []
 var _legs: Array[Node3D] = []
 var _view: Node3D
-var _arm_bounds: AABB
-var _arm_shape := BoxShape3D.new()
+var _view_arms: Array[Dictionary] = []
+var _arm_point_shape := SphereShape3D.new()
 var _rifle_bounds: AABB
+var _rifle_shape := BoxShape3D.new()
+var _rifle_rest_basis := Basis.IDENTITY
+var _rifle_safe_pose: Transform3D
+var _rifle_pose_valid := false
 var _world_carry: Node3D
 var _view_carry: Node3D
 var _rifle_art: Node3D
@@ -122,21 +126,23 @@ func _ready() -> void:
 	_view = Node3D.new()
 	camera.add_child(_view)
 	var shirt := _shirt_material()
+	var cuff := _material(shirt.albedo_color.lightened(0.2))
 	var skin := _material(Color(0.82, 0.59, 0.40))
+	_arm_point_shape.radius = 0.108
 	for side: float in [-1.0, 1.0]:
 		var wrist := Vector3(side*0.23, -0.305, -0.61)
 		var elbow := Vector3(side*0.39, -0.52, -0.16)
 		var axis := (wrist-elbow).normalized()
-		_sleeve(elbow, wrist, 0.084, 0.057, shirt)
-		_sleeve(wrist-axis*0.015, wrist+axis*0.026, 0.061, 0.060, _material(shirt.albedo_color.lightened(0.2)))
-		var palm := wrist + axis*0.066
-		var hand := _rounded(_view, palm, Vector3(0.102,0.082,0.14), skin)
+		var hand_root := Node3D.new()
+		_view.add_child(hand_root)
+		var hand := _rounded(hand_root, Vector3.ZERO, Vector3(0.102,0.082,0.14), skin)
 		hand.rotation.x = 0.22
-		_rounded(_view, palm+Vector3(-side*0.040,0.017,-0.026), Vector3(0.051,0.046,0.077), skin)
-	for arm: MeshInstance3D in _view.get_children():
-		var bounds := arm.transform * arm.get_aabb()
-		_arm_bounds = bounds if not _arm_bounds.has_volume() else _arm_bounds.merge(bounds)
-	_arm_shape.size = _arm_bounds.size
+		_rounded(hand_root, Vector3(-side*0.040,0.017,-0.026), Vector3(0.051,0.046,0.077), skin)
+		_view_arms.append({
+			"shoulder": Vector3(side * 0.27, -0.39, -0.07), "elbow": elbow, "palm": wrist + axis * 0.066,
+			"upper": _sleeve(0.09, 0.084, shirt), "lower": _sleeve(0.084, 0.057, shirt),
+			"cuff": _sleeve(0.061, 0.060, cuff), "hand": hand_root
+		})
 	_view_carry = Node3D.new()
 	_view_carry.position = Vector3(0.24, -0.18, -0.84)
 	_view.add_child(_view_carry)
@@ -312,6 +318,7 @@ func apply_physics(states: Array, snap: bool = false, sample_time := 0.0, moveme
 		_rig.receive(states, snap, sample_time)
 		if snap:
 			_sync_root()
+			_rifle_pose_valid = false
 			_view_lead = Vector3.ZERO
 			_view_inputs.clear()
 			_view_age = INF
@@ -344,6 +351,7 @@ func set_pose(pos: Vector3, yaw: float, pitch: float) -> void:
 	if is_instance_valid(_rig):
 		_rig.teleport(pos, yaw)
 	_camera_position = pos + Vector3.UP * 1.53
+	_rifle_pose_valid = false
 	_view_lead = Vector3.ZERO
 	_view_inputs.clear()
 	_view_age = INF
@@ -380,15 +388,18 @@ func set_rifle_active(active: bool) -> void:
 		return
 	_rifle_active = active
 	_rig.rifle_active = active
+	_rifle_pose_valid = false
 	if active and not is_instance_valid(_rifle_art):
 		_rifle_art = preload("res://remake/m16_art.gd").new()
 		if is_local:
 			_view.add_child(_rifle_art)
 			_rifle_art.position = Vector3(0.23, -0.28, -0.67)
 			_rifle_art.rotation.y = 0.14
+			_rifle_rest_basis = _rifle_art.basis
 			for piece: MeshInstance3D in _rifle_art.get_children():
-				var bounds := _rifle_art.transform * piece.transform * piece.get_aabb()
+				var bounds := piece.transform * piece.get_aabb()
 				_rifle_bounds = bounds if not _rifle_bounds.has_volume() else _rifle_bounds.merge(bounds)
+			_rifle_shape.size = _rifle_bounds.size
 		else:
 			_world_carry.get_parent().add_child(_rifle_art)
 			_rifle_art.transform = _world_carry.transform
@@ -607,7 +618,6 @@ func _process(delta: float) -> void:
 	# Feedback never modifies authoritative aim, and settles to the exact aim pose.
 	camera.rotation = Vector3(aim_pitch, aim_yaw, sin(_impact * 15.0) * _impact * 0.025 * motion)
 	camera.fov = lerpf(camera.fov, clampf(_base_fov + maxf(speed - WALK_SPEED, 0.0) * 1.1 * motion, 60.0, 120.0), 1.0 - exp(-delta * 8.0))
-	_view.scale = Vector3.ONE
 	_view.position = Vector3(wave * 0.012, absf(cos(_phase)) * stride * 0.012, _impact * 0.045) * motion
 	_view.rotation = Vector3(0.0, 0.0, wave * 0.015 * motion)
 	# Keep readable held poses with reduced motion, without shake or camera aim changes.
@@ -631,31 +641,57 @@ func _process(delta: float) -> void:
 
 
 func _guard_view_arms() -> void:
-	var bounds := _arm_bounds.merge(_rifle_bounds) if _rifle_active and _rifle_bounds.has_volume() else _arm_bounds
-	if not _arm_shape.size.is_equal_approx(bounds.size):
-		_arm_shape.size = bounds.size
-	var center := _view.global_transform * bounds.get_center()
-	var local_center := camera.to_local(center)
-	var tucked := camera.to_global(Vector3(local_center.x, local_center.y, -0.24))
-	var travel := center - tucked
 	var space := get_world_3d().direct_space_state
-	var excluded := _rig.movement_exclusions()
-	var fraction := RumblePickup.clear_visual_travel(space, _arm_shape,
-		Transform3D(_view.global_basis, tucked), travel, excluded)
-	if fraction >= 0.0:
-		_view.global_position -= travel * (1.0 - fraction)
-		return
-	for depth: float in [-0.14, -0.04, 0.06]:
-		var closer := camera.to_global(Vector3(local_center.x, local_center.y, depth))
-		var pose := Transform3D(_view.global_basis, closer)
-		if RumblePickup.clear_visual_travel(space, _arm_shape, pose, Vector3.ZERO, excluded) >= 0.0:
-			_view.global_position += closer - center
-			return
-	# A quick turn in an already jammed space can block every full-size pose.
-	# Keep the hands within the eye's clear volume until the player backs out.
-	_view.scale = Vector3.ONE * (0.072 / bounds.size.length())
-	var close := camera.to_global(Vector3(0.0, -0.018, -0.079))
-	_view.global_position += close - _view.global_transform * bounds.get_center()
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = _arm_point_shape
+	query.margin = 0.003
+	query.collision_mask = RumblePickup.CARRY_SOLIDS
+	query.exclude = _rig.movement_exclusions()
+	for arm: Dictionary in _view_arms:
+		# A shoulder follows the camera, never the recoil/sway of the grip.
+		# Sweeping the two connected segments independently lets one elbow
+		# fold against a side wall without moving the other arm.
+		var shoulder := _clear_arm_point(space, query, camera.global_position, camera.to_global(arm.shoulder))
+		var elbow_target := shoulder + (_view.to_global(arm.elbow) - shoulder).limit_length(0.35)
+		var elbow := _clear_arm_point(space, query, shoulder, elbow_target)
+		var palm_target := elbow + (_view.to_global(arm.palm) - elbow).limit_length(0.57)
+		var palm := _clear_arm_point(space, query, elbow, palm_target)
+		if _rifle_active and Vector3(arm.shoulder).x > 0.0:
+			palm = _pose_view_rifle(space, query, elbow, palm)
+		var cuff_start := palm.lerp(elbow, 0.2)
+		_pose_sleeve(arm.upper, shoulder, elbow)
+		_pose_sleeve(arm.lower, elbow, cuff_start)
+		_pose_sleeve(arm.cuff, cuff_start, palm)
+		arm.hand.global_transform = Transform3D(_view.global_basis, palm)
+
+
+func _clear_arm_point(space: PhysicsDirectSpaceState3D, query: PhysicsShapeQueryParameters3D, start: Vector3, target: Vector3) -> Vector3:
+	query.transform = Transform3D(Basis.IDENTITY, start)
+	query.motion = target - start
+	if query.motion.is_zero_approx():
+		return start
+	return start + query.motion * space.cast_motion(query)[0]
+
+
+func _pose_view_rifle(space: PhysicsDirectSpaceState3D, arm_query: PhysicsShapeQueryParameters3D, elbow: Vector3, palm: Vector3) -> Vector3:
+	var aim := _view.global_basis * _rifle_rest_basis
+	# The rifle stays rigid. Raise or lower it against a barrier rather
+	# than pulling the shoulder or shrinking the weapon with the view.
+	var tucked := _clear_arm_point(space, arm_query, elbow, camera.to_global(Vector3(0.07, -0.29, -0.25)))
+	for grip: Vector3 in [palm, palm.lerp(elbow, 0.45), tucked]:
+		for angles: Vector2 in [Vector2.ZERO, Vector2(0.85, 0), Vector2(-0.85, 0), Vector2(1.35, 0), Vector2(-1.35, 0), Vector2(0, 1.45), Vector2(0, -1.45)]:
+			var basis := aim * Basis(Vector3.UP, angles.y) * Basis(Vector3.RIGHT, angles.x)
+			var center := Transform3D(basis, grip + basis * _rifle_bounds.get_center())
+			if RumblePickup.clear_visual_travel(space, _rifle_shape, center, Vector3.ZERO, arm_query.exclude) >= 0.0:
+				_rifle_safe_pose = Transform3D(basis, grip)
+				_rifle_pose_valid = true
+				_rifle_art.global_transform = _rifle_safe_pose
+				return grip
+	if _rifle_pose_valid:
+		_rifle_art.global_transform = _rifle_safe_pose
+		return _clear_arm_point(space, arm_query, elbow, _rifle_safe_pose.origin)
+	_rifle_art.global_transform = Transform3D(aim, palm)
+	return palm
 
 
 func _update_visibility() -> void:
@@ -791,18 +827,26 @@ func _bind_physical_art() -> void:
 			child.reparent(_rig.bodies[7 + i * 2 + (1 if child.position.y < -0.3 else 0)], true)
 
 
-func _sleeve(start: Vector3, end: Vector3, lower: float, upper: float, cloth: Material) -> void:
+func _sleeve(lower: float, upper: float, cloth: Material) -> MeshInstance3D:
 	var mesh := CylinderMesh.new()
 	mesh.radial_segments = 8
 	mesh.rings = 0
 	mesh.bottom_radius = lower
 	mesh.top_radius = upper
-	mesh.height = start.distance_to(end)
+	mesh.height = 1.0
 	var piece := MeshInstance3D.new()
 	piece.mesh = mesh
 	piece.material_override = cloth
-	piece.transform = Transform3D(Basis(Quaternion(Vector3.UP, (end-start).normalized())), (start+end)*0.5)
 	_view.add_child(piece)
+	return piece
+
+
+func _pose_sleeve(piece: MeshInstance3D, start: Vector3, end: Vector3) -> void:
+	var segment := end - start
+	var length := segment.length()
+	var basis := Basis(Quaternion(Vector3.UP, segment / length)) if length > 0.001 else Basis.IDENTITY
+	basis.y *= maxf(0.001, length)
+	piece.global_transform = Transform3D(basis, (start + end) * 0.5)
 
 
 func _shirt_material() -> StandardMaterial3D:

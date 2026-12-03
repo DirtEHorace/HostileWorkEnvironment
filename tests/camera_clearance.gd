@@ -29,6 +29,16 @@ func panel(z: float, size: Vector3, color: Color) -> StaticBody3D:
 	return body
 
 
+func arm_points(arm: Dictionary) -> Array[Vector3]:
+	return [arm.upper.global_transform * (Vector3.DOWN * 0.5), arm.upper.global_transform * (Vector3.UP * 0.5),
+		arm.lower.global_transform * (Vector3.DOWN * 0.5), arm.lower.global_transform * (Vector3.UP * 0.5),
+		arm.cuff.global_transform * (Vector3.DOWN * 0.5), arm.cuff.global_transform * (Vector3.UP * 0.5), arm.hand.global_position]
+
+
+func connected(points: Array[Vector3]) -> bool:
+	return points[1].distance_to(points[2]) < 0.002 and points[3].distance_to(points[4]) < 0.002 and points[5].distance_to(points[6]) < 0.002
+
+
 func run() -> void:
 	root.size = Vector2i(640, 360)
 	panel(-1, Vector3(14, 12, 0.1), Color.GREEN)
@@ -61,18 +71,37 @@ func run() -> void:
 	await physics_frame
 	await physics_frame
 	actor._process(0.016)
-	var arms: AABB = actor._view.global_transform * actor._arm_bounds
-	if not actor._view.visible or arms.position.z < -0.34:
-		push_error("First-person arms disappear or extend through a close wall")
-		quit(1)
-		return
+	for arm in actor._view_arms:
+		var points := arm_points(arm)
+		if not actor._view.visible or not connected(points) or points[6].z - 0.095 < -0.34:
+			push_error("First-person arms detach, disappear, or extend through a close wall: visible=%s connected=%s points=%s" % [actor._view.visible, connected(points), points])
+			quit(1)
+			return
 	close_wall.free()
 	await physics_frame
 	await physics_frame
 	actor._process(0.016)
-	if not actor._view.visible:
-		push_error("First-person arms did not return in clear space")
-		quit(1)
-		return
-	print("CAMERA CLEARANCE: thin wall occludes marker head-on and at both angles")
+	var resting := [arm_points(actor._view_arms[0]), arm_points(actor._view_arms[1])]
+	for index in 2:
+		var side := -1.0 if index == 0 else 1.0
+		var flank := panel(0.0, Vector3(0.08, 4, 4), Color.GREEN)
+		flank.position.x = side * 0.465
+		await physics_frame
+		await physics_frame
+		actor.simulate(0.016, {"move": Vector2(side, 0.0)})
+		actor._process(0.016)
+		var blocked := arm_points(actor._view_arms[index])
+		var free_arm := arm_points(actor._view_arms[1 - index])
+		if not connected(blocked) or blocked[0].distance_to(resting[index][0]) > 0.005:
+			push_error("Side contact disconnected or displaced the shoulder")
+			quit(1)
+			return
+		if blocked[1].x * side + 0.09 > 0.425 or free_arm[6].distance_to(resting[1 - index][6]) > 0.005:
+			push_error("Side contact clipped the blocked arm or displaced the free arm")
+			quit(1)
+			return
+		flank.free()
+		await physics_frame
+		await physics_frame
+	print("CAMERA CLEARANCE: thin walls occlude correctly and arms stay linked on front and side contact")
 	quit()

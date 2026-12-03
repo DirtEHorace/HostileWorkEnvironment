@@ -140,6 +140,11 @@ func run() -> void:
 	check(escape.x < -0.14, "an overlapping collider still permits motion away from its surface")
 	var deeper := actor._rig.slide_motion(overlap, Vector3.RIGHT * 0.15, actor.collision_rids())
 	check(deeper.x < 0.005, "an overlap cannot be used to push farther into the wall")
+	for yaw: float in [0.0, PI * 0.5, PI, -PI * 0.5]:
+		var left_step := actor._rig.slide_motion(Vector3(1.0, 0.8, -61), Vector3(1.0, 0.0, 0.5), actor.collision_rids(), yaw)
+		var right_step := actor._rig.slide_motion(Vector3(3.0, 0.8, -61), Vector3(-1.0, 0.0, 0.5), actor.collision_rids(), yaw)
+		check(left_step.x < 0.6 and right_step.x > -0.6 and left_step.z > 0.45 and right_step.z > 0.45,
+			"glancing contact preserves slide from either side at yaw %.2f" % yaw)
 	actor.reset_at(Vector3(0, 0, -55))
 	await frames(45, {"move": Vector2.UP, "sprint": true})
 	check(actor.position.z > -56.3 and absf(actor.velocity.z) < 0.25, "hands stop a forward sprint before the core reaches the wall")

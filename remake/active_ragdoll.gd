@@ -237,81 +237,86 @@ func slide_motion(pelvis_position: Vector3, motion: Vector3, excluded: Array[RID
 		return motion
 	var space := get_world_3d().direct_space_state
 	var query := PhysicsShapeQueryParameters3D.new()
-	query.shape = _movement_shape
-	# Leave room below the capsule for ordinary steps; the physical legs
-	# still collide with treads and small loose pieces.
-	query.transform.origin = pelvis_position + Vector3.UP * (STEP_CLEARANCE + _movement_shape.height * 0.5 - PELVIS_HEIGHT)
 	query.collision_mask = 1 | 4
 	query.exclude = excluded
 	query.margin = 0.004
-	var core := query.transform
-	var moved := _slide_shape(space, query, motion)
-	if moved.is_zero_approx():
-		return moved
+	# Leave room below the capsule for ordinary steps; the physical legs
+	# still collide with treads and small loose pieces.
+	var core := pelvis_position + Vector3.UP * (STEP_CLEARANCE + _movement_shape.height * 0.5 - PELVIS_HEIGHT)
 	var aim := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch)
 	var shoulder := pelvis_position + Vector3.UP * 0.61
-	var held_boundary: Dictionary = {}
-	if is_instance_valid(held_pickup) and held_pickup.holder_id != 0:
-		held_boundary = held_pickup.carry_boundary(carry_offset)
 	var boundaries := [
-		[_arm_clearance, Transform3D(aim, shoulder + aim * Vector3(0.0, -0.23, -0.48))]
+		[_movement_shape, Transform3D(Basis.IDENTITY, core)],
+		[_arm_clearance, Transform3D(aim, shoulder + aim * Vector3(0.0, -0.23, -0.48))],
 	]
 	if rifle_active:
 		boundaries.append([_rifle_clearance, Transform3D(aim, shoulder + aim * Vector3(0.16, -0.16, -0.82))])
-	if not held_boundary.is_empty():
+	if is_instance_valid(held_pickup) and held_pickup.holder_id != 0:
+		var held_boundary := held_pickup.carry_boundary(carry_offset)
 		boundaries.append([held_boundary.shape, held_boundary.pose])
-	for boundary: Array in boundaries:
-		query.shape = boundary[0]
-		query.transform = boundary[1]
-		moved = _slide_shape(space, query, moved, false)
-	# A later contact can redirect motion. Check that the redirected step
-	# still clears the core and everything farther forward.
-	if not moved.is_zero_approx() and not moved.is_equal_approx(motion):
-		boundaries.append([_movement_shape, core])
+	var moved := Vector3.ZERO
+	var remaining := motion
+	var normals: Array[Vector3] = []
+	# At a corner the first touch can involve different shapes on different
+	# walls. Always advance the whole body to the earliest contact.
+	for _pass in 3:
 		for boundary: Array in boundaries:
 			query.shape = boundary[0]
-			query.transform = boundary[1]
-			query.motion = moved
-			moved *= space.cast_motion(query)[0]
-			if moved.is_zero_approx():
-				break
-	return moved
-
-
-func _slide_shape(space: PhysicsDirectSpaceState3D, query: PhysicsShapeQueryParameters3D, motion: Vector3, keep_walkable := true) -> Vector3:
-	var moved := Vector3.ZERO
-	query.motion = Vector3.ZERO
-	var remaining := _slide_off_surface(motion, space.get_rest_info(query), keep_walkable)
-	# One additional pass lets a glancing step clear a wall without sliding
-	# into the other wall of a corner.
-	for _pass in 2:
+			query.transform = boundary[1].translated(moved)
+			query.motion = Vector3.ZERO
+			var normal := _wall_normal(space.get_rest_info(query), query.shape == _movement_shape)
+			if not normal.is_zero_approx():
+				normals.append(normal)
+		remaining = _along_contacts(remaining, normals)
 		if remaining.is_zero_approx():
 			break
-		query.motion = remaining
-		var fractions := space.cast_motion(query)
-		var clear := remaining * fractions[0]
-		moved += clear
-		if fractions[0] >= 1.0:
+		var safe := 1.0
+		var collision_normal := Vector3.ZERO
+		for boundary: Array in boundaries:
+			query.shape = boundary[0]
+			query.transform = boundary[1].translated(moved)
+			query.motion = remaining
+			var fractions := space.cast_motion(query)
+			if fractions[0] < safe:
+				safe = fractions[0]
+				query.transform.origin += remaining * fractions[1] + remaining.normalized() * 0.006
+				query.motion = Vector3.ZERO
+				collision_normal = _wall_normal(space.get_rest_info(query), query.shape == _movement_shape)
+		moved += remaining * safe
+		if safe >= 1.0 or collision_normal.is_zero_approx():
 			break
-		var start := query.transform.origin
-		query.transform.origin += remaining * fractions[1] + remaining.normalized() * 0.006
-		query.motion = Vector3.ZERO
-		var hit := space.get_rest_info(query)
-		if hit.is_empty():
-			break
-		query.transform.origin = start + clear
-		remaining = _slide_off_surface(remaining - clear, hit, keep_walkable)
+		normals.append(collision_normal)
+		remaining *= 1.0 - safe
 	return moved
 
 
-func _slide_off_surface(motion: Vector3, hit: Dictionary, keep_walkable: bool) -> Vector3:
+func _wall_normal(hit: Dictionary, keep_walkable: bool) -> Vector3:
 	var normal: Vector3 = hit.get("normal", Vector3.ZERO)
 	if keep_walkable and absf(normal.y) >= WALKABLE_NORMAL_Y:
-		return motion
+		return Vector3.ZERO
 	normal.y = 0.0
-	normal = normal.normalized()
-	# An overlap from a moving prop should never block backing out of it.
-	return motion - normal * minf(0.0, motion.dot(normal))
+	return normal.normalized()
+
+
+func _along_contacts(motion: Vector3, normals: Array[Vector3]) -> Vector3:
+	if _clears_contacts(motion, normals):
+		return motion
+	var closest := Vector3.ZERO
+	var error := motion.length_squared()
+	for normal in normals:
+		var tangent := motion - normal * motion.dot(normal)
+		var distance := tangent.distance_squared_to(motion)
+		if distance < error and _clears_contacts(tangent, normals):
+			closest = tangent
+			error = distance
+	return closest
+
+
+func _clears_contacts(motion: Vector3, normals: Array[Vector3]) -> bool:
+	for normal in normals:
+		if motion.dot(normal) < -0.0001:
+			return false
+	return true
 
 
 func step(delta: float, wish: Vector3, yaw: float, jump: bool, motors: bool, brace: bool = false, riding: bool = false, aim_pitch := 0.0) -> void:
