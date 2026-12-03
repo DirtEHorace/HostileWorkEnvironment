@@ -340,7 +340,7 @@ func step(delta: float, wish: Vector3, yaw: float, jump: bool, motors: bool, bra
 			body.apply_torque((inverse_inertia.inverse() * angular_accel).limit_length(body.mass * 35.0))
 
 
-func impulse(value: Vector3, at: Vector3) -> void:
+func impulse(value: Vector3, at: Vector3, can_stagger := true) -> void:
 	var body := bodies[0]
 	if at.is_finite():
 		for candidate: RigidBody3D in bodies:
@@ -349,7 +349,8 @@ func impulse(value: Vector3, at: Vector3) -> void:
 		body.apply_impulse(value, at - body.global_position)
 	else:
 		body.apply_central_impulse(value)
-	stagger = maxf(stagger, clampf((value.length() / total_mass - 0.6) * 0.18, 0.0, 1.2))
+	if can_stagger:
+		stagger = maxf(stagger, clampf((value.length() / total_mass - 0.6) * 0.18, 0.0, 1.2))
 	for limb: RigidBody3D in bodies:
 		limb.sleeping = false
 

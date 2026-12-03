@@ -1804,7 +1804,7 @@ func _shot_contact(shot: RumbleProjectile, collider: Object, at: Vector3, _norma
 	if shot.kind in Catalog.OBJECTIVE_ITEMS:
 		if target and _can_damage(target, shot.owner_id):
 			shot.armed = false
-			_damage(target, shot.owner_id, shot.damage, shot.impact_velocity.normalized() * shot.knockback, shot.kind, at)
+			_thrown_hit(target, shot, at)
 		elif not target:
 			_part_impact(shot, collider, _pickup_for(collider), at, _normal)
 		return
@@ -1825,7 +1825,7 @@ func _shot_contact(shot: RumbleProjectile, collider: Object, at: Vector3, _norma
 			_shield_hit(target, shot.owner_id, at)
 			return
 		var landed := _can_damage(target, shot.owner_id)
-		_damage(target, shot.owner_id, shot.damage, shot.impact_velocity.normalized() * shot.knockback, shot.kind, at)
+		_thrown_hit(target, shot, at)
 		if landed and shot.has_meta("hot_seat"):
 			_seat(target)
 	if shot.charged >= 0.8 and not shot.has_meta("burst_spent") and str(Catalog.component(shot.kind, shot.component_id).special) == "rocket":
@@ -1907,12 +1907,17 @@ func _can_damage(target: RumbleActor, attacker: int) -> bool:
 		and target.actor_id != attacker and not target.piloting and not arena.in_break_room(target.position)
 
 
-func _damage(target: RumbleActor, attacker: int, amount: float, impulse: Vector3, weapon: String, at: Vector3 = Vector3.INF, component: String = "") -> void:
+func _thrown_hit(target: RumbleActor, shot: RumbleProjectile, at: Vector3) -> void:
+	var impulse := shot.impact_velocity.normalized() * shot.knockback
+	_damage(target, shot.owner_id, shot.damage, impulse, shot.kind, at, "", false)
+
+
+func _damage(target: RumbleActor, attacker: int, amount: float, impulse: Vector3, weapon: String, at: Vector3 = Vector3.INF, component: String = "", can_stagger := true) -> void:
 	if not _can_damage(target, attacker):
 		return
 	target.health = maxf(0.0, target.health - amount)
 	if impulse.length_squared() > 0.0001:
-		target.apply_impulse(impulse.limit_length(20.0) * 8.0 + Vector3.UP * 12.0, at)
+		target.apply_impulse(impulse.limit_length(20.0) * 8.0 + Vector3.UP * 12.0, at, can_stagger)
 	var lethal := target.health <= 0.0
 	if lethal and weapon == "rpg" and component == "memo":
 		target._rig.scatter(impulse)

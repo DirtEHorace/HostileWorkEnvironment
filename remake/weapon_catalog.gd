@@ -868,7 +868,7 @@ static func _finish(title: String, color: Color, material: String, parts: Array)
 		var soft: bool = part.material == "fabric"
 		var data := {"id": part.id, "title": part.title, "bounds": bounds,
 			"damage": clampf(16.0 + sqrt(mass) * 8.0 - (5.0 if soft else 0.0), 12.0, 65.0),
-			"speed": clampf(36.0 / (1.0 + sqrt(mass) * 0.19), 12.0, 36.0),
+			"speed": clampf(72.0 / (1.0 + sqrt(mass) * 0.19), 24.0, 72.0),
 			"knockback": clampf(3.0 + sqrt(mass) * 2.3, 3.0, 17.0),
 			"recovery": clampf(0.14 + sqrt(mass) * 0.085, 0.16, 0.65),
 			"material": part.material, "throw_scale": 1.0,

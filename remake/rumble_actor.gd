@@ -294,9 +294,9 @@ func _movement_fraction(origin: Vector3, motion: Vector3) -> float:
 	return get_world_3d().direct_space_state.cast_motion(query)[0]
 
 
-func apply_impulse(impulse: Vector3, at: Vector3 = Vector3.INF) -> void:
+func apply_impulse(impulse: Vector3, at: Vector3 = Vector3.INF, can_stagger := true) -> void:
 	if simulation_enabled and is_instance_valid(_rig) and impulse.is_finite():
-		_rig.impulse(impulse, at)
+		_rig.impulse(impulse, at, can_stagger)
 
 
 func capture_physics() -> Array:
