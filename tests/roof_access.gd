@@ -44,6 +44,19 @@ func _run() -> void:
 		Vector3(17.1, top, -16.5)])
 	for index in stairs.size() - 1:
 		check(game.arena._clear(stairs[index], stairs[index + 1]), "Stairwell segment %d has support and player clearance" % index)
+	check(game.roof.flight_at.is_equal_approx(RumbleArena.HELIPAD_CENTER), "Helicopter parks at the painted helipad center")
+	var flashes := game.menu.reduced_flashes
+	var motion := game.menu.reduced_motion
+	game.menu.reduced_flashes = true
+	game.menu.settings_changed.emit()
+	check(game.arena._disco_material.get_shader_parameter("animate_tiles") == false, "Reduced Flashes freezes the disco tiles")
+	game.menu.reduced_flashes = false
+	game.menu.reduced_motion = false
+	game.menu.settings_changed.emit()
+	check(game.arena._disco_material.get_shader_parameter("animate_tiles") == true, "Normal settings animate the disco tiles")
+	game.menu.reduced_flashes = flashes
+	game.menu.reduced_motion = motion
+	game.menu.settings_changed.emit()
 	player = game._spawn_actor(1, "Helicopter pilot", false)
 	opponent = game._spawn_actor(2, "Ground defender", false)
 	opponent.protected_until = 0.0
