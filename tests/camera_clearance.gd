@@ -60,12 +60,15 @@ func run() -> void:
 	var close_wall := panel(-0.38, Vector3(4, 4, 0.08), Color.GREEN)
 	await physics_frame
 	await physics_frame
-	actor._process(0.016)
-	var arms: AABB = actor._view.global_transform * actor._arm_bounds
-	if not actor._view.visible or arms.position.z < -0.34:
-		push_error("First-person arms disappear or extend through a close wall")
-		quit(1)
-		return
+	for attempt in range(2):
+		actor.animate_action("fire")
+		for dt: float in [0.016, 0.056, 0.12]:
+			actor._process(dt)
+			var arms: AABB = actor._view.global_transform * actor._arm_bounds
+			if not actor._view.visible or arms.position.z < -0.34:
+				push_error("Throwing arms disappear or extend through a close wall")
+				quit(1)
+				return
 	close_wall.free()
 	await physics_frame
 	await physics_frame
