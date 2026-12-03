@@ -7,11 +7,12 @@ var simulation_enabled := false
 var pilot_camera: Camera3D
 var aim_yaw := 0.0
 var aim_pitch := 0.0
+var impact_actor_id := 0
 
 
 func _ready() -> void:
 	collision_layer = 0
-	collision_mask = 1
+	collision_mask = 1 | 2
 	var shape := CollisionShape3D.new()
 	var sphere := SphereShape3D.new()
 	sphere.radius = 0.16
@@ -62,6 +63,10 @@ func simulate(delta: float, move: Vector2, yaw: float, pitch: float) -> bool:
 	var direction := (Basis(Vector3.UP, aim_yaw) * Basis(Vector3.RIGHT, aim_pitch) * Vector3.FORWARD).normalized()
 	velocity = direction * 13.0
 	var collision := move_and_collide(velocity * delta)
+	if collision:
+		var collider := collision.get_collider()
+		if is_instance_valid(collider):
+			impact_actor_id = int(collider.get_meta("actor_id", 0))
 	remaining = maxf(0.0, remaining - delta)
 	return collision != null or remaining <= 0.0
 

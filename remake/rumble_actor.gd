@@ -270,8 +270,12 @@ func _physics_process(delta: float) -> void:
 		return
 	if simulation_enabled:
 		var wish := _wish_velocity(_motor_input)
-		var jump: bool = grapple_holder == 0 and grapple_target == 0 and _motor_input.get("jump", false)
-		_rig.step(delta, wish, aim_yaw, jump and not _jump_held and not riding, not piloting and motor_enabled and health > 0.0 and dead_until <= Time.get_ticks_msec() * 0.001, riding, aim_pitch)
+		var jump := bool(_motor_input.get("jump", false))
+		var now := Time.get_ticks_msec() * 0.001
+		var can_jump := grapple_holder == 0 and grapple_target == 0 and not riding \
+			and seated_until <= now and not bool(_motor_input.get("plane_control", false))
+		var motors := not piloting and motor_enabled and health > 0.0 and dead_until <= now
+		_rig.step(delta, wish, aim_yaw, jump and not _jump_held, motors, riding, aim_pitch, can_jump)
 		last_input_tick = int(_motor_input.get("input_tick", last_input_tick))
 		_jump_held = jump
 	else:
@@ -640,7 +644,8 @@ func _process(delta: float) -> void:
 			_eye_snap = false
 		else:
 			eye = head.get_global_transform_interpolated().origin + Vector3.UP * 0.05
-			eye.y = lerpf(_camera_position.y, eye.y, 1.0 - exp(-delta * 16.0))
+			var follow := 32.0 if _rig.in_jump else 16.0
+			eye.y = lerpf(_camera_position.y, eye.y, 1.0 - exp(-delta * follow))
 	if is_local and not simulation_enabled:
 		var blend := 1.0 - exp(-24.0 * delta)
 		if _can_predict_view():

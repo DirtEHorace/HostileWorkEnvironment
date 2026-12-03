@@ -40,6 +40,8 @@ const KILLSTREAK_RADAR := 6
 const KILLSTREAK_HR := 9
 const KILLSTREAK_RIFLE := 12
 const PLANE_SECONDS := 20.0
+const PLANE_BLAST_RADIUS := 5.0
+const PLANE_BLAST_DAMAGE := 100.0
 const RADAR_SECONDS := 36.0
 const RADAR_PING_INTERVAL := 4.0
 const HR_BURN_SECONDS := 10.0
@@ -806,6 +808,7 @@ func _physics_process(delta: float) -> void:
 				actor_command = command.duplicate()
 				actor_command["move"] = Vector2.ZERO
 				actor_command["jump"] = false
+				actor_command["plane_control"] = true
 				actor_command["slide"] = false
 				actor_command["sprint"] = false
 			actor.simulate(delta, actor_command)
@@ -2290,6 +2293,10 @@ func _spawn_plane(id: int, position: Vector3, yaw: float, pitch: float, authorit
 	aircraft.remaining = PLANE_SECONDS
 	aircraft.simulation_enabled = authoritative
 	add_child(aircraft)
+	var owner: RumbleActor = actors.get(id)
+	if authoritative and owner:
+		for limb: RigidBody3D in owner._rig.bodies:
+			aircraft.add_collision_exception_with(limb)
 	aircraft.global_position = position
 	aircraft.set_pilot_aim(yaw, pitch)
 	planes[id] = aircraft
@@ -2303,11 +2310,17 @@ func _detonate_plane(id: int) -> void:
 	var at := plane.global_position
 	_broadcast("combat_event", ["burst", id, 0, at, "plane_grenade"])
 	for target: RumbleActor in actors.values():
-		var offset := target.position + Vector3.UP - at
-		if target.actor_id != id and offset.length() < 5.0 and _line_clear(at, target.position + Vector3.UP):
-			var damage := 75.0 * (1.0 - offset.length() / 5.0)
-			damage *= _shielded_blast(target, at)
-			_damage(target, id, damage, offset.normalized() * 8.0, "plane_grenade", at)
+		if target.actor_id == id or not _can_damage(target, id):
+			continue
+		var center := target.position + Vector3.UP
+		var offset := center - at
+		var direct := target.actor_id == plane.impact_actor_id
+		var distance := offset.length()
+		if not direct and (distance >= PLANE_BLAST_RADIUS or not _line_clear(at, center)):
+			continue
+		var falloff := 1.0 if direct else 1.0 - distance / PLANE_BLAST_RADIUS
+		var damage := PLANE_BLAST_DAMAGE * falloff * _shielded_blast(target, at)
+		_damage(target, id, damage, offset.normalized() * 8.0, "plane_grenade", at)
 	_remove_plane(id)
 
 

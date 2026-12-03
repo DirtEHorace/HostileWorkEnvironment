@@ -38,6 +38,7 @@ func _run() -> void:
 	check(game.ui._killstreak_bar.next_tier == 12, "highest banked reward is marked next")
 	check(game.ui._status_strip.text.contains("KILLSTREAK 12 READY"), "status strip names the next banked reward")
 	await check_stack(player, victim)
+	await check_plane_damage(player, victim)
 	game.leave_session()
 	game.queue_free()
 	await process_frame
@@ -138,6 +139,28 @@ func check_stack(player, victim) -> void:
 	check(not game.planes.has(1), "F detonates the active plane")
 	game._update_local_ui(0.016)
 	check(game.ui._killstreak_bar.available.is_empty() and game.ui._killstreak_bar.next_tier == 0, "ability bar clears when the stack is spent")
+
+
+func check_plane_damage(player, victim) -> void:
+	game.set_physics_process(false)
+	var start := Vector3(0, 40, 0)
+	player.reset_at(start - Vector3.UP)
+	victim.reset_at(start + Vector3.FORWARD * 3.0 - Vector3.UP)
+	victim.protected_until = 0.0
+	var splash = game.actors[-2]
+	splash.reset_at(start + Vector3.RIGHT * 8.0 - Vector3.UP)
+	splash.protected_until = 0.0
+	await physics_frame
+	var plane = game._spawn_plane(1, start, 0.0, 0.0, true)
+	var detonated: bool = plane.simulate(0.4, Vector2.ZERO, 0.0, 0.0)
+	check(detonated and plane.impact_actor_id == victim.actor_id, "plane ignores its owner and detonates on a direct employee hit")
+	splash.reset_at(plane.global_position + Vector3.RIGHT * 2.5 - Vector3.UP)
+	splash.protected_until = 0.0
+	var owner_health: float = player.health
+	game._detonate_plane(1)
+	check(is_zero_approx(victim.health), "direct paper airplane impact deals 100 damage")
+	check(is_equal_approx(splash.health, 50.0), "paper airplane splash deals half damage at 2.5 m")
+	check(player.health == owner_health, "paper airplane blast excludes its owner")
 
 
 func notices_text() -> String:

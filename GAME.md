@@ -53,7 +53,7 @@ Kills are counted per actor, are awarded only through authoritative damage, and 
 
 | Kills | Reward | Details |
 | --- | --- | --- |
-| 3 | Paperwork Airstrike | `F` launches a controllable paper airplane carrying one grenade. `F` or left mouse detonates it early; otherwise it detonates after 20 seconds. The blast has a 5 m radius, requires line of sight, and excludes its owner. No announcement. |
+| 3 | Paperwork Airstrike | `F` launches a controllable paper airplane carrying one grenade. It detonates on impact, after 20 seconds, or when triggered early with `F` or left mouse. A direct hit deals 100 damage; splash falls linearly from 100 at the blast center to zero at 5 m, requires line of sight, and excludes its owner. No announcement. |
 | 6 | Security Camera Access | `F` starts 36 seconds of static enemy pings every 4 seconds. Announces **The walls have ears** when earned. |
 | 9 | Human Resource Firing | `F` grants three marks, then each `F` while aiming marks one living enemy. Each marked employee loses 50 of 100 base health as ten 5-damage ticks over 10 seconds, credited to the attacker, with zero impulse. Announces **You're fired!** when earned. |
 | 12 | Active Shooter | `F` grants a semi-automatic M16 with 60 rounds, and each later `F` fires one. Each hit deals 50 damage, so two shots KO a 100-health employee; misses still spend ammo. Announces **There's an active shooter in the buildling.** when earned. |

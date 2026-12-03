@@ -61,6 +61,7 @@ func run() -> void:
 	check(absf(actor.velocity.x) < 0.3 and actor.position.x - release_x < 0.26, "sprint stops within five ticks on release")
 	var before := actor.global_position.y
 	await frames(1, {"jump": true})
+	check(actor.velocity.y > 6.0, "jump gets its upward kick on the first physics tick")
 	var apex := 0.0
 	var apex_tick := 0
 	var land_tick := 0
@@ -76,6 +77,21 @@ func run() -> void:
 	print("Jump: %.2fm apex at %.2fs; landing at %.2fs" % [apex, apex_tick / 60.0, land_tick / 60.0])
 	check(apex > 0.7 and apex < 1.25 and apex_tick <= 22, "jump clears low obstacles and peaks quickly")
 	check(land_tick > apex_tick and land_tick <= 40, "jump returns to floor within two thirds of a second")
+	await frames(20)
+	await frames(1, {"jump": true})
+	for tick in 40:
+		await frames(1)
+		if actor.velocity.y < 0.0 and actor.position.y - before < 0.55:
+			break
+	check(not actor.is_on_floor(), "second jump is tapped while still airborne")
+	await frames(1, {"jump": true})
+	var buffered_takeoff := false
+	for tick in 8:
+		await frames(1)
+		if actor.velocity.y > 6.0:
+			buffered_takeoff = true
+			break
+	check(buffered_takeoff, "a tap just before landing triggers the next jump")
 	await frames(150)
 	actor.reset_at(Vector3(0, 0, 15))
 	var step_height := 0.0

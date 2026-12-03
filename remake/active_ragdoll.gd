@@ -8,9 +8,13 @@ const GROUND_BRAKE := 190.0
 const COUNTER_STRAFE := 230.0
 const WALKABLE_NORMAL_Y := 0.62
 const STEP_CLEARANCE := 0.46
-const JUMP_SPEED := 6.8
-const EXTRA_JUMP_GRAVITY := 11.0
-const EXTRA_DESCENT_GRAVITY := 18.0
+## Snappy jump: a quick rise and a firmer fall, with stored presses and a short
+## coyote window so taps near a landing or ledge still fire instead of eating input.
+const JUMP_SPEED := 7.6
+const EXTRA_JUMP_GRAVITY := 17.5
+const EXTRA_DESCENT_GRAVITY := 24.0
+const JUMP_BUFFER := 0.12
+const COYOTE_TIME := 0.10
 var bodies: Array[RigidBody3D] = []
 var rest: Array[Vector3] = []
 var targets: Array = []
@@ -24,6 +28,8 @@ var held_pickup: RumblePickup
 var stagger := 0.0
 var phase := 0.0
 var jump_lock := 0.0
+var jump_buffer := 0.0
+var coyote := 0.0
 var in_jump := false
 var total_mass := 0.0
 var gust_owner := 0
@@ -169,6 +175,8 @@ func teleport(feet: Vector3, yaw: float) -> void:
 	_samples.clear()
 	stagger = 0.0
 	jump_lock = 0.0
+	jump_buffer = 0.0
+	coyote = 0.0
 	in_jump = false
 	grounded = false
 
@@ -316,7 +324,7 @@ func _clears_contacts(motion: Vector3, normals: Array[Vector3]) -> bool:
 	return true
 
 
-func step(delta: float, wish: Vector3, yaw: float, jump: bool, motors: bool, riding: bool = false, aim_pitch := 0.0) -> void:
+func step(delta: float, wish: Vector3, yaw: float, jump: bool, motors: bool, riding: bool = false, aim_pitch := 0.0, can_jump := true) -> void:
 	stagger = maxf(0.0, stagger - delta)
 	jump_lock = maxf(0.0, jump_lock - delta)
 	var pelvis := bodies[0]
@@ -333,7 +341,14 @@ func step(delta: float, wish: Vector3, yaw: float, jump: bool, motors: bool, rid
 				continue
 			ground_y = maxf(ground_y, hit.position.y)
 	var deck := preload("res://remake/segway.gd").DECK_HEIGHT if riding else 0.0
-	grounded = ground_y != -INF and pelvis.global_position.y - ground_y < 1.12 + deck and jump_lock <= 0.0
+	var support_height := 0.92 if in_jump else 1.12
+	grounded = ground_y != -INF and pelvis.global_position.y - ground_y < support_height + deck and jump_lock <= 0.0
+	if not motors or not can_jump:
+		jump_buffer = 0.0
+		coyote = 0.0
+	else:
+		jump_buffer = JUMP_BUFFER if jump else maxf(0.0, jump_buffer - delta)
+		coyote = COYOTE_TIME if grounded else maxf(0.0, coyote - delta)
 	if not motors:
 		in_jump = false
 		return
@@ -342,9 +357,13 @@ func step(delta: float, wish: Vector3, yaw: float, jump: bool, motors: bool, rid
 	if grounded:
 		in_jump = false
 		support = clampf((ground_y + deck + PELVIS_HEIGHT - pelvis.global_position.y) * 110.0 - pelvis.linear_velocity.y * 18.0 + 9.8, 0.0, 85.0)
-	if jump and grounded:
+	if jump_buffer > 0.0 and coyote > 0.0:
+		# A late ledge jump or buffered landing jump gets the same upward kick.
+		var kick := JUMP_SPEED - minf(0.0, pelvis.linear_velocity.y)
 		for body: RigidBody3D in bodies:
-			body.apply_central_impulse(Vector3.UP * body.mass * JUMP_SPEED)
+			body.apply_central_impulse(Vector3.UP * body.mass * kick)
+		jump_buffer = 0.0
+		coyote = 0.0
 		in_jump = true
 		jump_lock = 0.18
 		grounded = false
