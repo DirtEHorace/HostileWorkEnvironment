@@ -68,14 +68,14 @@ On the host, use `readlink /opt/hwe/current` to see the deployed revision, `jour
 - Before each four-minute round, everyone stages empty-handed in the locked break room for 30 seconds. The four-minute clock starts when the door opens. Use your locker there to switch items between their default throw and alt abilities. The eight loose objects can then be grabbed, but the break room stays a safe zone: fight outside it. Late arrivals spawn on the main floor with the current score and clock. After the twelve-second recap, everyone stages together again.
 - One KO earns one point. A positive tied lead at time expiry triggers up to thirty seconds of overtime: take the outright lead to win. A remaining tie is a draw.
 - Players are always physical: eleven rigid bodies and ten limited joints form a force-driven active ragdoll. A KO disables its motors for three seconds, then resets the same bodies, not a separate corpse.
-- Every throw detaches the next authored piece at its actual physical source pose with inherited point velocity. Tap for a quick throw or hold for half a second for full power; either spends exactly one piece. A tap in the last 0.1 seconds of recovery queues the next throw. Full-size rigid-body projectiles tumble, bounce, and remain as recoverable, disarmed debris when resting, with a 25-second lifetime.
+- Every throw detaches the next authored piece at its actual physical source pose with inherited point velocity. Left-click to throw one piece immediately; click repeatedly to empty the object. Hold right mouse and release for a charged throw (full power at half a second). Full-size rigid-body projectiles tumble, bounce, and remain as recoverable, disarmed debris when resting, with a 25-second lifetime.
 - Grab office furnishings and landscaping from 293 authored assemblies. Your hands and carried items stop you from walking into walls or furniture and stay visible on contact. You can run over spent debris and still pick it up. Dropping releases the same object under gravity when there is room.
-- Counter incoming pieces or shove nearby rivals. Physically heavy pieces can be braced against rather than reflected, regardless of charge.
+- Shove nearby rivals at close range.
 - The circular top-right minimap shows the current floor's authored walls, partitions, and large furnishings, plus your facing and any security-camera pings.
 - Consecutive KOs bank server-authoritative rewards at 3, 6, 9, and 12 kills: Paperwork Airstrike, Security Camera Access, Human Resource Firing, and the M16 Active Shooter. A KO resets the victim's streak.
 - Banked rewards fill icons in the bottom-right ability bar. `F` activates the highest banked reward first, so a later 6-kill reward must be used before an earlier 3-kill reward; left mouse still detonates a plane in flight.
 - With empty hands, aim at a nearby employee and hold **Interact** to grapple. Tap **Attack** to punch and release **Interact** to let go. If grabbed, hold **Brace** for one second to escape.
-- Scoreboards show score, deaths, and successful counters. Supplies replenish during the match.
+- Scoreboards show score and deaths. Supplies replenish during the match.
 
 ### Roof Access
 
@@ -97,9 +97,9 @@ Default controller labels use the Xbox/Godot convention; physical labels vary by
 | Jump | `Space` | A |
 | Brace (stronger balance, slower movement) | `Ctrl` | B |
 | Grab / drop / swap / enter door / board or exit helicopter | `E` | X |
-| Throw next piece / hold to charge / fire a helicopter missile | Left mouse | Right trigger |
+| Throw next piece / fire a helicopter missile | Left mouse | Right trigger |
 | Activate killstreak (otherwise shove) | `F` | Right shoulder |
-| Timed counter | Right mouse | Left trigger |
+| Hold to charge / release to throw | Right mouse | Left trigger |
 | Shove fallback | Left mouse when empty-handed | Right shoulder when no streak is banked |
 | Hold standings | `Tab` | Back / View |
 | Menu | `Esc` | Start / Menu |
@@ -149,7 +149,7 @@ Loose furnishings use compound rigid-body collision; toilet lids, fridge doors, 
 
 The limits are 64 flying/debris pieces and 32 runtime pickup assemblies, including held starters and space reserved for roof objectives and crash wreckage. The initial scene has 293 original assemblies with starter chairs reserved for live-round joins and respawns. Ordinary runtime pickups expire only when unheld, sleeping, and past their 60-second deadline. Originals restock only when unavailable, at a clear home pose; blocked returns retry after two seconds. Global restocks skip existing active assemblies rather than repairing them.
 
-Protocol 17 carries the struck surface and contact strength so listeners hear the same collision, plus felled trees, Segway position and rider, lockers, and grounds tools. Clients interpolate frozen replicas, including orientations, with replicated velocities, sleep, and articulated-body state. Snapshots carry per-actor killstreak stacks, active plane poses, minions, and roof access state; camera pings use reliable targeted RPCs. Player/combat snapshots target 20 Hz on unreliable channel 3, bounded to 262144 decoded bytes and 64 fragments of 960 bytes. Authored furniture is sent in independent compressed batches so stale or lost batches do not stall player motion. Each compressed frame is still all-or-nothing. Local aim is immediate, but movement waits for server state.
+Protocol 18 carries the struck surface and contact strength so listeners hear the same collision, plus felled trees, Segway position and rider, lockers, and grounds tools. Clients interpolate frozen replicas, including orientations, with replicated velocities, sleep, and articulated-body state. Snapshots carry per-actor killstreak stacks, active plane poses, minions, and roof access state; camera pings use reliable targeted RPCs. Player/combat snapshots target 20 Hz on unreliable channel 3, bounded to 262144 decoded bytes and 64 fragments of 960 bytes. Authored furniture is sent in independent compressed batches so stale or lost batches do not stall player motion. Each compressed frame is still all-or-nothing. Local aim is immediate, but movement waits for server state.
 
 Active-ragdoll balance/locomotion, furniture mass and joint tuning, and fast rotating/thin-body CCD and contact-query edge cases remain risks. There is no rollback, lag compensation, replay, progression, matchmaking, or relay. Bot skill is randomized, not user-selected.
 

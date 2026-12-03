@@ -23,7 +23,6 @@ var ammo: int:
 	get:
 		return remaining_parts.size()
 var protected_until: float = 0.0
-var counter_until: float = 0.0
 var dead_until: float = 0.0
 ## Hot Seat: until this time the employee sits pinned in a conjured chair.
 var seated_until: float = 0.0
@@ -361,7 +360,6 @@ func reset_at(pos: Vector3) -> void:
 	_motor_input.clear()
 	dead_until = 0.0
 	protected_until = 0.0
-	counter_until = 0.0
 	velocity = Vector3.ZERO
 	_jump_held = false
 	_action_left = 0.0
@@ -506,7 +504,6 @@ func animate_action(kind: String) -> void:
 			_action_duration = 0.0
 		"fire", "throw": _action_duration = 0.18
 		"shove": _action_duration = 0.32
-		"counter": _action_duration = 0.42
 		_: _action_duration = 0.0
 	_action_left = _action_duration
 
@@ -579,7 +576,6 @@ func _process(delta: float) -> void:
 	_charge_pose = lerpf(_charge_pose, charge_target, 1.0 - exp(-delta * 14.0))
 	var fire := pow(_action_left / _action_duration, 1.6) if _action in ["fire", "throw"] and _action_left > 0.0 else 0.0
 	var shove := action if _action == "shove" else 0.0
-	var countering := counter_until > Time.get_ticks_msec() * 0.001 or (_action == "counter" and _action_left > 0.0)
 	var motion := 0.0 if _reduced_motion else 1.0
 	var head := _rig.bodies[2]
 	var eye := head.global_position + Vector3.UP * 0.05
@@ -618,9 +614,6 @@ func _process(delta: float) -> void:
 	var gesture := 0.35 if _reduced_motion else 1.0
 	_view.position += (Vector3(0.045, 0.015, 0.025) * _charge_pose + Vector3(-0.035, 0.025, -0.10) * fire + Vector3(-0.075, 0.015, -0.15) * shove) * gesture
 	_view.rotation += (Vector3(0.18, -0.22, -0.16) * _charge_pose + Vector3(-0.16, 0.12, 0.08) * fire + Vector3(-0.06, 0.0, -0.08) * shove) * gesture
-	if countering:
-		_view.position += Vector3(-0.07, 0.055, 0.015) * gesture
-		_view.rotation += Vector3(-0.12, 0.0, 0.28) * gesture
 	var size := get_viewport().get_visible_rect().size
 	var aspect := size.x / maxf(size.y, 1.0)
 	# The compact HUD occupies the bottom corners; lift the silhouette above it.

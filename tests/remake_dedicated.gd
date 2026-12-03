@@ -10,7 +10,7 @@ var release := ""
 
 
 func physics_checks(authoritative: bool) -> void:
-	check(game.PROTOCOL == 17, "Protocol 17: leaf blower and shared power-tool input")
+	check(game.PROTOCOL == 18, "Protocol 18: split throw actions")
 	var state: Dictionary = game._snapshot()
 	check(state.frame is int and state.supplies.size() == 293 and state.planes.is_empty(), "frame, supplies, and empty plane state")
 	for data: Dictionary in state.actors:
@@ -25,7 +25,7 @@ func physics_checks(authoritative: bool) -> void:
 			check(limb.size() == 4 and limb[0] is Transform3D and limb[1] is Vector3 and limb[2] is Vector3 and limb[3] is bool, "rig transform/linear/angular/sleep schema")
 		check(data.hp == actor.health and data.parts == actor.remaining_parts, "health and exact components captured")
 		check(data.ks is Dictionary and data.ks.has("kills") and data.ks.has("available") and data.ks.available is Array and data.ks.has("plane_active") and int(data.ks.kills) >= 0, "killstreak stack is included in actor snapshots")
-		for timer: String in ["protect", "counter", "ready", "dead"]:
+		for timer: String in ["protect", "dead"]:
 			check(data[timer] >= 0.0 and is_finite(float(data[timer])), "finite relative actor timer " + timer)
 		if not authoritative:
 			check(actor._rig.targets.size() == 11, "all eleven authoritative limb positions received")
@@ -199,8 +199,6 @@ func server() -> void:
 				game.roof.health = 0.0
 				victim.reset_at(Vector3(5, 0.1, 9))
 				victim.protected_until = 0.0
-				victim.counter_until = game._now() + 0.75
-				game.counter_ready[victim.actor_id] = game._now() + 4.0
 				var nodes: int = victim._rig.get_child_count()
 				game._damage(victim, 0, 1000.0, Vector3(3, 0, 0), "chair")
 				check(victim.health == 0.0 and not victim.motor_enabled, "server KO disables motors")
@@ -233,7 +231,7 @@ func server() -> void:
 			check(game.pending_peers.is_empty(), "no pending peers after disconnects")
 			for id in joined:
 				check(id in departed, "real peer disconnect observed")
-				for data: Dictionary in [game.actors, game.brains, game.commands, game.command_times, game.charge_starts, game.attack_ready, game.counter_ready, game.counter_scores, game.remote_targets]:
+				for data: Dictionary in [game.actors, game.brains, game.commands, game.command_times, game.charge_starts, game.attack_ready, game.remote_targets]:
 					check(not data.has(id), "departed human removed from session bookkeeping")
 			FileAccess.open(release + ".idle", FileAccess.WRITE).close()
 			while not FileAccess.file_exists(release + ".rejoined") and Time.get_ticks_msec() < deadline:
@@ -330,7 +328,6 @@ func client() -> void:
 	var victim_nodes: int = victim._rig.get_child_count()
 	var saw_ko := false
 	var saw_revive := false
-	var saw_counter := false
 	var saw_motion := false
 	var saw_tilt := false
 	var saw_reveal := false
@@ -379,9 +376,18 @@ func client() -> void:
 			var runner: RumbleActor = game.actors[id]
 			var held := runner._rig.held_pickup
 			if is_instance_valid(held) and held.local_grip and runner.camera.global_position.y > 50.0 and Vector2(runner.velocity.x, runner.velocity.z).length() > 5.0:
-				var pose := held.grip_pose(runner.camera.global_position - Vector3.UP * 0.33, runner.aim_yaw, runner.aim_pitch)
-				check(held.global_position.distance_to(pose.origin) < 0.08, "chair tracks sprinting, turning client's camera")
-				grip_samples += 1
+				# Sample the grip and camera after they both consume the latest pose.
+				runner._process(0.0)
+				var anchor := runner.camera.global_position - Vector3.UP * 0.33
+				var pose := held.grip_pose(anchor, runner.aim_yaw, runner.aim_pitch)
+				var bounds := held._carry_bounds()
+				var travel := pose * bounds.get_center() - anchor
+				var clearance := RumblePickup.clear_visual_travel(runner.get_world_3d().direct_space_state,
+					held._carry_shape, Transform3D(pose.basis, anchor), travel, held.collision_rids())
+				check(held.visible, "carried chair stays visible on the client")
+				if clearance >= 1.0:
+					check(held.global_position.distance_to(pose.origin) < 0.08, "chair tracks sprinting, turning client's camera in clear space")
+					grip_samples += 1
 		saw_reveal = saw_reveal or game.ui._event.text == game.RoofAccess.REVEAL_BANNER
 		for shot: RumbleProjectile in game.projectiles.values():
 			saw_memo = saw_memo or (shot.is_office_rocket() and shot.position.y > 45 and shot.position.z < 5)
@@ -398,11 +404,10 @@ func client() -> void:
 		if not target.is_empty() and Time.get_ticks_msec() > end - 8500:
 			saw_motion = saw_motion or target.v.length() > 0.3
 			saw_tilt = saw_tilt or target.t.basis.y.normalized().dot(Vector3.UP) < 0.98
-		saw_counter = saw_counter or victim.counter_until > game._now()
 		if victim.health <= 0.0:
 			if not saw_ko:
 				physics_checks(false)
-				check(victim.dead_until > game._now() and game.counter_ready[victim_id] > game._now(), "received KO and counter recovery timers")
+				check(victim.dead_until > game._now(), "received KO recovery timer")
 			saw_ko = true
 			check(not victim.motor_enabled and victim._rig.targets.size() == 11, "KO motors disabled, all eleven body poses received")
 			check(victim._rig.get_child_count() == victim_nodes, "client KO adds no limb/joint nodes")
@@ -413,7 +418,7 @@ func client() -> void:
 	check(game.local_pose_frame > initial_frame, "local pose datagrams advance independently of complete world snapshots")
 	if id == humans().back():
 		check(grip_samples >= 5, "observed moving local grip over network")
-	check(saw_ko and saw_revive and saw_counter, "client lifecycle KO=%s revive=%s counter=%s" % [saw_ko, saw_revive, saw_counter])
+	check(saw_ko and saw_revive, "client lifecycle KO=%s revive=%s" % [saw_ko, saw_revive])
 	check(saw_motion and saw_tilt, "selected chair snapshot motion=%s tilt=%s" % [saw_motion, saw_tilt])
 	check(saw_reveal, "Both clients display the reveal banner during the round")
 	check(saw_memo and saw_desk_debris, "replicated memo flight=%s and blast debris=%s" % [saw_memo, saw_desk_debris])

@@ -124,11 +124,10 @@ func _run() -> void:
 		check(contact.shot != owned, "owner collision exceptions suppress own contacts")
 	await frames(12)
 	check(owned.get_collision_exceptions().is_empty(), "owner exception released after travel and grace time")
-	var old_position := owned.position
-	owned.deflect(8, Vector3.BACK, [])
-	check(owned.position == old_position and owned.velocity.length() <= 30.0, "deflection bounded without teleport")
+	owned.velocity = Vector3.BACK * 30.0
+	owned.arm(8, [])
 	check(owned.armed and not owned.has_hit(42) and owned.owner_id == 8, "new throw clears victims and re-arms")
-	check(owned.owner_body == null, "deflection discards stale owner reference")
+	check(owned.owner_body == null, "rearming discards stale owner reference")
 	await frames(20)
 	var rethrow_contacts := 0
 	for contact in contacts:

@@ -13,7 +13,7 @@ const Effects = preload("res://remake/rumble_effects.gd")
 const RoofAccess = preload("res://remake/roof_access.gd")
 const Minion = preload("res://remake/rumble_minion.gd")
 const LoadoutRules = preload("res://remake/loadouts.gd")
-const PROTOCOL := 17
+const PROTOCOL := 18
 const POWER_TOOLS := ["chainsaw", "leaf_blower"]
 const GUST_RANGE := 9.0
 const Segway = preload("res://remake/segway.gd")
@@ -64,8 +64,6 @@ var charge_starts: Dictionary = {}
 const THROW_BUFFER := 0.10
 var buffered_taps: Dictionary = {}
 var attack_ready: Dictionary = {}
-var counter_ready: Dictionary = {}
-var counter_scores: Dictionary = {}
 var killstreaks: Dictionary = {}
 var burn_effects: Dictionary = {}
 var pickup_returns: Dictionary = {}
@@ -221,7 +219,7 @@ func _register_inputs() -> void:
 		var event := InputEventKey.new()
 		event.physical_keycode = keys[action]
 		InputMap.action_add_event(action, event)
-	for action: String in ["attack", "counter"]:
+	for action: String in ["attack", "charged_throw"]:
 		if not InputMap.has_action(action):
 			InputMap.add_action(action)
 		InputMap.action_erase_events(action)
@@ -311,7 +309,7 @@ func leave_session(message: String = "") -> void:
 	for plane: PaperPlane in planes.values():
 		plane.free()
 	planes.clear()
-	for data: Dictionary in [brains, commands, command_times, charge_starts, attack_ready, counter_ready, counter_scores, pickup_returns, pending_peers, remote_targets, snapshot_parts]:
+	for data: Dictionary in [brains, commands, command_times, charge_starts, attack_ready, pickup_returns, pending_peers, remote_targets, snapshot_parts]:
 		data.clear()
 	killstreaks.clear()
 	burn_effects.clear()
@@ -447,7 +445,7 @@ func _remove_actor(id: int) -> void:
 	if actors.has(id):
 		actors[id].free()
 		actors.erase(id)
-	for data: Dictionary in [brains, commands, command_times, charge_starts, attack_ready, counter_ready, counter_scores, remote_targets, killstreaks, burn_effects, loadouts]:
+	for data: Dictionary in [brains, commands, command_times, charge_starts, attack_ready, remote_targets, killstreaks, burn_effects, loadouts]:
 		data.erase(id)
 
 
@@ -543,7 +541,7 @@ func _reset_round_world() -> void:
 		shot.free()
 	projectiles.clear()
 	_clear_minions()
-	for data: Dictionary in [charge_starts, attack_ready, counter_ready, counter_scores, pickup_returns]:
+	for data: Dictionary in [charge_starts, attack_ready, pickup_returns]:
 		data.clear()
 	burn_effects.clear()
 	_clear_drops()
@@ -619,6 +617,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_released("interact"):
 		_send_action("release_grapple")
 	if event.is_action_pressed("attack") and local_charge < 0.0:
+		if event is InputEventJoypadMotion and not Input.is_action_just_pressed_by_event("attack", event):
+			return
 		var active_plane: PaperPlane = planes.get(multiplayer.get_unique_id())
 		if active_plane:
 			_send_action("plane_detonate")
@@ -635,33 +635,42 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif actor and actor.weapon_kind in POWER_TOOLS:
 			_send_action("power_tool")
 		elif actor and not actor.weapon_kind.is_empty() and phase != "setup" and actor.health > 0.0:
-			if _now() + THROW_BUFFER < local_throw_ready:
-				return
-			local_charge = maxf(local_throw_ready, _now())
-			actor.set_meta("charging", true)
-			audio.play_part(actor.camera.global_position, Catalog.component(actor.weapon_kind, actor.remaining_parts[0]), false, true)
-			_send_action("charge")
+			local_throw_ready = _now() + float(Catalog.component(actor.weapon_kind, actor.remaining_parts[0]).recovery)
+			_predict_throw(actor)
+			_send_action("quick_throw")
 		else:
 			_send_action("bare_attack" if actor and actor.weapon_kind.is_empty() else "shove")
-	if event.is_action_released("attack") and local_charge >= 0.0:
+	if event.is_action_pressed("charged_throw") and local_charge < 0.0:
+		if not actor or actor.remaining_parts.is_empty() or actor.weapon_kind in POWER_TOOLS or is_shielding(actor):
+			return
+		if actor.riding or roof.pilot == actor.actor_id or planes.has(actor.actor_id) or arena.in_break_room(actor.position):
+			return
+		if actor.health <= 0.0 or phase == "setup" or _now() + THROW_BUFFER < local_throw_ready:
+			return
+		local_charge = maxf(local_throw_ready, _now())
+		actor.set_meta("charging", true)
+		audio.play_part(actor.camera.global_position, Catalog.component(actor.weapon_kind, actor.remaining_parts[0]), false, true)
+		_send_action("charge")
+	if event.is_action_released("charged_throw") and local_charge >= 0.0:
 		if actor and not actor.remaining_parts.is_empty() and not is_shielding(actor):
 			actor.set_meta("charging", false)
 			var spec := Catalog.component(actor.weapon_kind, actor.remaining_parts[0])
 			local_throw_ready = maxf(local_throw_ready, _now()) + float(spec.recovery)
-			if not multiplayer.is_server():
-				actor.animate_action("fire")
-				audio.play_part(actor.camera.global_position, spec, true, true)
+			_predict_throw(actor)
 		local_charge = -1.0
 		_send_action("fire")
-	if event.is_action_pressed("counter"):
-		local_charge = -1.0
-		_send_action("counter")
 	if event.is_action_pressed("shove"):
 		local_charge = -1.0
 		audio.stop_charge()
 		_send_action("killstreak")
 	if event.is_action_pressed("place_shield") and actor and is_shielding(actor):
 		_send_action("place_shield")
+
+
+func _predict_throw(actor: RumbleActor) -> void:
+	if not multiplayer.is_server():
+		actor.animate_action("fire")
+		audio.play_part(actor.camera.global_position, Catalog.component(actor.weapon_kind, actor.remaining_parts[0]), true, true)
 
 
 func _send_action(action: String, payload: Dictionary = {}) -> void:
@@ -863,7 +872,7 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 		return
 	if phase not in ["running", "overtime"] or actor.health <= 0.0:
 		return
-	if action in ["charge", "fire", "shove", "bare_attack", "grapple", "counter", "power_tool"] and arena.in_break_room(actor.position):
+	if action in ["charge", "fire", "quick_throw", "shove", "bare_attack", "grapple", "power_tool"] and arena.in_break_room(actor.position):
 		# The break room is a safe zone: no attacks start inside it.
 		charge_starts.erase(id)
 		buffered_taps.erase(id)
@@ -915,7 +924,7 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 		if action == "roof_fire":
 			roof.fire(actor)
 		return
-	if actor.weapon_kind == "helicopter_key" and action not in ["charge", "fire"]:
+	if actor.weapon_kind == "helicopter_key" and action not in ["charge", "fire", "quick_throw"]:
 		return
 	var now := _now()
 	if actor.weapon_kind in POWER_TOOLS and action in ["power_tool", "charge", "fire"]:
@@ -1038,11 +1047,14 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 				buffered_taps.erase(id)
 				charge_starts[id] = maxf(now, ready)
 				_broadcast("combat_event", ["charge", id, 0, actor.position, actor.weapon_kind, actor.remaining_parts[0]])
-		"fire":
-			if not charge_starts.has(id) or actor.weapon_kind.is_empty():
+		"fire", "quick_throw":
+			var quick := action == "quick_throw"
+			if actor.weapon_kind.is_empty() or actor.weapon_kind in POWER_TOOLS:
 				return
-			var elapsed := now - float(charge_starts[id])
-			if now < float(attack_ready.get(id, 0.0)):
+			if (quick and charge_starts.has(id)) or (not quick and not charge_starts.has(id)):
+				return
+			var elapsed := 0.0 if quick else now - float(charge_starts[id])
+			if not quick and now < float(attack_ready.get(id, 0.0)):
 				buffered_taps[id] = true
 				return
 			buffered_taps.erase(id)
@@ -1102,14 +1114,6 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 					pickup_returns[prop.pickup_id] = now + 18.0
 			else:
 				actor.set_weapon(prop.kind, remaining_parts)
-		"counter":
-			if now < float(counter_ready.get(id, 0.0)):
-				return
-			charge_starts.erase(id)
-			counter_ready[id] = now + 1.1
-			actor.counter_until = now + 0.24
-			actor.protected_until = 0.0
-			_broadcast("combat_event", ["counter", id, 0, actor.position + Vector3.UP, ""])
 		"shove":
 			if now < float(attack_ready.get(id, 0.0)):
 				return
@@ -1812,16 +1816,6 @@ func _shot_contact(shot: RumbleProjectile, collider: Object, at: Vector3, _norma
 			_part_impact(shot, collider, _pickup_for(collider), at, _normal)
 		return
 	if target and target.health > 0.0 and not shot.has_hit(target.actor_id):
-		var incoming := -shot.impact_velocity.normalized()
-		if target.counter_until >= _now() and target.get_aim_direction().dot(incoming) > 0.2:
-			counter_scores[target.actor_id] = int(counter_scores.get(target.actor_id, 0)) + 1
-			_broadcast("combat_event", ["parry", target.actor_id, shot.owner_id, at, shot.kind, shot.component_id])
-			target.counter_until = 0.0
-			if not shot.heavy:
-				shot.deflect(target.actor_id, target.get_aim_direction(), target.collision_rids())
-				return
-			shot.damage *= 0.3
-			shot.knockback *= 0.35
 		shot.record_hit(target.actor_id)
 		if _shield_blocks(target, target.global_position - shot.impact_velocity):
 			shot.armed = false
@@ -2159,7 +2153,7 @@ func _line_clear(from: Vector3, to: Vector3) -> bool:
 func combat_event(kind: String, who: int, victim: int, at: Vector3, weapon: String, component_id: String = "", surface: String = "hard", strength: float = 0.55) -> void:
 	var actor: RumbleActor = actors.get(who)
 	var predicted := actor and actor.is_local and not multiplayer.is_server() and kind in ["charge", "fire"]
-	if actor and not predicted and kind in ["charge", "fire", "counter", "shove"]:
+	if actor and not predicted and kind in ["charge", "fire", "shove"]:
 		actor.animate_action(kind)
 	if dedicated:
 		return
@@ -2223,7 +2217,7 @@ func combat_event(kind: String, who: int, victim: int, at: Vector3, weapon: Stri
 		"place":
 			audio.play_part_contact(at, "wood", "hard", 0.5)
 		"block":
-			effects.counter(at)
+			effects.block(at)
 			audio.play_part_contact(at, "wood", "hard", 0.6)
 			if who == multiplayer.get_unique_id():
 				ui.notify("BLOCKED", "info")
@@ -2232,11 +2226,6 @@ func combat_event(kind: String, who: int, victim: int, at: Vector3, weapon: Stri
 			audio.play_part_contact(at, "fabric", "soft", 0.7)
 			if victim == multiplayer.get_unique_id():
 				ui.notify("HAVE A SEAT", "damage")
-		"parry":
-			effects.counter(at)
-			audio.play_part_contact(at, material, "hard", 0.45)
-			if who == multiplayer.get_unique_id():
-				ui.notify("RETURN TO SENDER", "info")
 		"hit", "ko":
 			if kind == "ko" and weapon == "rpg" and component_id == "memo":
 				effects.blood_burst(at)
@@ -2373,7 +2362,7 @@ func _finish_round() -> void:
 func standings() -> Array:
 	var entries: Array = []
 	for actor: RumbleActor in actors.values():
-		entries.append({"id": actor.actor_id, "name": actor.nickname, "score": actor.score, "deaths": actor.deaths, "counters": int(counter_scores.get(actor.actor_id, 0))})
+		entries.append({"id": actor.actor_id, "name": actor.nickname, "score": actor.score, "deaths": actor.deaths})
 	entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.score > b.score if a.score != b.score else a.id < b.id)
 	return entries
 
@@ -2522,7 +2511,7 @@ func _update_local_ui(delta: float) -> void:
 		prompt = "%s  %s SEGWAY" % [interact_key, "DISMOUNT" if actor.riding else "RIDE"]
 	ui.update_killstreaks(available_tiers, active_tiers, next_tier)
 	ui.update_hud({"kind": actor.weapon_kind, "parts": actor.remaining_parts, "pilot_status": pilot_status, "missile_reload": missile_reload,
-		"health": actor.health, "score": actor.score, "time": clock, "phase": phase, "room": arena.room_name(actor.position), "weapon": actor.weapon_kind.replace("_", " ") if not actor.weapon_kind.is_empty() else "Bare hands", "ammo": actor.ammo, "next_part": next_part, "charge": charge, "counter_ready": _now() >= float(counter_ready.get(actor.actor_id, 0.0)), "protected": actor.protected_until > _now() or phase == "setup" or arena.in_break_room(actor.position), "brace": _input_active() and Input.is_action_pressed("slide"), "prompt": prompt, "event": event, "alive": actor.health > 0.0, "streak": streak, "radar_remaining": radar_remaining})
+		"health": actor.health, "score": actor.score, "time": clock, "phase": phase, "room": arena.room_name(actor.position), "weapon": actor.weapon_kind.replace("_", " ") if not actor.weapon_kind.is_empty() else "Bare hands", "ammo": actor.ammo, "next_part": next_part, "charge": charge, "protected": actor.protected_until > _now() or phase == "setup" or arena.in_break_room(actor.position), "brace": _input_active() and Input.is_action_pressed("slide"), "prompt": prompt, "event": event, "alive": actor.health > 0.0, "streak": streak, "radar_remaining": radar_remaining})
 	var map_pings: Array[Vector3] = []
 	if _now() < local_radar_until:
 		map_pings = local_radar_pings
@@ -2555,7 +2544,7 @@ func _snapshot(incremental: bool = false) -> Dictionary:
 	for actor: RumbleActor in actors.values():
 		var streak := _get_killstreak(actor.actor_id)
 		streak["radar_remaining"] = maxf(0.0, float(streak.get("radar_until", 0.0)) - now)
-		people.append({"id": actor.actor_id, "name": actor.nickname, "bot": actor.is_bot, "rig": actor.capture_physics(), "held": int(held_bodies.get(actor.actor_id, -1)), "y": actor.aim_yaw, "a": actor.aim_pitch, "hp": actor.health, "s": actor.score, "d": actor.deaths, "w": actor.weapon_kind, "parts": actor.remaining_parts.duplicate(), "protect": maxf(0.0, actor.protected_until - now), "counter": maxf(0.0, actor.counter_until - now), "ready": maxf(0.0, float(counter_ready.get(actor.actor_id, 0.0)) - now), "dead": maxf(0.0, actor.dead_until - now), "charging": charge_starts.has(actor.actor_id), "charge": _charge_fraction(float(charge_starts.get(actor.actor_id, now))), "alts": PackedStringArray(loadouts.get(actor.actor_id, PackedStringArray())), "seat": maxf(0.0, actor.seated_until - now), "ks": streak})
+		people.append({"id": actor.actor_id, "name": actor.nickname, "bot": actor.is_bot, "rig": actor.capture_physics(), "held": int(held_bodies.get(actor.actor_id, -1)), "y": actor.aim_yaw, "a": actor.aim_pitch, "hp": actor.health, "s": actor.score, "d": actor.deaths, "w": actor.weapon_kind, "parts": actor.remaining_parts.duplicate(), "protect": maxf(0.0, actor.protected_until - now), "dead": maxf(0.0, actor.dead_until - now), "charging": charge_starts.has(actor.actor_id), "charge": _charge_fraction(float(charge_starts.get(actor.actor_id, now))), "alts": PackedStringArray(loadouts.get(actor.actor_id, PackedStringArray())), "seat": maxf(0.0, actor.seated_until - now), "ks": streak})
 		people.back()["roof_warp"] = int(actor.get_meta("roof_warp", 0))
 		people.back()["grip"] = actor.grapple_target
 		people.back()["grabbed"] = actor.grapple_holder
@@ -2588,7 +2577,7 @@ func _snapshot(incremental: bool = false) -> Dictionary:
 	var bots: Array = []
 	for minion: Minion in minions.values():
 		bots.append(minion.capture_physics())
-	return {"frame": snapshot_serial, "sim_time": float(Engine.get_physics_frames()) / Engine.physics_ticks_per_second, "round": round_number, "phase": phase, "time": remaining, "actors": people, "shots": shots, "planes": flying_planes, "supplies": supplies, "drops": drops, "minions": bots, "event": event_name, "counters": counter_scores, "roof": roof.capture(now), "trees": arena.felled_mask, "segway": [segway.rider, segway.transform]}
+	return {"frame": snapshot_serial, "sim_time": float(Engine.get_physics_frames()) / Engine.physics_ticks_per_second, "round": round_number, "phase": phase, "time": remaining, "actors": people, "shots": shots, "planes": flying_planes, "supplies": supplies, "drops": drops, "minions": bots, "event": event_name, "roof": roof.capture(now), "trees": arena.felled_mask, "segway": [segway.rider, segway.transform]}
 
 
 @rpc("authority", "reliable")
@@ -2721,7 +2710,6 @@ func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
 				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	remaining = state.time
 	event_name = state.event
-	counter_scores = state.counters
 	if new_round:
 		roof.reveal_banner_until = 0.0
 	roof.apply(state.roof, _now())
@@ -2756,14 +2744,12 @@ func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
 		actor.score = data.s
 		actor.deaths = data.d
 		actor.protected_until = _now() + float(data.protect)
-		actor.counter_until = _now() + float(data.counter)
 		actor.dead_until = _now() + float(data.dead)
 		var streak_data: Variant = data.get("ks", _new_killstreak())
 		var replicated_streak: Dictionary = streak_data.duplicate(true) if streak_data is Dictionary else _new_killstreak()
 		replicated_streak["radar_until"] = _now() + float(replicated_streak.get("radar_remaining", 0.0))
 		killstreaks[id] = replicated_streak
 		actor.set_rifle_active(int(replicated_streak.get("rifle_ammo", 0)) > 0)
-		counter_ready[id] = _now() + float(data.ready)
 		var held := int(data.held)
 		actor.set_meta("physical_hold", held >= 0)
 		if held >= 0:

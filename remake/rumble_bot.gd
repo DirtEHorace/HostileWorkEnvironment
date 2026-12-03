@@ -28,9 +28,6 @@ var _attack_at: float = 0.0
 var _shove_at: float = 0.0
 var _aim_error := Vector3.ZERO
 var _aim_at: float = 0.0
-var _threat_id: int = -1
-var _react_at: float = 0.0
-var _counter_at: float = 0.0
 
 
 func think(delta: float, actor: RumbleActor, game: Node3D) -> Dictionary:
@@ -41,7 +38,6 @@ func think(delta: float, actor: RumbleActor, game: Node3D) -> Dictionary:
 		if _charge_started >= 0.0 or game.charge_starts.has(actor.actor_id):
 			game.perform_action(actor.actor_id, "cancel", {})
 		_charge_started = -1.0
-		_threat_id = -1
 		_route.clear()
 		_choose_at = 0.0
 		_progress_at = 0.0
@@ -248,35 +244,6 @@ func think(delta: float, actor: RumbleActor, game: Node3D) -> Dictionary:
 		game.perform_action(actor.actor_id, "shove", {})
 		_charge_started = -1.0
 		_shove_at = now + randf_range(1.0, 1.7)
-	var threat: int = -1
-	var soonest: float = INF
-	for id: int in game.projectiles:
-		var projectile: Node3D = game.projectiles[id]
-		if not is_instance_valid(projectile) or not bool(projectile.get("armed")) or int(projectile.get("owner_id")) == actor.actor_id:
-			continue
-		var offset: Vector3 = projectile.global_position - eye
-		if offset.length() > 4.2 or actor.get_aim_direction().dot(offset.normalized()) < 0.35:
-			continue
-		if not _visible(actor, eye, projectile.global_position, projectile as CollisionObject3D):
-			continue
-		var velocity: Vector3 = projectile.get("velocity")
-		var speed_squared: float = velocity.length_squared()
-		if speed_squared < 1.0:
-			continue
-		var arrival: float = -offset.dot(velocity) / speed_squared
-		if arrival > 0.0 and arrival < 0.6 and (offset + velocity * arrival).length() < 1.1 and arrival < soonest:
-			soonest = arrival
-			threat = id
-	if threat != _threat_id:
-		_threat_id = threat
-		_react_at = now + randf_range(0.09, 0.23)
-		if randf() > skill:
-			_react_at = INF
-	if threat != -1 and now >= _react_at and now >= _counter_at:
-		game.perform_action(actor.actor_id, "counter", {})
-		_charge_started = -1.0
-		_counter_at = now + randf_range(1.1, 1.8)
-		_react_at = INF
 	var local_move: Vector3 = Basis(Vector3.UP, actor.aim_yaw).inverse() * move
 	input["move"] = Vector2(local_move.x, local_move.z).limit_length()
 	# Walking gives the physical motors time to follow descending support rather

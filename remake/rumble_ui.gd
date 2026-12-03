@@ -21,7 +21,7 @@ const ORANGE := Color("763f48")
 const RULE := Color("b4ac98")
 const MAP_INK := Color("37332f")
 const MAP_PAPER := Color("ece7d8")
-const THROW_HINT := "TAP %s / QUICK THROW\nHOLD %.1fs / POWER THROW"
+const THROW_HINT := "TAP %s / QUICK THROW\nHOLD %s %.1fs / POWER THROW"
 
 var name_input: LineEdit
 
@@ -38,6 +38,7 @@ var _board_controls: Label
 var _weapon_hint: Label
 var _heavy_cue: Label
 var _attack_binding := "LMB"
+var _charge_binding := "RMB"
 ## True after the last input came from a controller; prompts then show Xbox buttons.
 var using_controller := false
 var _locker_footer: Label
@@ -55,7 +56,7 @@ var _weapon: Label
 var _next_part: Label
 var _ammo: Label
 var _charge: ProgressBar
-var _counter: Label
+var _status_strip: Label
 var _prompt: Label
 var _event: Label
 var _crosshair: Reticle
@@ -529,7 +530,7 @@ func _refresh_bindings() -> void:
 	if menu != null and not menu.is_connected("settings_changed", _refresh_bindings):
 		menu.connect("settings_changed", _refresh_bindings)
 	_attack_binding = _binding("attack", "LMB")
-	var counter := _binding("counter", "RMB")
+	_charge_binding = _binding("charged_throw", "RMB")
 	var shove := _binding("shove", "F")
 	var slide := _binding("slide", "CTRL")
 	var grab := _binding("interact", "E")
@@ -540,10 +541,9 @@ func _refresh_bindings() -> void:
 	if is_instance_valid(_locker_footer):
 		_locker_footer.text = "A to choose     B to close" if using_controller else "%s or Esc to close" % grab
 	_lobby_controls.text = "%s move     %s jump     %s killstreak / shove" % [movement, _binding("jump", "SPACE"), shove]
-	_hud_controls.text = "%s GRAB / DROP     %s TIMED COUNTER     %s KILLSTREAK / SHOVE     %s BRACE     %s STANDINGS" % [grab, counter, shove, slide, standings]
+	_hud_controls.text = "%s GRAB / DROP     %s KILLSTREAK / SHOVE     %s BRACE     %s STANDINGS" % [grab, shove, slide, standings]
 	_board_controls.text = "%s / BACK TO WORK" % standings
-	_counter.text = "%s  Counter" % counter
-	_weapon_hint.text = THROW_HINT % [_attack_binding, WeaponCatalog.FULL_CHARGE_SECONDS]
+	_weapon_hint.text = THROW_HINT % [_attack_binding, _charge_binding, WeaponCatalog.FULL_CHARGE_SECONDS]
 
 
 func _bar(parent: Node, maximum: float) -> ProgressBar:
@@ -586,8 +586,8 @@ func _build_hud() -> void:
 	_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_health_bar = _bar(personnel_column, 100)
-	_counter = _label(personnel_column, "", 11, PAPER)
-	_counter.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_status_strip = _label(personnel_column, "", 11, PAPER)
+	_status_strip.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	var equipment := _panel(_hud)
 	_place(equipment, Vector2(1, 1), Vector2(1, 1), Vector4(-262, -120, -22, -20))
 	var equipment_column := _box(equipment)
@@ -777,7 +777,7 @@ func _table(parent: Node) -> VBoxContainer:
 	# Header and body share the scrollbar gutter, keeping numeric columns aligned.
 	var content := _box(scroll)
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_table_row(content, ["#", "EMPLOYEE", "SCORE", "DEATHS", "COUNTERS"], true)
+	_table_row(content, ["#", "EMPLOYEE", "SCORE", "DEATHS"], true)
 	var rows := VBoxContainer.new()
 	rows.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -804,7 +804,7 @@ func _ordered_entries(entries: Array) -> Array[Dictionary]:
 	var ordered: Array[Dictionary] = []
 	for entry: Variant in entries:
 		if entry is Dictionary:
-			ordered.append({"name": str(entry.get("name", "Employee")), "score": int(entry.get("score", 0)), "deaths": int(entry.get("deaths", 0)), "counters": int(entry.get("counters", 0))})
+			ordered.append({"name": str(entry.get("name", "Employee")), "score": int(entry.get("score", 0)), "deaths": int(entry.get("deaths", 0))})
 	ordered.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		if a.score != b.score:
 			return a.score > b.score
@@ -822,7 +822,7 @@ func _fill_rows(rows: VBoxContainer, entries: Array[Dictionary]) -> void:
 		_label(rows, "No employee records filed yet.", 16, MUTED)
 	for index: int in range(entries.size()):
 		var entry := entries[index]
-		_table_row(rows, [index + 1, entry.name, entry.score, entry.deaths, entry.counters], false, index == 0)
+		_table_row(rows, [index + 1, entry.name, entry.score, entry.deaths], false, index == 0)
 
 
 func _resize() -> void:
@@ -936,12 +936,10 @@ func update_hud(state: Dictionary) -> void:
 		status.append("CAMERAS %02d" % ceili(radar))
 	if int(streak.get("kills", 0)) > 0:
 		status.append("KILLSTREAK %d" % int(streak.kills))
-	if bool(state.get("counter_ready", false)):
-		status.append("COUNTER READY")
-	_counter.text = " / ".join(status)
-	_counter.visible = alive and not status.is_empty()
+	_status_strip.text = " / ".join(status)
+	_status_strip.visible = alive and not status.is_empty()
 	_heavy_cue.visible = alive and charge >= 1.0
-	_weapon_hint.text = "READY: POWER THROW\nRELEASE ONE PART" if charge >= 1.0 else THROW_HINT % [_attack_binding, WeaponCatalog.FULL_CHARGE_SECONDS]
+	_weapon_hint.text = "READY: POWER THROW\nRELEASE ONE PART" if charge >= 1.0 else THROW_HINT % [_attack_binding, _charge_binding, WeaponCatalog.FULL_CHARGE_SECONDS]
 	var pilot_status := str(state.get("pilot_status", ""))
 	if state.get("phase") == "setup":
 		_weapon_hint.text = "Grab an object when the doors open."
@@ -949,7 +947,7 @@ func update_hud(state: Dictionary) -> void:
 		_weapon.text = "Gunship"
 		_next_part.text = pilot_status
 		_weapon_hint.text = "MOVE TO FLY / LOOK TO AIM"
-		_counter.hide()
+		_status_strip.hide()
 		var reload := clampf(float(state.get("missile_reload", 0.0)), 0.0, 1.0)
 		_charge.value = 1.0 - reload
 		_charge.visible = reload > 0.0
@@ -997,13 +995,7 @@ func show_results(entries: Array, headline: String, countdown: float) -> void:
 	_fill_rows(_results_rows, ordered)
 	_awards.text = ""
 	if not ordered.is_empty():
-		var counter_star := ordered[0]
-		for entry: Dictionary in ordered:
-			if entry.counters > counter_star.counters:
-				counter_star = entry
 		_awards.text = "EMPLOYEE OF THE SHIFT / %s" % str(ordered[0].name).left(24)
-		if counter_star.counters > 0:
-			_awards.text += "\nRETURN TO SENDER / %s / %d counters" % [str(counter_star.name).left(24), counter_star.counters]
 
 
 func set_scoreboard(entries: Array, visible: bool) -> void:

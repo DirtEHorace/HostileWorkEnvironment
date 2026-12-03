@@ -189,9 +189,9 @@ func run() -> void:
 func check_packet_budget(rig: Array, shot_state: Dictionary) -> void:
 	var random := RandomNumberGenerator.new()
 	random.seed = 2778896
-	var state := {"frame": 42, "round": 1, "phase": "running", "time": 60.0, "actors": [], "shots": [], "supplies": [], "drops": [], "event": "", "counters": {}}
+	var state := {"frame": 42, "round": 1, "phase": "running", "time": 60.0, "actors": [], "shots": [], "supplies": [], "drops": [], "event": ""}
 	for i in 8:
-		state.actors.append({"id": i + 1, "name": "Employee %d" % i, "bot": true, "rig": rig.duplicate(true), "held": -1, "y": 0.0, "a": 0.0, "hp": 100.0, "s": 0, "d": 0, "w": "cabinet", "parts": PackedStringArray(["body", "door_0", "door_1"]), "protect": 0.0, "counter": 0.0, "ready": 0.0, "dead": 0.0, "charging": false, "charge": 0.0})
+		state.actors.append({"id": i + 1, "name": "Employee %d" % i, "bot": true, "rig": rig.duplicate(true), "held": -1, "y": 0.0, "a": 0.0, "hp": 100.0, "s": 0, "d": 0, "w": "cabinet", "parts": PackedStringArray(["body", "door_0", "door_1"]), "protect": 0.0, "dead": 0.0, "charging": false, "charge": 0.0})
 	for i in 373:
 		var body := shot_state.duplicate(true)
 		body.id = i
