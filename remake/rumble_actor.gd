@@ -179,7 +179,10 @@ func _advance_view(wish: Vector3, delta: float, jump_started: bool) -> void:
 	var destination := _view_origin + (_view_position + _view_velocity * delta - _view_origin).limit_length(MAX_VIEW_LEAD)
 	var motion := destination - _view_position
 	if not motion.is_zero_approx():
-		_view_position += motion * _movement_fraction(_view_position + Vector3.UP * 0.06, motion)
+		var slide := _rig.slide_motion(_view_position, motion, _rig.movement_exclusions())
+		_view_position += slide
+		if not slide.is_equal_approx(motion):
+			_view_velocity = slide / delta
 
 
 func _reconcile_view(movement: Dictionary, snap: bool) -> void:

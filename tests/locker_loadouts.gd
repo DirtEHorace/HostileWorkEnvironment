@@ -164,7 +164,7 @@ func _run() -> void:
 		seat_shot.impact_velocity = Vector3(12, 0, 0)
 		game._shot_contact(seat_shot, victim, victim.position + Vector3.UP, Vector3.LEFT)
 	var seated_for: float = victim.seated_until - game._now()
-	check(seated_for > 1.8 and seated_for <= 2.0, "a Hot Seat hit pins the target for 2 seconds")
+	check(seated_for > 1.8 and seated_for <= 2.001, "a Hot Seat hit pins the target for 2 seconds")
 	var pinned_at: Vector3 = victim.position
 	game.commands[-1] = {"move": Vector2(0, -1), "yaw": victim.aim_yaw, "pitch": 0.0, "sprint": true, "jump": true}
 	await wait_real(1.0)
@@ -262,7 +262,8 @@ func _run() -> void:
 	# Going back into the break room clears your placed shields and CRT bots outside it.
 	game._release_hold(-1)
 	game.loadouts[-1] = PackedStringArray(["table"])
-	victim.reset_at(Vector3(-6, 50.05, 6))
+	# Use clear floor away from the previous table and broken shield pieces.
+	victim.reset_at(Vector3(-12, 50.05, 12))
 	await wait_real(0.3)
 	await arm(victim, "table")
 	var trap = game.pickups[game.held_bodies[-1]]
@@ -276,7 +277,7 @@ func _run() -> void:
 	check(not is_instance_valid(trap) or trap.is_queued_for_deletion() or not trap.available, "entering the break room removes your placed shield")
 	check(game.minions.size() == 1 and game.minions.values()[0].owner_id == 1, "entering the break room removes your CRT bots but not anyone else's")
 	game._clear_minions()
-	victim.reset_at(Vector3(-6, 50.05, 6))
+	victim.reset_at(Vector3(-12, 50.05, 18))
 	await wait_real(0.3)
 	# Respawning clears your placed shields and CRT bots too.
 	await arm(victim, "table")

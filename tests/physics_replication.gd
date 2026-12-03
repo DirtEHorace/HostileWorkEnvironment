@@ -86,11 +86,12 @@ func run() -> void:
 	await physics_frame
 	await physics_frame
 	for i in range(45, 57):
-		client.simulate(tick_delta, {"move": Vector2.RIGHT, "input_tick": i})
+		client.simulate(tick_delta, {"move": Vector2.ONE, "input_tick": i})
 		client._process(tick_delta)
 	# This synthetic rig puts its head 0.6 m right of the pelvis, inside
 	# the new wall. Blocking lead alone still renders from inside the wall.
 	check(client._view_position.x < wall.position.x - box.size.x / 2.0 - 0.33 and client.camera.global_position.x + client._eye_shape.radius < wall.position.x - 0.099, "wall blocks both camera prediction and the penetrating head")
+	check(client.camera.global_position.z > origin.z + 0.2, "predicted glancing movement continues along the wall")
 	wall.free()
 	client.simulate(0.1, {"move": Vector2.ONE, "jump": true, "yaw": 1.2, "pitch": 0.4})
 	check_rig(client.capture_physics(), rig)

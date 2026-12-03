@@ -285,7 +285,7 @@ func leave_session(message: String = "") -> void:
 	segway.park(actors, true)
 	roof.reset()
 	for id: int in held_bodies.keys():
-		_release_hold(id)
+		_release_hold(id, false)
 	var peer := multiplayer.multiplayer_peer as ENetMultiplayerPeer
 	if peer:
 		peer.close()
@@ -530,7 +530,7 @@ func _reset_round_world() -> void:
 	roof.reset()
 	active_round_play = 0.0
 	for id: int in held_bodies.keys():
-		_release_hold(id)
+		_release_hold(id, false)
 	for id: int in planes.keys():
 		_remove_plane(id)
 	next_event = 42.0
@@ -999,6 +999,8 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 			var prop: RumblePickup = pickups.get(int(payload.get("id", -1)))
 			if not prop or not prop.available or prop.holder_id != 0 or not _can_reach_pickup(actor, prop):
 				return
+			if not _can_drop_held(actor):
+				return
 			_take_hold(actor, prop)
 			_broadcast("combat_event", ["pickup", id, 0, actor.position, prop.kind])
 		"pickup_piece":
@@ -1006,6 +1008,8 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 			if not piece or piece.armed or actor.position.distance_to(piece.position) > 3.4:
 				return
 			if not _line_clear(actor.camera.global_position, piece.global_position):
+				return
+			if not _can_drop_held(actor):
 				return
 			if piece.kind not in Catalog.OBJECTIVE_ITEMS and not _make_body_room():
 				_action_notice(id, "Too much loose furniture nearby. Try a standing supply.")
@@ -1018,7 +1022,8 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 			_remove_shot(piece)
 			_take_hold(actor, prop)
 		"drop":
-			_release_hold(id)
+			if _can_drop_held(actor):
+				_release_hold(id, false)
 		"place_shield":
 			if is_shielding(actor) and held_bodies.has(id):
 				_place_shield(actor)
@@ -1220,11 +1225,14 @@ func _place_shield(actor: RumbleActor) -> void:
 		return
 	# Leave it exactly where it was held, as it looked on screen.
 	var pose := prop.shield_pose(actor.global_position, actor.aim_yaw)
+	if not _clear_release(actor, prop, pose):
+		_action_notice(actor.actor_id, "There is no room to place the shield here.")
+		return
 	# Move it while still held so the hinged parts follow, then let go.
 	prop.drive_hold(pose)
 	prop.planted = true
 	prop.planted_by = actor.actor_id
-	_release_hold(actor.actor_id)
+	_release_hold(actor.actor_id, false)
 	for body: RigidBody3D in prop._bodies.values():
 		body.freeze = true
 		body.linear_velocity = Vector3.ZERO
@@ -1441,6 +1449,7 @@ func _new_pickup(kind: String, parts: PackedStringArray, pose: Transform3D) -> R
 	prop.set_parts(parts)
 	prop.transform = pose
 	add_child(prop)
+	prop.set_meta("home_pose", pose)
 	pickups[prop.pickup_id] = prop
 	drop_expirations[prop.pickup_id] = _now() + 60.0
 	if kind in Catalog.OBJECTIVE_ITEMS:
@@ -1491,20 +1500,58 @@ func _take_hold(actor: RumbleActor, prop: RumblePickup) -> void:
 	_settle_supported_props(prop)
 
 
-func _release_hold(id: int) -> void:
+func _clear_release(actor: RumbleActor, prop: RumblePickup, pose: Transform3D) -> bool:
+	var center := pose * Catalog.assembly_bounds(prop.kind, prop.remaining_parts).get_center()
+	return _line_clear(actor.position + Vector3.UP * 1.2, center) and prop.release_is_clear(pose)
+
+
+func _can_drop_held(actor: RumbleActor) -> bool:
+	var prop: RumblePickup = pickups.get(int(held_bodies.get(actor.actor_id, -1)))
+	if not prop or _clear_release(actor, prop, prop.global_transform):
+		return true
+	_action_notice(actor.actor_id, "There is no room to drop this here.")
+	return false
+
+
+func _release_hold(id: int, check_clearance: bool = true) -> void:
 	buffered_taps.erase(id)
 	charge_starts.erase(id)
 	var prop: RumblePickup = pickups.get(int(held_bodies.get(id, -1)))
+	var actor: RumbleActor = actors.get(id)
 	held_bodies.erase(id)
 	if prop:
+		if check_clearance and multiplayer.is_server() and actor and prop.available and not prop.remaining_parts.is_empty() and not _clear_release(actor, prop, prop.global_transform):
+			_release_blocked_prop(actor, prop)
 		prop.end_hold()
 		if prop.dynamic_drop:
 			drop_expirations[prop.pickup_id] = _now() + 60.0
-	var actor: RumbleActor = actors.get(id)
 	if actor:
 		actor._rig.held_pickup = null
 		actor.set_meta("physical_hold", false)
 		actor.set_weapon("")
+
+
+func _release_blocked_prop(actor: RumbleActor, prop: RumblePickup) -> void:
+	var pose := prop.global_transform
+	var bounds := Catalog.assembly_bounds(prop.kind, prop.remaining_parts)
+	var anchor := actor.position + Vector3.UP * maxf(1.1, bounds.size.y * 0.6)
+	var distance := clampf(Vector2(bounds.size.x, bounds.size.z).length() * 0.5 + 0.5, 0.9, 2.5)
+	var facing := Basis(Vector3.UP, actor.aim_yaw)
+	for direction: Vector3 in [-facing.z, facing.x, -facing.x, facing.z]:
+		pose.origin = anchor + direction * distance - pose.basis * bounds.get_center()
+		if _clear_release(actor, prop, pose):
+			prop.drive_hold(pose)
+			return
+	# A forced release (for example a KO) must not trap a revived player
+	# inside a solid prop. Reuse the supply return when the space is too tight.
+	prop.set_available(false)
+	if prop.kind in Catalog.OBJECTIVE_ITEMS:
+		prop.set_meta("home_pose", roof._home(prop.kind))
+	elif prop.kind in POWER_TOOLS:
+		var site := arena.SAW_SITE if prop.kind == "chainsaw" else arena.BLOWER_SITE
+		prop.set_meta("home_pose", Transform3D(Basis.IDENTITY, arena.to_global(site)))
+	if not prop.dynamic_drop or prop.kind in Catalog.OBJECTIVE_ITEMS or _reserved_tool(prop):
+		pickup_returns[prop.pickup_id] = _now() + 2.0
 
 
 func _drive_holds() -> void:
@@ -1534,7 +1581,7 @@ func _restore_supply(prop: RumblePickup, force: bool = false) -> bool:
 	if not force and (prop.available or prop.holder_id != 0):
 		return true
 	var pose: Transform3D = prop.get_meta("home_pose", Transform3D(Basis.IDENTITY, prop.home_position))
-	var parts := Catalog.component_ids(prop.kind)
+	var parts := prop.remaining_parts if prop.dynamic_drop else Catalog.component_ids(prop.kind)
 	if not force:
 		var query := PhysicsShapeQueryParameters3D.new()
 		query.collision_mask = 15
@@ -1563,7 +1610,7 @@ func _remove_drop(id: int) -> void:
 	if roof.items.get(prop.kind) == prop:
 		roof.items.erase(prop.kind)
 	if prop.holder_id != 0:
-		_release_hold(prop.holder_id)
+		_release_hold(prop.holder_id, false)
 	if hovered == prop:
 		hovered = null
 	pickups.erase(id)
@@ -1588,6 +1635,8 @@ func _expire_drops() -> void:
 	if not multiplayer.is_server():
 		return
 	for id: int in drop_expirations.keys():
+		if pickup_returns.has(id):
+			continue
 		var prop: RumblePickup = pickups.get(id)
 		if prop and prop.kind in POWER_TOOLS and prop.holder_id == 0 and roof.outside(prop.position):
 			var site := arena.SAW_SITE if prop.kind == "chainsaw" else arena.BLOWER_SITE
@@ -2275,7 +2324,7 @@ func _process(delta: float) -> void:
 				_broadcast("announce", [event_name, "info"])
 		for id: int in pickup_returns.keys():
 			if _now() >= float(pickup_returns[id]):
-				if pickups.has(id) and not pickups[id].dynamic_drop:
+				if pickups.has(id):
 					if not _restore_supply(pickups[id]):
 						pickup_returns[id] = _now() + 2.0
 						continue

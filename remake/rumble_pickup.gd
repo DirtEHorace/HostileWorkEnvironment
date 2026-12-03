@@ -342,6 +342,22 @@ func drive_hold(target: Transform3D) -> void:
 	global_transform = target
 
 
+func release_is_clear(pose: Transform3D) -> bool:
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.collision_mask = 1 | 2 | 4 | 8
+	query.exclude = collision_rids()
+	var change := pose * global_transform.affine_inverse()
+	var space := get_world_3d().direct_space_state
+	for shape in _shapes:
+		if shape.disabled:
+			continue
+		query.shape = shape.shape
+		query.transform = change * shape.global_transform
+		if not space.intersect_shape(query, 1).is_empty():
+			return false
+	return true
+
+
 func reset_home(pose: Transform3D, full_parts: PackedStringArray) -> void:
 	clear_wind()
 	planted = false

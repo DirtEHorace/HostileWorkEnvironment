@@ -6,6 +6,8 @@ const PELVIS_HEIGHT := 0.80
 const GROUND_ACCEL := 115.0
 const GROUND_BRAKE := 190.0
 const COUNTER_STRAFE := 230.0
+const WALKABLE_NORMAL_Y := 0.62
+const STEP_CLEARANCE := 0.46
 const JUMP_SPEED := 6.8
 const EXTRA_JUMP_GRAVITY := 11.0
 const EXTRA_DESCENT_GRAVITY := 18.0
@@ -28,9 +30,12 @@ var gust_owner := 0
 var gust_time := 0.0
 var gust_motion := Vector3.ZERO
 var scattered := false
+var _movement_shape := CapsuleShape3D.new()
 
 
 func build(actor: Node3D, authoritative: bool) -> void:
+	_movement_shape.radius = 0.34
+	_movement_shape.height = 1.68 - STEP_CLEARANCE
 	var positions := [Vector3(0, 0.80, 0), Vector3(0, 1.12, 0), Vector3(0, 1.48, 0),
 		Vector3(-0.35, 1.10, 0), Vector3(-0.35, 0.84, 0),
 		Vector3(0.35, 1.10, 0), Vector3(0.35, 0.84, 0),
@@ -58,7 +63,7 @@ func build(actor: Node3D, authoritative: bool) -> void:
 		body.freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
 		body.freeze = not authoritative
 		var material := PhysicsMaterial.new()
-		material.friction = 0.15
+		material.friction = 0.15 if i < 3 else 0.05
 		body.physics_material_override = material
 		var collider := CollisionShape3D.new()
 		if i >= 3:
@@ -216,6 +221,52 @@ static func ground_velocity(horizontal: Vector3, wish: Vector3, delta: float) ->
 	return horizontal.move_toward(wish, traction * delta)
 
 
+func slide_motion(pelvis_position: Vector3, motion: Vector3, excluded: Array[RID]) -> Vector3:
+	if motion.is_zero_approx():
+		return motion
+	var space := get_world_3d().direct_space_state
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = _movement_shape
+	# Leave room below the capsule for ordinary steps; the physical legs
+	# still collide with treads and small loose pieces.
+	query.transform.origin = pelvis_position + Vector3.UP * (STEP_CLEARANCE + _movement_shape.height * 0.5 - PELVIS_HEIGHT)
+	query.collision_mask = 1 | 4
+	query.exclude = excluded
+	query.margin = 0.004
+	var moved := Vector3.ZERO
+	var remaining := _slide_off_surface(motion, space.get_rest_info(query))
+	# One additional pass lets a glancing step clear a wall without sliding
+	# into the other wall of a corner.
+	for _pass in 2:
+		if remaining.is_zero_approx():
+			break
+		query.motion = remaining
+		var fractions := space.cast_motion(query)
+		var clear := remaining * fractions[0]
+		moved += clear
+		if fractions[0] >= 1.0:
+			break
+		var start := query.transform.origin
+		query.transform.origin += remaining * fractions[1] + remaining.normalized() * 0.006
+		query.motion = Vector3.ZERO
+		var hit := space.get_rest_info(query)
+		if hit.is_empty():
+			break
+		query.transform.origin = start + clear
+		remaining = _slide_off_surface(remaining - clear, hit)
+	return moved
+
+
+func _slide_off_surface(motion: Vector3, hit: Dictionary) -> Vector3:
+	var normal: Vector3 = hit.get("normal", Vector3.ZERO)
+	if absf(normal.y) >= WALKABLE_NORMAL_Y:
+		return motion
+	normal.y = 0.0
+	normal = normal.normalized()
+	# An overlap from a moving prop should never block backing out of it.
+	return motion - normal * minf(0.0, motion.dot(normal))
+
+
 func step(delta: float, wish: Vector3, yaw: float, jump: bool, motors: bool, brace: bool = false, riding: bool = false) -> void:
 	stagger = maxf(0.0, stagger - delta)
 	jump_lock = maxf(0.0, jump_lock - delta)
@@ -228,7 +279,9 @@ func step(delta: float, wish: Vector3, yaw: float, jump: bool, motors: bool, bra
 		var start := pelvis.global_position + offset + Vector3.UP * 0.25
 		var query := PhysicsRayQueryParameters3D.create(start, start + Vector3.DOWN * 1.55, 1 | 4 | 8, excluded)
 		var hit := space.intersect_ray(query)
-		if not hit.is_empty() and Vector3(hit.normal).y > 0.62:
+		if not hit.is_empty() and Vector3(hit.normal).y > WALKABLE_NORMAL_Y:
+			if offset != Vector3.ZERO and float(hit.position.y) > pelvis.global_position.y - PELVIS_HEIGHT + STEP_CLEARANCE + 0.04:
+				continue
 			ground_y = maxf(ground_y, hit.position.y)
 	var deck := preload("res://remake/segway.gd").DECK_HEIGHT if riding else 0.0
 	grounded = ground_y != -INF and pelvis.global_position.y - ground_y < 1.12 + deck and jump_lock <= 0.0
@@ -249,8 +302,10 @@ func step(delta: float, wish: Vector3, yaw: float, jump: bool, motors: bool, bra
 		support = 0.0
 	var horizontal := Vector3(pelvis.linear_velocity.x, 0, pelvis.linear_velocity.z)
 	var acceleration := ((wish - horizontal) * (7.0 if grounded else 1.8)).limit_length(32.0) * strength
-	if grounded and not riding and stagger <= 0.0:
-		acceleration = (ground_velocity(horizontal, wish, delta) - horizontal) / delta
+	if not riding and stagger <= 0.0:
+		var velocity := ground_velocity(horizontal, wish, delta) if grounded else horizontal + acceleration * delta
+		var motion := slide_motion(pelvis.global_position, velocity * delta, excluded)
+		acceleration = (motion / delta - horizontal) / delta
 	var speed := horizontal.length()
 	var lift := support * strength
 	if in_jump:

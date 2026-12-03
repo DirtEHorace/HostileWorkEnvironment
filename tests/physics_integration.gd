@@ -175,6 +175,8 @@ func hold_and_fire(actor: Node) -> void:
 	await wait_real(1.2)
 	game._drive_holds()
 	check(game.held_bodies.get(1, -1) == prop.pickup_id and prop.global_transform.is_equal_approx(game._hold_pose(actor, prop)), "wall cannot dislodge a held item")
+	game.perform_action(1, "drop")
+	check(prop.holder_id == 1 and prop.collision_layer == 0, "a drop blocked by a wall leaves furniture safely held")
 	wall.free()
 	await wait_real(0.5)
 	for index in ids.size():
