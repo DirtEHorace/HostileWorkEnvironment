@@ -328,6 +328,8 @@ static func hold_pose(kind: String, ids: PackedStringArray, anchor: Vector3, yaw
 	if bounds.size.x > bounds.size.z * 1.2:
 		turn = PI / 2.0
 	var lean := clampf((bounds.size.y - 1.1) * 0.55, 0.0, 0.6)
+	if kind == "chart":
+		lean = 0.0 # Grip the thin board edge-on without leaning its face across the reticle.
 	var basis := carry * Basis(Vector3.UP, turn) * Basis(Vector3.RIGHT, -lean - lift * 0.12)
 	# Half extents along the yaw axes (rows of the carry-frame rotation), so the
 	# inner face keeps a fixed margin from the aim ray at every yaw.
