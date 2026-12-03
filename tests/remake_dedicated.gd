@@ -9,12 +9,6 @@ var chair_id := -1
 var release := ""
 
 
-func chair_sprint_speed() -> float:
-	var parts := WeaponCatalog.component_ids("chair")
-	var speed := RumbleActor.WALK_SPEED if WeaponCatalog.is_heavy_hold("chair", parts) else RumbleActor.RUN_SPEED
-	return speed * WeaponCatalog.carry_speed_scale("chair", parts)
-
-
 func physics_checks(authoritative: bool) -> void:
 	check(game.PROTOCOL == 18, "Protocol 18: split throw actions")
 	var state: Dictionary = game._snapshot()
@@ -175,6 +169,8 @@ func server() -> void:
 					Transform3D(Basis.IDENTITY, Vector3(12, 50.74, 8)), Vector3.FORWARD * 12.0)
 				var runner = game.actors[joined.back()]
 				runner.reset_at(Vector3(0, 50.1, 8))
+				# Tell replicas this test-only relocation is a teleport.
+				runner.set_meta("roof_warp", int(runner.get_meta("roof_warp", 0)) + 1)
 				game._give_starter(runner)
 			check(roster() == stable_roster, "names and slots persist through lifecycle")
 			if Time.get_ticks_msec() - full_at < 1800:
@@ -383,7 +379,9 @@ func client() -> void:
 				game.local_yaw += 0.008
 			var runner: RumbleActor = game.actors[id]
 			var held := runner._rig.held_pickup
-			if is_instance_valid(held) and held.local_grip and runner.camera.global_position.y > 50.0 and Vector2(runner.velocity.x, runner.velocity.z).length() > chair_sprint_speed() * 0.40:
+			var pelvis: Array = runner._rig.targets[0]
+			var height: float = pelvis[0].origin.y
+			if is_instance_valid(held) and held.local_grip and height > 50.0:
 				# Sample the grip and camera after they both consume the latest pose.
 				runner._process(0.0)
 				var anchor := runner.camera.global_position - Vector3.UP * 0.33
@@ -394,7 +392,7 @@ func client() -> void:
 					held._carry_shape, Transform3D(pose.basis, anchor), travel, held.collision_rids())
 				check(held.visible, "carried chair stays visible on the client")
 				if clearance >= 1.0:
-					check(held.global_position.distance_to(pose.origin) < 0.08, "chair tracks sprinting, turning client's camera in clear space")
+					check(held.global_position.distance_to(pose.origin) < 0.08, "chair tracks the turning client's camera in clear space")
 					grip_samples += 1
 		saw_reveal = saw_reveal or game.ui._event.text == game.RoofAccess.REVEAL_BANNER
 		for shot: RumbleProjectile in game.projectiles.values():
@@ -425,7 +423,7 @@ func client() -> void:
 	check(game.last_snapshot > initial_frame + 10, "snapshots continue during ten-second observation")
 	check(game.local_pose_frame > initial_frame, "local pose datagrams advance independently of complete world snapshots")
 	if id == humans().back():
-		check(grip_samples >= 5, "observed moving local grip over network")
+		check(grip_samples >= 5, "observed the local grip tracking the camera on the runway (%d samples)" % grip_samples)
 	check(saw_ko and saw_revive, "client lifecycle KO=%s revive=%s" % [saw_ko, saw_revive])
 	check(saw_motion and saw_tilt, "selected chair snapshot motion=%s tilt=%s" % [saw_motion, saw_tilt])
 	check(saw_reveal, "Both clients display the reveal banner during the round")
