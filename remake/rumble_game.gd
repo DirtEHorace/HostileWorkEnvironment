@@ -222,6 +222,10 @@ func _ready() -> void:
 		add_child(menu)
 		menu.leave_requested.connect(leave_session)
 		menu.open_changed.connect(_menu_changed)
+		var update_disco := func() -> void:
+			arena.set_disco_animation(not menu.reduced_flashes and not menu.reduced_motion)
+		menu.settings_changed.connect(update_disco)
+		update_disco.call()
 		desk_view = WorkstationView.new()
 		desk_view.ui = ui
 		desk_view.menu = menu
