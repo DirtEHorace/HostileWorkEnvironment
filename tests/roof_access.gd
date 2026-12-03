@@ -118,7 +118,7 @@ func _run() -> void:
 		await physics_frame
 		if not key_shot.armed:
 			break
-	check(not key_shot.armed and is_equal_approx(opponent.health, 98.5), "A fully charged key throw still delivers exactly one 1.5-damage hit")
+	check(not key_shot.armed and is_equal_approx(opponent.health, 50.0), "A fully charged key throw deals exactly 50 damage")
 	aim(player, key_shot.position * Vector3(1, 0, 1) + Vector3(0, 0.08, 1), key_shot.position)
 	game.perform_action(1, "pickup_piece", {"id": key_shot.projectile_id})
 	key = game.roof.items.get("helicopter_key")
@@ -141,6 +141,14 @@ func _run() -> void:
 	check(game.roof.flight_at.z < Roof.HOVER.z - 1.0 and game.roof.flight_at.y > Roof.HOVER.y, "Flight input moves and ascends")
 	game.roof.step(0.1, {"move": Vector2(0, 1), "slide": true})
 	check(game.roof.flight_at.is_equal_approx(Roof.HOVER), "Flight reverses and descends")
+	opponent.health = 100.0
+	opponent.set_pose(player.position + Vector3(0, 0.07, -4.0), 0, 0)
+	await physics_frame
+	game.perform_action(1, "roof_fire", {"yaw": 0.0, "pitch": 0.0})
+	game.roof.step(0.2)
+	check(is_equal_approx(opponent.health, 40.0), "A direct missile hit adds 10 impact damage to 50 splash")
+	game.roof.missile_ready = 0.0
+	opponent.health = 100.0
 	var panel: StaticBody3D
 	for wall: StaticBody3D in game.arena.exterior_panels:
 		if wall.position.x == -25.0 and wall.position.y > 0.0 and absf(wall.position.z - Roof.HOVER.z) < 2.3:
@@ -157,7 +165,7 @@ func _run() -> void:
 	check(game.roof.missile_ready == first_ready, "Reload prevents firing again immediately")
 	game.roof.step(0.55)
 	check(not panel.visible and panel.collision_layer == 0, "Missile removes both the wall mesh and its collider")
-	check(opponent.health == 0.0, "The breach blast one-shots an exposed player")
+	check(opponent.health > 58.0 and opponent.health < 64.0, "The exposed player takes splash with distance falloff through the breach")
 	check(game.roof.missile_ready > game._now(), "Firing starts the missile cooldown")
 
 	var heli: StaticBody3D = game.roof.get_node("Helicopter")
@@ -175,6 +183,7 @@ func _run() -> void:
 	game.projectile_serial += 1
 	var shot := game._spawn_shot(game.projectile_serial, 2, "cuck_chair", chair_component, 0.0,
 		Transform3D(Basis.IDENTITY, heli.position + Vector3(-3.2, 1, 0)), Vector3(29, 0, 0))
+	check(is_equal_approx(shot.damage, 99.0), "The Cuck Chair deals 99 damage to players")
 	for tick in 32:
 		await physics_frame
 		if game.roof.health <= 0.0:

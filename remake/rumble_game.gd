@@ -139,9 +139,12 @@ var snapshot_serial := 0
 var sent_supplies: Dictionary = {}
 var last_snapshot := -1
 var snapshot_parts: Dictionary = {}
+var _punch_shape := CapsuleShape3D.new()
 
 
 func _ready() -> void:
+	_punch_shape.radius = RumbleActor.PUNCH_ARM_RADIUS
+	_punch_shape.height = RumbleActor.PUNCH_ARM_LENGTH
 	_register_inputs()
 	# This game is a server-authoritative star, never a client-to-client relay.
 	(multiplayer as SceneMultiplayer).server_relay = false
@@ -749,6 +752,7 @@ func _physics_process(delta: float) -> void:
 	var local_id := multiplayer.get_unique_id()
 	var input := {"move": Vector2.ZERO, "yaw": local_yaw, "pitch": local_pitch}
 	if _input_active():
+		# The existing power_tool input bit carries the held Attack button.
 		input.power_tool = Input.is_action_pressed("attack")
 		if menu.toggle_sprint and Input.is_action_just_pressed("sprint"):
 			sprint_latched = not sprint_latched
@@ -812,6 +816,7 @@ func _physics_process(delta: float) -> void:
 				actor_command["slide"] = false
 				actor_command["sprint"] = false
 			actor.simulate(delta, actor_command)
+			_step_punch(actor, delta, command.get("power_tool", false))
 			if actor._rig.gust_time > 0:
 				_check_gust_crash(actor, delta)
 			if actor.weapon_kind in POWER_TOOLS and command.get("power_tool", false):
@@ -877,6 +882,7 @@ func _movement_changed(input: Dictionary) -> bool:
 	return input.move != last_sent_input.get("move", Vector2.ZERO) \
 		or input.get("sprint", false) != last_sent_input.get("sprint", false) \
 		or input.get("jump", false) != last_sent_input.get("jump", false) \
+		or input.get("power_tool", false) != last_sent_input.get("power_tool", false) \
 		or input.get("slide", false) != last_sent_input.get("slide", false)
 
 
@@ -969,9 +975,9 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 				_end_grapple(id)
 		return
 	if action == "bare_attack":
-		if not actor.weapon_kind.is_empty():
-			return
-		action = "shove"
+		if _can_punch(actor):
+			actor.punch_queued = true
+		return
 	if action == "roof_interact":
 		charge_starts.erase(id)
 		roof.interact(actor)
@@ -1227,6 +1233,63 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 				var flat := Vector3(offset.x, 0.0, offset.z)
 				if minion.owner_id != id and flat.length() < 2.1 and absf(offset.y) < 1.2 and facing.normalized().dot(flat.normalized()) > 0.3:
 					_hit_minion(minion, id)
+
+
+func _can_punch(actor: RumbleActor) -> bool:
+	return phase in ["running", "overtime"] and actor.health > 0.0 and actor.weapon_kind.is_empty() \
+		and not actor.at_workstation and not actor.piloting and not actor.riding \
+		and actor.grapple_holder == 0 and actor.grapple_target == 0 \
+		and not planes.has(actor.actor_id) and not arena.in_break_room(actor.position)
+
+
+func _step_punch(actor: RumbleActor, delta: float, attack_held: bool) -> void:
+	if not _can_punch(actor):
+		actor.punch_left = 0.0
+		actor.punch_queued = false
+		return
+	var previous := actor.punch_left
+	actor.punch_left = maxf(0.0, previous - delta)
+	var impact_time := RumbleActor.PUNCH_DURATION - RumbleActor.PUNCH_EXTENSION_TIME
+	if previous > impact_time and actor.punch_left <= impact_time:
+		_punch_contact(actor)
+	if actor.punch_left <= 0.0 and (attack_held or actor.punch_queued):
+		actor.punch_left = RumbleActor.PUNCH_DURATION
+		actor.punch_queued = false
+		actor.protected_until = 0.0
+		_broadcast("combat_event", ["punch", actor.actor_id, 0, actor.position, ""])
+
+
+func _punch_contact(actor: RumbleActor) -> void:
+	var arm := actor.punch_arm_pose()
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = _punch_shape
+	query.transform = arm.translated_local(Vector3.DOWN * RumbleActor.PUNCH_ARM_LENGTH * 0.5)
+	query.collision_mask = 2
+	query.exclude = actor.collision_rids()
+	var space := get_world_3d().direct_space_state
+	var victim: RumbleActor
+	var contact := Vector3.ZERO
+	var closest := INF
+	for hit: Dictionary in space.intersect_shape(query, 64):
+		var limb := hit.collider as Node3D
+		var target := _actor_for(limb)
+		if not target or not _can_damage(target, actor.actor_id):
+			continue
+		var at := limb.global_position
+		var distance := arm.origin.distance_squared_to(at)
+		if distance >= closest:
+			continue
+		var blocker := PhysicsRayQueryParameters3D.create(arm.origin, at, RumblePickup.CARRY_SOLIDS, query.exclude)
+		if not space.intersect_ray(blocker).is_empty():
+			continue
+		victim = target
+		contact = at
+		closest = distance
+	if victim:
+		if _shield_blocks(victim, actor.global_position):
+			_shield_hit(victim, actor.actor_id, contact)
+		else:
+			_damage(victim, actor.actor_id, 10.0, actor.get_aim_direction() * 2.0, "fists", contact, "", false)
 
 
 func _grapple_candidate(actor: RumbleActor) -> RumbleActor:
@@ -2368,7 +2431,7 @@ func _line_clear(from: Vector3, to: Vector3) -> bool:
 func combat_event(kind: String, who: int, victim: int, at: Vector3, weapon: String, component_id: String = "", surface: String = "hard", strength: float = 0.55) -> void:
 	var actor: RumbleActor = actors.get(who)
 	var predicted := actor and actor.is_local and not multiplayer.is_server() and kind in ["charge", "fire"]
-	if actor and not predicted and kind in ["charge", "fire", "shove"]:
+	if actor and not predicted and kind in ["charge", "fire", "shove", "punch"]:
 		actor.animate_action(kind)
 	if dedicated:
 		return

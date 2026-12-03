@@ -11,7 +11,9 @@ const HELICOPTER_LAYER := 16
 const MISSILE_COOLDOWN := 3.2
 const MISSILE_SPEED := 36.0
 const MISSILE_RANGE := 105.0
-const MISSILE_BLAST := 3.0
+const MISSILE_BLAST := 5.0
+const MISSILE_DIRECT_DAMAGE := 10.0
+const MISSILE_BLAST_DAMAGE_PER_METRE := 10.0
 const PAD := Vector3(-19, RumbleArena.ROOF_Y, 2)
 const HOVER := Vector3(-30, 11.5, 2)
 const SEAT := Vector3(0, 3.15, -2.85)
@@ -301,8 +303,15 @@ func _move_missile(delta: float) -> void:
 	var direct: RumbleActor = game._actor_for(collider)
 	for target: RumbleActor in game.actors.values():
 		var offset := target.position + Vector3.UP - at
-		if target == direct or (offset.length() < MISSILE_BLAST and game._line_clear(blast_origin, target.position + Vector3.UP)):
-			game._damage(target, _missile_owner, 100.0, offset.normalized() * 17.0, "", at)
+		var blast_distance := 0.0 if target == direct else offset.length()
+		if blast_distance >= MISSILE_BLAST:
+			continue
+		if target != direct and not game._line_clear(blast_origin, target.position + Vector3.UP):
+			continue
+		var damage := (MISSILE_BLAST - blast_distance) * MISSILE_BLAST_DAMAGE_PER_METRE
+		if target == direct:
+			damage += MISSILE_DIRECT_DAMAGE
+		game._damage(target, _missile_owner, damage, offset.normalized() * (17.0 * (1.0 - blast_distance / MISSILE_BLAST)), "", at)
 	game._broadcast("combat_event", ["missile_blast", _missile_owner, 0, at, ""])
 
 

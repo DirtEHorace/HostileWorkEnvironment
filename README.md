@@ -85,7 +85,7 @@ On the host, use `readlink /opt/hwe/current` to see the deployed revision, `jour
 
 ### Roof Access
 
-After one minute of combat with players in the round, everyone sees **ROOF ACCESS REVEALED**. Find the glowing **Roof Access** door and the oversized glowing **Helicopter Key** inside. The door can appear on walls, cubicles, floors, ceilings, or stairs; consecutive rounds use different surface types and key locations. Interact to enter the stairwell. While carrying the key, you can throw it for one 1.5-damage hit and recover it, but can't drop it or grab something else.
+After one minute of combat with players in the round, everyone sees **ROOF ACCESS REVEALED**. Find the glowing **Roof Access** door and the oversized glowing **Helicopter Key** inside. The door can appear on walls, cubicles, floors, ceilings, or stairs; consecutive rounds use different surface types and key locations. Interact to enter the stairwell. While carrying the key, you can throw it for one 50-damage hit and recover it, but can't drop it or grab something else.
 
 Bring the key to the rooftop military gunship and interact to board. Use your movement controls to fly, **Jump** to ascend, and **Descend** to lower the gunship. Look to aim and use **Attack** to fire a visible missile; the HUD shows the 3.2-second reload. Thrown props damage the gunship, and the glowing **Cuck Chair** outside destroys it in one hit. An airborne crash scatters a rotor blade, landing skid, and cowling panel that players can grab and throw. The gunship stays destroyed until the next round.
 

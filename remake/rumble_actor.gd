@@ -9,6 +9,10 @@ const VIEW_INPUT_LIMIT := 12
 const VIEW_STALE_SECONDS := 0.25
 const MAX_VIEW_LEAD := 0.95
 const ActiveRagdoll = preload("res://remake/active_ragdoll.gd")
+const PUNCH_DURATION := 0.24
+const PUNCH_EXTENSION_TIME := 0.10
+const PUNCH_ARM_LENGTH := 0.52
+const PUNCH_ARM_RADIUS := 0.09
 
 var actor_id: int = 0
 var nickname: String = ""
@@ -234,6 +238,8 @@ func _reconcile_view(movement: Dictionary, snap: bool) -> void:
 var grapple_target := 0
 var riding := false
 var grapple_holder := 0
+var punch_left := 0.0
+var punch_queued := false
 var escape_time := 0.0
 
 
@@ -352,7 +358,15 @@ func get_aim_direction() -> Vector3:
 	return (Basis(Vector3.UP, aim_yaw) * Basis(Vector3.RIGHT, aim_pitch) * Vector3.FORWARD).normalized()
 
 
+func punch_arm_pose() -> Transform3D:
+	var direction := get_aim_direction()
+	var shoulder := _rig.bodies[5].to_global(Vector3.UP * 0.12)
+	return Transform3D(Basis(Quaternion(Vector3.DOWN, direction)), shoulder)
+
+
 func set_pose(pos: Vector3, yaw: float, pitch: float) -> void:
+	punch_left = 0.0
+	punch_queued = false
 	global_position = pos
 	aim_yaw = yaw
 	aim_pitch = clampf(pitch, -1.45, 1.45)
@@ -551,6 +565,7 @@ func animate_action(kind: String) -> void:
 			_action_duration = 0.0
 		"fire", "throw": _action_duration = 0.30
 		"shove": _action_duration = 0.32
+		"punch": _action_duration = PUNCH_DURATION
 		_: _action_duration = 0.0
 	_action_left = _action_duration
 
@@ -631,8 +646,20 @@ func _process(delta: float) -> void:
 	var twist := Basis.from_euler((Vector3(0.28, -0.20, -0.16) * windup + Vector3(-0.12, 0.30, 0.12) * reach) * gesture)
 	var grip := _view_carry.position
 	_throw_arm.transform = Transform3D(twist, grip + offset - twist * grip)
+	var punch_extension := 0.0
+	if _action == "punch" and _action_left > 0.0 and health > 0.0:
+		var elapsed := PUNCH_DURATION - _action_left
+		punch_extension = smoothstep(0.0, PUNCH_EXTENSION_TIME, elapsed) * (1.0 - smoothstep(PUNCH_EXTENSION_TIME, PUNCH_DURATION, elapsed))
 	if not is_local:
 		_pose_world_throw(windup, reach)
+		if punch_extension > 0.0:
+			var extended := punch_arm_pose()
+			for i in _world_throw_pivots.size():
+				var pivot := _world_throw_pivots[i]
+				var limb_pose := pivot.get_parent_node_3d().global_transform
+				var distance := 0.12 + i * 0.26
+				var punch_pose := extended.translated_local(Vector3.DOWN * distance)
+				pivot.global_transform = limb_pose.interpolate_with(punch_pose, punch_extension)
 	var shove := action if _action == "shove" else 0.0
 	var motion := 0.0 if _reduced_motion else 1.0
 	var head := _rig.bodies[2]
@@ -687,10 +714,10 @@ func _process(delta: float) -> void:
 	distance_factor *= maxf(1.0, 1.25 / maxf(aspect, 0.1))
 	_view.position.z -= 0.84 * (distance_factor - 1.0)
 	if _view.visible:
-		_guard_view_arms()
+		_guard_view_arms(punch_extension)
 
 
-func _guard_view_arms() -> void:
+func _guard_view_arms(punch_extension: float) -> void:
 	var space := get_world_3d().direct_space_state
 	var query := PhysicsShapeQueryParameters3D.new()
 	query.shape = _arm_point_shape
@@ -704,8 +731,13 @@ func _guard_view_arms() -> void:
 		# fold against a side wall without moving the other arm.
 		var shoulder := _clear_arm_point(space, query, camera.global_position, camera.to_global(arm.shoulder))
 		var elbow_target := shoulder + (target.to_global(arm.elbow) - shoulder).limit_length(0.35)
+		var punching := punch_extension > 0.0 and target == _throw_arm
+		if punching:
+			elbow_target = elbow_target.lerp(shoulder + get_aim_direction() * (PUNCH_ARM_LENGTH * 0.5), punch_extension)
 		var elbow := _clear_arm_point(space, query, shoulder, elbow_target)
 		var palm_target := elbow + (target.to_global(arm.palm) - elbow).limit_length(0.57)
+		if punching:
+			palm_target = palm_target.lerp(elbow + get_aim_direction() * (PUNCH_ARM_LENGTH * 0.5 - PUNCH_ARM_RADIUS * 0.5), punch_extension)
 		var palm := _clear_arm_point(space, query, elbow, palm_target)
 		if _rifle_active and Vector3(arm.shoulder).x > 0.0:
 			palm = _pose_view_rifle(space, query, elbow, palm)

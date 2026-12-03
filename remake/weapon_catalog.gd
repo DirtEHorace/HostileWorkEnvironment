@@ -1032,9 +1032,9 @@ static func _finish(title: String, color: Color, material: String, parts: Array)
 		if part.id == "memo":
 			data.speed = 12.0
 		elif title == "Helicopter Key":
-			data.damage = 1.5
+			data.damage = 50.0
 		elif title == "Cuck Chair":
-			data.damage = 100.0
+			data.damage = 99.0
 			data.speed = 29.0
 		data.make_read_only()
 		part.geometry.make_read_only()
