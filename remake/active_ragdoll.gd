@@ -3,9 +3,9 @@ extends Node3D
 
 const PELVIS_HEIGHT := 0.80
 # Ground traction in m/s². Counter-strafing bites harder than a normal start.
-const GROUND_ACCEL := 48.0
-const GROUND_BRAKE := 64.0
-const COUNTER_STRAFE := 84.0
+const GROUND_ACCEL := 115.0
+const GROUND_BRAKE := 190.0
+const COUNTER_STRAFE := 230.0
 const JUMP_SPEED := 6.8
 const EXTRA_JUMP_GRAVITY := 11.0
 const EXTRA_DESCENT_GRAVITY := 18.0
@@ -207,6 +207,15 @@ func gust_contact(delta: float) -> Dictionary:
 	return impact
 
 
+static func ground_velocity(horizontal: Vector3, wish: Vector3, delta: float) -> Vector3:
+	var traction := GROUND_ACCEL
+	if wish.is_zero_approx():
+		traction = GROUND_BRAKE
+	elif wish.dot(horizontal) < 0.0:
+		traction = COUNTER_STRAFE
+	return horizontal.move_toward(wish, traction * delta)
+
+
 func step(delta: float, wish: Vector3, yaw: float, jump: bool, motors: bool, brace: bool = false, riding: bool = false) -> void:
 	stagger = maxf(0.0, stagger - delta)
 	jump_lock = maxf(0.0, jump_lock - delta)
@@ -241,13 +250,7 @@ func step(delta: float, wish: Vector3, yaw: float, jump: bool, motors: bool, bra
 	var horizontal := Vector3(pelvis.linear_velocity.x, 0, pelvis.linear_velocity.z)
 	var acceleration := ((wish - horizontal) * (7.0 if grounded else 1.8)).limit_length(32.0) * strength
 	if grounded and not riding and stagger <= 0.0:
-		var traction := GROUND_ACCEL
-		if wish.is_zero_approx():
-			traction = GROUND_BRAKE
-		elif wish.dot(horizontal) < 0.0:
-			traction = COUNTER_STRAFE
-		# Reach the requested velocity without overshooting zero at low speed.
-		acceleration = ((wish - horizontal) / delta).limit_length(traction)
+		acceleration = (ground_velocity(horizontal, wish, delta) - horizontal) / delta
 	var speed := horizontal.length()
 	var lift := support * strength
 	if in_jump:

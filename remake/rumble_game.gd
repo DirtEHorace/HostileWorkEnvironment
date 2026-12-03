@@ -98,6 +98,8 @@ var connection_deadline := 0.0
 var projectile_serial := 0
 var snapshot_clock := 0.0
 var input_clock := 0.0
+var input_tick := 0
+var last_sent_input: Dictionary = {}
 var local_yaw := 0.0
 var local_pitch := 0.0
 var local_charge := -1.0
@@ -291,6 +293,9 @@ func leave_session(message: String = "") -> void:
 	phase = "lobby"
 	connecting = false
 	local_charge = -1.0
+	input_clock = 0.0
+	input_tick = 0
+	last_sent_input.clear()
 	local_radar_pings.clear()
 	local_radar_until = 0.0
 	local_throw_ready = 0.0
@@ -693,6 +698,8 @@ func input_command(command: Dictionary) -> void:
 	if not is_finite(yaw) or not is_finite(pitch) or not is_finite(plane_yaw) or not is_finite(plane_pitch):
 		return
 	commands[id] = {"move": move.limit_length(), "yaw": fposmod(yaw, TAU), "pitch": clampf(pitch, -1.45, 1.45), "sprint": bool(command.get("sprint", false)), "jump": bool(command.get("jump", false)), "slide": bool(command.get("slide", false)), "plane_move": plane_move.limit_length(), "plane_yaw": fposmod(plane_yaw, TAU), "plane_pitch": clampf(plane_pitch, -1.1, 1.1), "power_tool": bool(command.get("power_tool", false))}
+	var tick: Variant = command.get("input_tick", 0)
+	commands[id]["input_tick"] = maxi(tick, 0) if tick is int else 0
 	command_times[id] = _now()
 
 
@@ -736,7 +743,7 @@ func _physics_process(delta: float) -> void:
 				_give_starter(actor)
 			var command: Dictionary = commands.get(id, {})
 			if phase == "results":
-				command = {"yaw": actor.aim_yaw, "pitch": actor.aim_pitch}
+				command = {"yaw": actor.aim_yaw, "pitch": actor.aim_pitch, "input_tick": command.get("input_tick", actor.last_input_tick)}
 			elif actor.is_bot and phase != "setup" and arena.navigation_ready:
 				command = brains[id].think(delta, actor, self)
 			elif id > 1 and _now() - float(command_times.get(id, 0.0)) > 0.3:
@@ -810,15 +817,29 @@ func _physics_process(delta: float) -> void:
 			if not multiplayer.get_peers().is_empty():
 				_send_snapshot()
 	else:
+		input_tick += 1
+		input["input_tick"] = input_tick
 		if actors.has(local_id):
-			var local_command: Dictionary = {} if phase == "results" else input.duplicate()
-			if planes.has(local_id) and local_command is Dictionary:
-				local_command["move"] = Vector2.ZERO
-			actors[local_id].simulate(delta, local_command)
+			var actor: RumbleActor = actors[local_id]
+			var local_command := input.duplicate()
+			if phase == "results":
+				local_command = {"input_tick": input_tick}
+			elif is_shielding(actor):
+				local_command["move"] = Vector2(input.move) * LoadoutRules.SHIELD_MOVE_SCALE
+				local_command["sprint"] = false
+			actor.simulate(delta, local_command)
 		input_clock += delta
-		if input_clock >= 1.0 / 30.0:
+		if input_clock >= 1.0 / 30.0 or _movement_changed(input):
 			input_clock = 0.0
+			last_sent_input = input
 			input_command.rpc_id(1, input)
+
+
+func _movement_changed(input: Dictionary) -> bool:
+	return input.move != last_sent_input.get("move", Vector2.ZERO) \
+		or input.get("sprint", false) != last_sent_input.get("sprint", false) \
+		or input.get("jump", false) != last_sent_input.get("jump", false) \
+		or input.get("slide", false) != last_sent_input.get("slide", false)
 
 
 func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
@@ -2475,6 +2496,8 @@ func _snapshot(incremental: bool = false) -> Dictionary:
 		people.back()["roof_warp"] = int(actor.get_meta("roof_warp", 0))
 		people.back()["grip"] = actor.grapple_target
 		people.back()["grabbed"] = actor.grapple_holder
+		if not actor.is_bot:
+			people.back()["movement"] = {"input_tick": actor.last_input_tick, "grounded": actor.is_on_floor(), "staggered": actor._rig.stagger > 0.0}
 	for owner_id: int in planes:
 		var plane: PaperPlane = planes[owner_id]
 		flying_planes.append({"owner": owner_id, "transform": plane.global_transform, "yaw": plane.aim_yaw, "pitch": plane.aim_pitch, "remaining": plane.remaining})
@@ -2638,8 +2661,6 @@ func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
 		if not actor.is_local:
 			actor.aim_yaw = data.y
 			actor.aim_pitch = data.a
-		var rig: Array = Actor.ActiveRagdoll.unpack_pose(data.rig) if data.rig is PackedByteArray else data.rig
-		actor.apply_physics(rig, force_snap or fresh or new_round or revived or warped, float(state.get("sim_time", float(state.frame) * 0.05)))
 		actor.health = data.hp
 		actor.grapple_target = int(data.grip)
 		actor.grapple_holder = int(data.grabbed)
@@ -2665,6 +2686,8 @@ func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
 			actor.set_meta("charge_progress", float(data.get("charge", 0.0)))
 		loadouts[id] = LoadoutRules.sanitize(data.get("alts", []))
 		actor.seated_until = _now() + float(data.get("seat", 0.0))
+		var rig: Array = Actor.ActiveRagdoll.unpack_pose(data.rig) if data.rig is PackedByteArray else data.rig
+		actor.apply_physics(rig, force_snap or fresh or new_round or revived or warped, float(state.get("sim_time", float(state.frame) * 0.05)), data.get("movement", {}))
 	for id: int in actors.keys():
 		if id not in present:
 			_remove_actor(id)

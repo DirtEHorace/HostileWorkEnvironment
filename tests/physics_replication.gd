@@ -33,22 +33,48 @@ func run() -> void:
 	for i in rig.size():
 		check(decoded[i][0].origin == rig[i][0].origin and decoded[i][0].basis.get_rotation_quaternion().angle_to(rig[i][0].basis.get_rotation_quaternion()) < 0.002, "wire limb pose precision")
 		check(decoded[i][1].distance_to(rig[i][1]) < 0.005 and decoded[i][2].distance_to(rig[i][2]) < 0.005 and decoded[i][3] == rig[i][3], "wire limb motion precision")
-	client.apply_physics(rig, true)
+	var movement := {"input_tick": 0, "grounded": true, "staggered": false}
+	client.apply_physics(rig, true, 0.0, movement)
 	check_rig(client.capture_physics(), rig)
-	# Withhold snapshots for half a second. Input should move only the view,
-	# stay bounded, then settle back at the authoritative head on release.
-	client._process(1.0)
+	# Delay the first server acknowledgement until after the local start and stop.
 	var origin := client.camera.global_position
-	for i in 30:
-		client.simulate(1.0 / 60, {"move": Vector2.RIGHT})
+	var tick_delta := 1.0 / 60
+	for i in range(1, 7):
+		client.simulate(tick_delta, {"move": Vector2.RIGHT, "input_tick": i})
 		client._process(1.0 / 60)
-		if i == 0:
+		if i == 1:
 			check(client.camera.global_position.x > origin.x + 0.001, "walk responds before next snapshot")
-	check(client.camera.global_position.distance_to(origin) < 0.5, "lost snapshots cannot cause unbounded drift")
-	for i in 30:
-		client.simulate(1.0 / 60, {})
-		client._process(1.0 / 60)
-	check(client.camera.global_position.distance_to(origin) < 0.01, "view reconciles after stopping")
+	var release_x := client.camera.global_position.x
+	for i in range(7, 10):
+		client.simulate(tick_delta, {"input_tick": i})
+		client._process(tick_delta)
+	var stopped_x := client.camera.global_position.x
+	check(stopped_x - release_x < 0.06, "view brakes before the server acknowledges release")
+	client.simulate(tick_delta, {"input_tick": 10})
+	client._process(tick_delta)
+	check(absf(client.camera.global_position.x - stopped_x) < 0.001, "view holds still while release is in flight")
+	var acknowledged := rig.duplicate(true)
+	var grounded_speed := 0.0
+	var travelled := 0.0
+	for i in 3:
+		grounded_speed = minf(grounded_speed + Actor.ActiveRagdoll.GROUND_ACCEL * tick_delta, Actor.WALK_SPEED)
+		travelled += grounded_speed * tick_delta
+	for limb: Array in acknowledged:
+		limb[0].origin.x += travelled
+		limb[1] = Vector3.RIGHT * grounded_speed
+	movement.input_tick = 3
+	client.apply_physics(acknowledged, false, 0.05, movement)
+	client._process(tick_delta)
+	check(absf(client.camera.global_position.x - stopped_x) < 0.01, "late moving snapshot replays the release instead of restarting motion")
+	var peak_lead := 0.0
+	for i in range(11, 45):
+		client.simulate(tick_delta, {"move": Vector2.RIGHT, "input_tick": i})
+		client._process(tick_delta)
+		peak_lead = maxf(peak_lead, client.camera.global_position.distance_to(origin))
+	check(peak_lead < 1.2, "prediction stays bounded during packet loss")
+	check(client._view_lead.length() < 0.01, "stale prediction settles back to the replicated body")
+	movement.input_tick = 44
+	client.apply_physics(rig, true, 0.1, movement)
 	var wall := StaticBody3D.new()
 	var collider := CollisionShape3D.new()
 	var box := BoxShape3D.new()
@@ -59,12 +85,12 @@ func run() -> void:
 	wall.position = client.position + Vector3(0.55, 1, 0)
 	await physics_frame
 	await physics_frame
-	for i in 12:
-		client.simulate(1.0 / 60, {"move": Vector2.RIGHT})
-		client._process(1.0 / 60)
+	for i in range(45, 57):
+		client.simulate(tick_delta, {"move": Vector2.RIGHT, "input_tick": i})
+		client._process(tick_delta)
 	# This synthetic rig puts its head 0.6 m right of the pelvis, inside
 	# the new wall. Blocking lead alone still renders from inside the wall.
-	check(client._view_lead.is_zero_approx() and client.camera.global_position.x + client._eye_shape.radius < wall.position.x - 0.099, "wall blocks both camera lead and the penetrating head")
+	check(client._view_position.x < wall.position.x - box.size.x / 2.0 - 0.33 and client.camera.global_position.x + client._eye_shape.radius < wall.position.x - 0.099, "wall blocks both camera prediction and the penetrating head")
 	wall.free()
 	client.simulate(0.1, {"move": Vector2.ONE, "jump": true, "yaw": 1.2, "pitch": 0.4})
 	check_rig(client.capture_physics(), rig)

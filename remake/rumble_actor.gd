@@ -5,8 +5,9 @@ extends Node3D
 const WeaponCatalog = preload("res://remake/weapon_catalog.gd")
 const WALK_SPEED := 5.2
 const RUN_SPEED := 8.2
-const VIEW_LEAD_SECONDS := 0.075
-const MAX_VIEW_LEAD := 0.4
+const VIEW_INPUT_LIMIT := 12
+const VIEW_STALE_SECONDS := 0.25
+const MAX_VIEW_LEAD := 0.95
 const ActiveRagdoll = preload("res://remake/active_ragdoll.gd")
 
 var actor_id: int = 0
@@ -31,6 +32,7 @@ var aim_pitch: float = 0.0
 var camera: Camera3D
 var motor_enabled: bool = true
 var piloting := false
+var last_input_tick := 0
 var simulation_enabled: bool = true:
 	set(value):
 		if _simulation_explicit and simulation_enabled == value:
@@ -53,6 +55,16 @@ var _eye_shape := SphereShape3D.new()
 var _eye_history := false
 var _normal_cull_mask := 0
 var _view_lead := Vector3.ZERO
+var _view_inputs: Array = []
+var _view_age := INF
+var _view_origin := Vector3.ZERO
+var _view_position := Vector3.ZERO
+var _view_velocity := Vector3.ZERO
+var _view_error := Vector3.ZERO
+var _view_grounded := false
+var _view_staggered := false
+var _view_jump_held := false
+var _movement_shape := CapsuleShape3D.new()
 
 var _avatar: Node3D
 var _head: Node3D
@@ -88,6 +100,8 @@ func _ready() -> void:
 	_rig = ActiveRagdoll.new()
 	add_child(_rig)
 	_rig.build(self, simulation_enabled)
+	_movement_shape.radius = 0.34
+	_movement_shape.height = 1.6
 	_bind_physical_art()
 	_camera_position = global_position + Vector3.UP * 1.53
 	camera = Camera3D.new()
@@ -136,13 +150,62 @@ func simulate(delta: float, input: Dictionary) -> void:
 	if simulation_enabled:
 		_motor_input = input.duplicate()
 	elif is_local:
-		# Preview horizontal input only. The replicated rig still owns the
-		# head position, vertical motion, hits and interactions on the server.
-		var desired := (_wish_velocity(input) * VIEW_LEAD_SECONDS).limit_length(MAX_VIEW_LEAD)
-		if piloting or not motor_enabled or health <= 0.0 or (not desired.is_zero_approx() and test_motion(desired)):
-			_view_lead = Vector3.ZERO
-		else:
-			_view_lead = _view_lead.lerp(desired, 1.0 - exp(-22.0 * delta))
+		_view_age += delta
+		var jump := bool(input.get("jump", false))
+		var jump_started := jump and not _view_jump_held and grapple_target == 0
+		_view_jump_held = jump
+		if not _can_predict_view() or not input.has("input_tick"):
+			_view_inputs.clear()
+			return
+		var wish := _wish_velocity(input)
+		_view_inputs.append([int(input.input_tick), wish, delta, jump_started])
+		if _view_inputs.size() > VIEW_INPUT_LIMIT:
+			_view_inputs.pop_front()
+		_advance_view(wish, delta, jump_started)
+
+
+func _can_predict_view() -> bool:
+	return _view_age <= VIEW_STALE_SECONDS and not _view_staggered and not piloting and not riding \
+		and motor_enabled and health > 0.0 and grapple_holder == 0 and seated_until <= Time.get_ticks_msec() * 0.001
+
+
+func _advance_view(wish: Vector3, delta: float, jump_started: bool) -> void:
+	if jump_started:
+		_view_grounded = false
+	if _view_grounded:
+		_view_velocity = ActiveRagdoll.ground_velocity(_view_velocity, wish, delta)
+	else:
+		_view_velocity += ((wish - _view_velocity) * 1.8).limit_length(32.0) * delta
+	var destination := _view_origin + (_view_position + _view_velocity * delta - _view_origin).limit_length(MAX_VIEW_LEAD)
+	var motion := destination - _view_position
+	if not motion.is_zero_approx():
+		_view_position += motion * _movement_fraction(_view_position + Vector3.UP * 0.06, motion)
+
+
+func _reconcile_view(movement: Dictionary, snap: bool) -> void:
+	if movement.is_empty():
+		return
+	var previous := _view_position + _view_error
+	var was_predicting := _can_predict_view()
+	var applied_tick := int(movement.input_tick)
+	while not _view_inputs.is_empty() and int(_view_inputs.front()[0]) <= applied_tick:
+		_view_inputs.pop_front()
+	_view_age = 0.0
+	_view_grounded = bool(movement.grounded)
+	_view_staggered = bool(movement.staggered)
+	_view_origin = _rig.targets[0][0].origin
+	_view_position = _view_origin
+	_view_velocity = _rig.targets[0][1]
+	_view_velocity.y = 0.0
+	# Reapply only the inputs that haven't reached this server pose. This
+	# changes the eye position; the replica rig stays on the server timeline.
+	if _can_predict_view():
+		for command: Array in _view_inputs:
+			_advance_view(command[1], command[2], command[3])
+	_view_error = Vector3.ZERO
+	if was_predicting and not snap:
+		previous.y = _view_position.y
+		_view_error = (previous - _view_position).limit_length(0.25)
 
 
 var grapple_target := 0
@@ -185,6 +248,7 @@ func _physics_process(delta: float) -> void:
 		var brace := bool(_motor_input.get("slide", false))
 		var jump: bool = grapple_holder == 0 and grapple_target == 0 and _motor_input.get("jump", false)
 		_rig.step(delta, wish, aim_yaw, jump and not _jump_held and not riding, not piloting and motor_enabled and health > 0.0 and dead_until <= Time.get_ticks_msec() * 0.001, brace and not riding, riding)
+		last_input_tick = int(_motor_input.get("input_tick", last_input_tick))
 		_jump_held = jump
 	else:
 		# Replica floor queries serve UI/bots only; no client forces or integration.
@@ -208,16 +272,17 @@ func is_on_floor() -> bool:
 func test_motion(motion: Vector3) -> bool:
 	if not is_inside_tree() or not motion.is_finite():
 		return false
-	var shape := CapsuleShape3D.new()
-	shape.radius = 0.34
-	shape.height = 1.6
+	return _movement_fraction(global_position + Vector3.UP * 0.86, motion) < 1.0
+
+
+func _movement_fraction(origin: Vector3, motion: Vector3) -> float:
 	var query := PhysicsShapeQueryParameters3D.new()
-	query.shape = shape
-	query.transform = Transform3D(Basis.IDENTITY, global_position + Vector3.UP * 0.86)
+	query.shape = _movement_shape
+	query.transform = Transform3D(Basis.IDENTITY, origin)
 	query.motion = motion
 	query.collision_mask = 1 | 2 | 4 | 8
 	query.exclude = _rig.movement_exclusions()
-	return get_world_3d().direct_space_state.cast_motion(query)[0] < 1.0
+	return get_world_3d().direct_space_state.cast_motion(query)[0]
 
 
 func apply_impulse(impulse: Vector3, at: Vector3 = Vector3.INF) -> void:
@@ -229,15 +294,19 @@ func capture_physics() -> Array:
 	return _rig.capture() if is_instance_valid(_rig) else []
 
 
-func apply_physics(states: Array, snap: bool = false, sample_time := 0.0) -> void:
+func apply_physics(states: Array, snap: bool = false, sample_time := 0.0, movement: Dictionary = {}) -> void:
 	if not simulation_enabled and is_instance_valid(_rig):
 		_rig.receive(states, snap, sample_time)
 		if snap:
 			_sync_root()
 			_view_lead = Vector3.ZERO
+			_view_inputs.clear()
+			_view_age = INF
 			_eye_history = false
 			_camera_position = _guard_eye(_rig.bodies[2].global_position + Vector3.UP * 0.05)
 			camera.global_position = _camera_position
+		if is_local and not _rig.targets.is_empty():
+			_reconcile_view(movement, snap)
 
 
 func set_piloting(value: bool) -> void:
@@ -262,6 +331,9 @@ func set_pose(pos: Vector3, yaw: float, pitch: float) -> void:
 	if is_instance_valid(_rig):
 		_rig.teleport(pos, yaw)
 	_camera_position = pos + Vector3.UP * 1.53
+	_view_lead = Vector3.ZERO
+	_view_inputs.clear()
+	_view_age = INF
 	_eye_history = false
 	if is_instance_valid(camera):
 		camera.rotation = Vector3(aim_pitch, aim_yaw, 0.0)
@@ -475,11 +547,21 @@ func _process(delta: float) -> void:
 	var shove := action if _action == "shove" else 0.0
 	var countering := counter_until > Time.get_ticks_msec() * 0.001 or (_action == "counter" and _action_left > 0.0)
 	var motion := 0.0 if _reduced_motion else 1.0
-	var eye := _rig.bodies[2].global_position + Vector3.UP * 0.05
-	if is_local and not simulation_enabled and motor_enabled and health > 0.0:
+	var head := _rig.bodies[2]
+	var eye := head.global_position + Vector3.UP * 0.05
+	if is_local and simulation_enabled:
+		eye = head.get_global_transform_interpolated().origin + Vector3.UP * 0.05
+		eye.y = lerpf(_camera_position.y, eye.y, 1.0 - exp(-delta * 16.0))
+	if is_local and not simulation_enabled:
+		var blend := 1.0 - exp(-24.0 * delta)
+		if _can_predict_view():
+			_view_error = _view_error.lerp(Vector3.ZERO, blend)
+			_view_lead = _view_position + _view_error - _rig.bodies[0].global_position
+			_view_lead.y = 0.0
+		else:
+			_view_lead = _view_lead.lerp(Vector3.ZERO, blend)
 		eye += _view_lead
-	# A replica's head has already been smoothed against network updates.
-	_camera_position = _guard_eye(eye if not simulation_enabled else _camera_position.lerp(eye, 1.0 - exp(-delta * 16.0)))
+	_camera_position = _guard_eye(eye)
 	camera.global_position = _camera_position
 	# Move the local replica with the final rendered eye, not last tick's pelvis.
 	var held := _rig.held_pickup
