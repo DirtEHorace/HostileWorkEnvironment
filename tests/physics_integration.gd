@@ -108,8 +108,8 @@ func world_stability() -> void:
 	for id in game.pickups:
 		var prop = game.pickups[id]
 		identities[id] = prop.get_instance_id()
-		check(prop is RigidBody3D and prop.simulation_enabled and not prop.freeze and prop.gravity_scale > 0.0,
-			"world prop %s is an authoritative gravity rigid" % id)
+		check(prop is RigidBody3D and prop.simulation_enabled and prop.freeze == (prop.kind in Catalog.MOUNTED) and prop.gravity_scale > 0.0,
+			"world prop %s simulates gravity unless mounted (%s)" % [id, prop.kind])
 	var initial: Dictionary = game._snapshot()
 	print("PHYSICS WORLD initial raw_snapshot_bytes=%d props=%d" % [var_to_bytes(initial).size(), game.pickups.size()])
 	var started := Time.get_ticks_msec()
@@ -182,7 +182,7 @@ func hold_and_fire(actor: Node) -> void:
 	check(game.held_bodies.get(1, -1) == prop.pickup_id, "wall cannot dislodge a held item")
 	var held_bounds: AABB = prop.global_transform * prop._carry_bounds()
 	check(prop.visible and held_bounds.position.z >= -2.93, "the chair stays visible on the player's side of the wall")
-	check(actor.position.z > -2.05 and absf(actor.velocity.z) < 0.2, "contact with the chair stops the player before their body reaches the wall")
+	check(actor.position.z < -2.05 and actor.position.z > -2.93, "the chair retracts so the player can approach the wall")
 	var start_x: float = actor.position.x
 	game.set_physics_process(false)
 	for i in 24:
@@ -194,11 +194,15 @@ func hold_and_fire(actor: Node) -> void:
 	held_bounds = prop.global_transform * prop._carry_bounds()
 	check(actor.position.x > start_x + 0.9 and prop.visible and held_bounds.position.z >= -2.93,
 		"with the chair touching the wall, the player can strafe and turn without crossing it")
-	actor.simulate(1.0 / 60.0, {"yaw": 0.0})
+	actor.simulate(1.0 / 60.0, {"yaw": PI * 0.5})
+	game._drive_holds()
 	game.set_physics_process(true)
-	wall.free()
-	await wait_real(0.5)
-	check(not prop.carry_blocked and prop.visible, "the grip extends again when clear space opens")
+	# A post at the shoulder obstructs the assembly sweep while leaving
+	# the forward-facing component itself clear.
+	var post := box(actor.position + Vector3.UP * 1.2, Vector3.ONE * 0.08)
+	await physics_frame
+	game._drive_holds()
+	check(prop.carry_blocked, "the carry sweep is obstructed at the moment of the click")
 	for index in ids.size():
 		var deadline := Time.get_ticks_msec() + 2500
 		while game._now() < float(game.attack_ready.get(1, 0.0)) and Time.get_ticks_msec() < deadline:
@@ -218,6 +222,11 @@ func hold_and_fire(actor: Node) -> void:
 		if index + 1 < ids.size():
 			check(prop.visible and prop.freeze and game.held_bodies.get(1, -1) == prop.pickup_id, "partial assembly stays physically held")
 		if index == 0:
+			check(shot.global_position.z >= -2.93, "the piece launches on the holder's side of the wall")
+			post.free()
+			wall.free()
+			await wait_real(0.1)
+			check(not prop.carry_blocked and prop.visible, "the grip extends again when clear space opens")
 			pose = prop.global_transform
 			game.perform_action(1, "drop")
 			check(game.pickups.get(prop.pickup_id) == prop and prop.get_instance_id() == identity and prop.remaining_parts == ids.slice(1), "partial drop preserves same body and exact missing component")

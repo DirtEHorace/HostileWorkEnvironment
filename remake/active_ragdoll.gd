@@ -232,7 +232,7 @@ static func ground_velocity(horizontal: Vector3, wish: Vector3, delta: float) ->
 	return horizontal.move_toward(wish, traction * delta)
 
 
-func slide_motion(pelvis_position: Vector3, motion: Vector3, excluded: Array[RID], yaw := 0.0, pitch := 0.0, carry_offset := Vector3.ZERO) -> Vector3:
+func slide_motion(pelvis_position: Vector3, motion: Vector3, excluded: Array[RID], yaw := 0.0, pitch := 0.0) -> Vector3:
 	if motion.is_zero_approx():
 		return motion
 	var space := get_world_3d().direct_space_state
@@ -251,9 +251,6 @@ func slide_motion(pelvis_position: Vector3, motion: Vector3, excluded: Array[RID
 	]
 	if rifle_active:
 		boundaries.append([_rifle_clearance, Transform3D(aim, shoulder + aim * Vector3(0.16, -0.16, -0.82))])
-	if is_instance_valid(held_pickup) and held_pickup.holder_id != 0:
-		var held_boundary := held_pickup.carry_boundary(carry_offset)
-		boundaries.append([held_boundary.shape, held_boundary.pose])
 	var moved := Vector3.ZERO
 	var remaining := motion
 	var normals: Array[Vector3] = []

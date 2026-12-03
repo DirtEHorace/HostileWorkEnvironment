@@ -1102,15 +1102,19 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 			var prop: RumblePickup = pickups.get(held_bodies[id])
 			if not prop or prop.holder_id != id or prop.remaining_parts.is_empty():
 				return
-			if prop.carry_blocked:
-				_action_notice(id, "Move away from the obstacle to throw this.")
-				return
 			var component_id := prop.remaining_parts[0]
 			var spec := Catalog.component(actor.weapon_kind, component_id)
 			var charge := 0.0 if prop.kind == "helicopter_key" or component_id == "memo" else clampf(elapsed / Catalog.FULL_CHARGE_SECONDS, 0.0, 1.0)
 			var direction := actor.get_aim_direction()
 			var source := prop.component_world_transform(component_id)
 			var release := Transform3D(source.basis, source * spec.bounds.get_center())
+			if prop.carry_blocked:
+				var space := get_world_3d().direct_space_state
+				var excluded := prop.collision_rids()
+				for entry in Catalog.physics_shapes(prop.kind, PackedStringArray([component_id])):
+					if RumblePickup.clear_visual_travel(space, entry.shape, source * entry.transform, Vector3.ZERO, excluded) < 0.0:
+						_action_notice(id, "That part is blocked. Move the object into view.")
+						return
 			if actor.position.distance_to(release.origin) > 4.5 or not _line_clear(actor.camera.global_position, release.origin):
 				_action_notice(id, "That part is blocked. Move the object into view.")
 				return

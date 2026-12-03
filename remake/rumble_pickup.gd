@@ -388,14 +388,23 @@ func drive_clear_hold(target: Transform3D, anchor: Vector3) -> void:
 	var motion := center - anchor
 	var fraction := clear_visual_travel(get_world_3d().direct_space_state, _carry_shape,
 		Transform3D(target.basis, anchor), motion, collision_rids())
-	# Keep the last safe pose if the player turns toward a surface while
-	# already touching it. The carried object's boundary still stops walking.
-	var direction := motion.normalized()
-	var depth := 0.5 * (target.basis.inverse() * direction).abs().dot(_carry_shape.size)
-	carry_blocked = fraction < 0.0 or (fraction < 1.0 and fraction * motion.length() < depth + 0.16)
+	carry_blocked = fraction < 0.0
 	if not carry_blocked:
 		target.origin -= motion * (1.0 - fraction)
 		drive_hold(target)
+		return
+	# The new orientation doesn't fit at the shoulder. Slide the last safe
+	# grip toward the target so walking parallel to a wall still carries it.
+	var start := Transform3D(global_basis, global_transform * bounds.get_center())
+	var displacement := center - start.origin
+	var moved := Vector3.ZERO
+	var excluded := collision_rids()
+	for axis in [Vector3.UP, Vector3.RIGHT, Vector3.BACK]:
+		var step: Vector3 = axis * displacement.dot(axis)
+		if not step.is_zero_approx():
+			var safe := clear_visual_travel(get_world_3d().direct_space_state, _carry_shape, start.translated(moved), step, excluded)
+			moved += step * maxf(0.0, safe)
+	drive_hold(global_transform.translated(moved))
 
 
 func carry_boundary(offset := Vector3.ZERO) -> Dictionary:
