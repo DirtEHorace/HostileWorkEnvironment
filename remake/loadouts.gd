@@ -7,13 +7,13 @@ const Catalog = preload("res://remake/weapon_catalog.gd")
 
 ## Kinds with an alt ability. Anything else only has its default throw.
 const ALTS := {
-	"chair": {"name": "Hot Seat", "summary": "A hit pins the target in a chair for 2 seconds."},
+	"chair": {"name": "Hot Seat", "summary": "A hit pins the target in a chair for half a second."},
 	"monitor": {"name": "Mini Computers", "summary": "Each part deploys a walking CRT bot that hunts enemies."},
 	"desk": {"name": "Riot Shield", "summary": "Carried upright as a shield. Blocks hits from the front; each block knocks off a piece."},
 	"table": {"name": "Riot Shield", "summary": "Carried upright as a shield. Blocks hits from the front; each block knocks off a piece."},
 }
 const DEFAULT_NAME := "Throw"
-const SEAT_SECONDS := 2.0
+const SEAT_SECONDS := 0.5
 ## Riot Shield: tables and desks carried upright. Front-facing hits within this cone
 ## are blocked, each block knocks off one piece, and walking is slowed.
 const SHIELD_KINDS := ["desk", "table"]

@@ -67,6 +67,7 @@ func _initialize() -> void:
 			partial.free()
 		print("%s: %s m; %d components; %s" % [kind, Catalog.pickup_size(kind), ids.size(), ", ".join(ids)])
 	check_carry_poses()
+	check_carry_grip()
 	check_carry_weight()
 	check_shield_absorb()
 	print("COMPONENT CATALOG: %s (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])
@@ -99,6 +100,30 @@ func check_carry_poses() -> void:
 										and atan2(absf(rel.y), depth) < deg_to_rad(3.0):
 									clear = false
 					check(clear, "%s carry keeps the aim cone clear at yaw %.1f pitch %.1f lift %.1f" % [kind, yaw, pitch, lift])
+
+
+## The carry pose must put the prop's near-top-inner face in the right fist, so
+## it reads as held instead of floating beside the player.
+func check_carry_grip() -> void:
+	for kind in Catalog.kinds():
+		if kind == "rpg":
+			continue
+		var ids := Catalog.component_ids(kind)
+		var bounds := Catalog.assembly_bounds(kind, ids)
+		for yaw in [0.0, 0.9, -1.7, 2.6]:
+			for pitch in [-1.2, 0.0, 1.2]:
+				var anchor := Vector3(0, 1.2, 0)
+				var pose := Catalog.hold_pose(kind, ids, anchor, yaw, pitch, 0.0)
+				var palm := anchor + Vector3.UP * 0.33 \
+					+ Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch) * Catalog.HOLD_PALM
+				var local := pose.affine_inverse() * palm
+				var nearest := Vector3(
+					clampf(local.x, bounds.position.x, bounds.end.x),
+					clampf(local.y, bounds.position.y, bounds.end.y),
+					clampf(local.z, bounds.position.z, bounds.end.z))
+				var touch := pose * nearest
+				check(touch.distance_to(palm) <= 0.06,
+					"%s carry touches the right fist at yaw %.1f pitch %.1f" % [kind, yaw, pitch])
 
 
 func check_carry_weight() -> void:

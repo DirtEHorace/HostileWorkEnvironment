@@ -84,7 +84,7 @@ The break room is a safe zone at all times: employees inside take no damage, can
 
 | Item | Alt | Effect |
 | --- | --- | --- |
-| Chair | Hot Seat | A damaging chair hit pins the target in a conjured chair for 2 seconds: no walking or jumping, aiming still works |
+| Chair | Hot Seat | A damaging chair hit pins the target in a conjured chair for half a second: no walking or jumping, aiming still works |
 | Monitor | Mini Computers | Each part deploys a CRT bot (below) instead of a projectile |
 | Table, Desk | Riot Shield | Carried upright as a shield the whole time it is held; attack does nothing and it is never thrown. Hits, shoves, and CRT-bot punches from the front are blocked, and each block knocks off one piece, so a table blocks 2 hits and a desk 5 before it breaks. Hits from behind get through. Walking is slowed to 70% and sprint is off. Place Shield (R, or right-stick click on a controller) leaves it standing exactly where it was held, as cover; a placed shield stays put, loses a piece per hit, and anyone can pick it back up. Walking back into HR (the break room with the lockers) removes your placed shields and CRT bots that are outside it, and respawning removes all of them |
 

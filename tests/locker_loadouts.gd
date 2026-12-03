@@ -153,7 +153,7 @@ func _run() -> void:
 	check(game.minions.size() == 1, "Mini Computers alt deploys a CRT bot")
 	game._clear_minions()
 
-	# Hot Seat: a chair hit pins the target for two seconds.
+	# Hot Seat: a chair hit pins the target for half a second.
 	game.loadouts[1] = PackedStringArray(["chair"])
 	await arm(actor, "chair")
 	aim_at(actor, victim.position)
@@ -164,15 +164,15 @@ func _run() -> void:
 		seat_shot.impact_velocity = Vector3(12, 0, 0)
 		game._shot_contact(seat_shot, victim, victim.position + Vector3.UP, Vector3.LEFT)
 	var seated_for: float = victim.seated_until - game._now()
-	check(seated_for > 1.8 and seated_for <= 2.001, "a Hot Seat hit pins the target for 2 seconds")
+	check(seated_for > 0.35 and seated_for <= 0.501, "a Hot Seat hit pins the target for half a second")
 	var pinned_at: Vector3 = victim.position
 	game.commands[-1] = {"move": Vector2(0, -1), "yaw": victim.aim_yaw, "pitch": 0.0, "sprint": true, "jump": true}
-	await wait_real(1.0)
+	await wait_real(0.2)
 	check(Vector2(victim.position.x - pinned_at.x, victim.position.z - pinned_at.z).length() < 0.6, "a seated employee cannot walk away")
 	check(game._snapshot().actors.any(func(p: Dictionary) -> bool: return p.id == -1 and float(p.seat) > 0.0), "seat time replicates")
-	await wait_real(1.3)
+	await wait_real(0.45)
 	game.commands.erase(-1)
-	check(victim.seated_until <= game._now(), "the seat releases after 2 seconds")
+	check(victim.seated_until <= game._now(), "the seat releases after half a second")
 	game.loadouts[1] = PackedStringArray()
 	game._release_hold(1)
 	await arm(actor, "chair")

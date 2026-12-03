@@ -11,6 +11,9 @@ const FULL_CHARGE_SECONDS := 0.5
 const OBJECTIVE_ITEMS := ["helicopter_key", "cuck_chair"]
 const OBJECTIVE_GLOW := Color.WHITE
 const OBJECTIVE_GLOW_ENERGY := 3.5
+## Right first-person fist in camera space: the carried prop's nearest surface
+## sits here so the visible hand grips it instead of it floating at the hip.
+const HOLD_PALM := Vector3(0.21, -0.278, -0.667)
 const DARK := Color("323330")
 const STEEL := Color("7e9294")
 const PAPER := Color("dad6c9")
@@ -323,15 +326,30 @@ static func hold_pose(kind: String, ids: PackedStringArray, anchor: Vector3, yaw
 		turn = PI / 2.0
 	var lean := clampf((bounds.size.y - 1.1) * 0.55, 0.0, 0.6)
 	var basis := carry * Basis(Vector3.UP, turn) * Basis(Vector3.RIGHT, -lean - lift * 0.12)
-	# Oriented half extents in world axes after the carry rotation.
-	var half := (basis.x.abs() * bounds.size.x + basis.y.abs() * bounds.size.y + basis.z.abs() * bounds.size.z) * 0.5
-	var reach := maxf(half.z + 0.28, clampf(half.z * 0.5 + 0.5, 0.5, 1.0))
-	# The inner edge stays a fixed margin to the right of the aim ray at any depth.
-	var margin := 0.20 + lift * 0.02
-	var side := half.x + margin
-	var center := anchor - carry.z * reach + carry.x * side
-	center.y = anchor.y - 0.30 + lift * 0.45
-	return Transform3D(basis, center - basis * bounds.get_center())
+	# Half extents along the yaw axes (rows of the carry-frame rotation), so the
+	# inner face keeps a fixed margin from the aim ray at every yaw.
+	var local := carry.inverse() * basis
+	var h := bounds.size * 0.5
+	var half := Vector3(
+		absf(local.x.x) * h.x + absf(local.y.x) * h.y + absf(local.z.x) * h.z,
+		absf(local.x.y) * h.x + absf(local.y.y) * h.y + absf(local.z.y) * h.z,
+		absf(local.x.z) * h.x + absf(local.y.z) * h.y + absf(local.z.z) * h.z)
+	# Hang the prop from the right fist: the nearest surface sits in the palm,
+	# so the visible hand grips it while the bulk stays low and right. The wind-up
+	# raises the grip itself toward the lower-right view instead of detaching it.
+	var palm := anchor + Vector3.UP * (0.33 + lift * 0.20) + facing * HOLD_PALM - carry.z * lift * 0.06
+	var hang := minf(half.y, 0.55)
+	var center := palm - Vector3.UP * hang + carry.x * (half.x + 0.02) - carry.z * (half.z + 0.03)
+	var origin := center - basis * bounds.get_center()
+	# Snap the assembly's nearest surface onto the palm: a rotated box's closest
+	# point is not always on the nominal near face, so this keeps real contact.
+	var local_palm := basis.inverse() * (palm - origin)
+	var nearest := Vector3(
+		clampf(local_palm.x, bounds.position.x, bounds.end.x),
+		clampf(local_palm.y, bounds.position.y, bounds.end.y),
+		clampf(local_palm.z, bounds.position.z, bounds.end.z))
+	origin += palm - (origin + basis * nearest)
+	return Transform3D(basis, origin)
 
 
 static func pickup_size(kind: String) -> Vector3:
