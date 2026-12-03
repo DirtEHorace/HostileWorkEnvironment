@@ -49,6 +49,7 @@ const BAY_FINISHES := {
 var spawn_points: Array[Vector3] = []
 var workstation_chairs: Array[Vector3] = []
 var workstation_monitors: Array[int] = []
+var workstation_keyboards: Array[int] = []
 var break_door: StaticBody3D
 var locker_labels: Array[Label3D] = []
 var pickup_spawns: Array[Dictionary] = []
@@ -799,7 +800,9 @@ func _desk(at: Vector3, yaw: float = 0.0, workstation := false) -> int:
 	if workstation:
 		workstation_monitors.append(monitor)
 		workstation_chairs.append(to_global(at + facing * Vector3(0, 0, 0.95)))
-	_pickup("keyboard", at + facing * Vector3(0, 0, 0.25), yaw, desk_id)
+	var keyboard := _pickup("keyboard", at + facing * Vector3(0, 0, 0.25), yaw, desk_id)
+	if workstation:
+		workstation_keyboards.append(keyboard)
 	_pickup("chair", at + facing * Vector3(0, 0, 0.95), yaw)
 	return desk_id
 

@@ -105,7 +105,35 @@ func run() -> void:
 	back.pressed = true
 	root.push_input(back, true)
 	check(not view.focused and not game.menu.is_open and ui._composer.text == "draft", "Back preserves draft and returns to looking around")
+	var kit = game.desk_kits[1]
+	view.looking_ahead = false
+	toward = kit.items[1].position + Vector3.UP * 0.035 - view.eye.global_position
+	view.yaw = atan2(-toward.x, -toward.z)
+	view.pitch = asin(toward.normalized().y)
+	view.update_eye(0.0)
+	root.push_input(interact, true)
+	check(kit.modes[1] == kit.IN_HAND, "looking at stapler and pressing Interact picks it up")
+	Input.action_press("jump")
+	view.yaw = -PI / 2
+	view.pitch = 0.08
+	for frame in 21:
+		await physics_frame
+	check(view.eye.position.y > view.chair_eye.y + 0.28 and kit.rise > 0.28, "hold Jump peeks above the 1.4 m partition")
+	check(game.actors[1]._rig.bodies[2].global_basis.z.x < -0.9, "the replicated physical head faces where the seated player looks")
+	var attack := InputEventAction.new()
+	attack.action = "attack"
+	attack.pressed = true
+	root.push_input(attack, true)
+	check(kit.modes[1] == kit.IN_FLIGHT and game.projectiles.is_empty(), "toss creates a setup prop rather than a combat projectile")
+	var victim = game.actors[-1]
+	var head: Vector3 = victim._rig.bodies[2].global_position
+	kit.items[1].global_position = head + Vector3.RIGHT * 0.30
+	kit.speeds[1] = Vector3.LEFT * 9
+	kit.step(0.03, game.actors[1], game.actors)
+	check(kit.impacts > 0 and kit.speeds[1].x > 0 and victim.health == 100 and victim.velocity.is_zero_approx(), "prank bounces off a coworker without damage or knockback")
+	Input.action_release("jump")
 	game._process(game.remaining)
+	check(game.desk_kits.is_empty() and not is_instance_valid(kit), "buzzer removes even airborne stationery")
 	check(game.actors[1].camera.is_current() and not view.screen.visible and not ui.desktop.visible, "round end restores gameplay camera and removes desktop")
 	game.leave_session()
 	game.queue_free()

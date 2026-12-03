@@ -11,9 +11,19 @@ var focused := false
 var yaw := 0.0
 var pitch := 0.0
 var looking_ahead := true
+const DeskSupplies = preload("res://remake/desk_supplies.gd")
+var kit: DeskSupplies
+var rise := 0.0
+var reticle: Label
+signal prop_action(action: String, index: int)
 
 
 func _ready() -> void:
+	reticle = ui._label(ui._root, "·", 18, Color.WHITE)
+	reticle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	reticle.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	ui._place(reticle, Vector2(0.5, 0.5), Vector2(0.5, 0.5), Vector4(-8, -12, 8, 12))
+	reticle.hide()
 	physics_interpolation_mode = PHYSICS_INTERPOLATION_MODE_OFF
 	add_child(eye)
 	eye.near = 0.025
@@ -37,6 +47,7 @@ func start(employee: RumbleActor, chair: Vector3, monitor: RumblePickup) -> void
 	screen.transform = Transform3D(Basis(Vector3.UP, PI), Vector3(0, 0.41, -0.253))
 	screen.show()
 	looking_ahead = true
+	rise = 0.0
 	eye.global_position = chair_eye
 	eye.look_at(screen.global_position)
 	yaw = eye.rotation.y
@@ -54,6 +65,8 @@ func stop() -> void:
 	screen.reparent(self, false)
 	actor.camera.make_current()
 	actor = null
+	kit = null
+	reticle.hide()
 
 
 func set_focus(value: bool) -> void:
@@ -70,6 +83,8 @@ func set_focus(value: bool) -> void:
 func update_eye(delta: float) -> void:
 	if not is_instance_valid(actor):
 		return
+	rise = move_toward(rise, RumbleActor.PEEK_RISE if peeking() else 0.0, delta * 1.7)
+	reticle.visible = not focused and not menu.is_open
 	if focused:
 		var face := screen.global_transform
 		var aspect := get_viewport().get_visible_rect().size.aspect()
@@ -85,7 +100,9 @@ func update_eye(delta: float) -> void:
 					yaw -= look.x * delta * 2.8
 					pitch = clampf(pitch - look.y * delta * 2.3, -1.4, 1.4)
 		eye.fov = actor.camera.fov
-		eye.global_position = chair_eye
+		eye.global_position = chair_eye + Vector3.UP * rise
+		if peeking():
+			looking_ahead = false
 		if looking_ahead:
 			eye.look_at(screen.global_position)
 			yaw = eye.rotation.y
@@ -94,7 +111,20 @@ func update_eye(delta: float) -> void:
 			eye.rotation = Vector3(pitch, yaw, 0)
 	var forward := -eye.global_basis.z
 	var aligned := forward.dot(eye.global_position.direction_to(screen.global_position)) > 0.95
-	ui.desk_hint.text = "Esc / B   •   Look around" if focused else ("%s   •   Use computer" % ui._binding("interact", "E") if aligned else "Look toward your computer to use it")
+	var hint := "%s   •   Hold to peek" % ui._binding("jump", "Space")
+	if is_instance_valid(kit):
+		var index := kit.target(eye.global_position, forward)
+		if kit.modes.has(DeskSupplies.IN_HAND):
+			hint += "     %s   •   Toss %s" % [ui._binding("attack", "LMB"), DeskSupplies.NAMES[kit.modes.find(DeskSupplies.IN_HAND)]]
+		elif index >= 0:
+			hint += "     %s   •   Pick up %s" % [ui._binding("interact", "E"), DeskSupplies.NAMES[index]]
+		elif aligned:
+			hint += "     %s   •   Use computer" % ui._binding("interact", "E")
+	ui.desk_hint.text = "Esc / B   •   Look around" if focused else hint
+
+
+func peeking() -> bool:
+	return not focused and not menu.is_open and Input.is_action_pressed("jump")
 
 
 func screen_pixel(mouse: Vector2) -> Vector2:
@@ -117,8 +147,15 @@ func _input(event: InputEvent) -> void:
 			yaw -= event.relative.x * menu.mouse_sensitivity
 			pitch = clampf(pitch - event.relative.y * menu.mouse_sensitivity, -1.4, 1.4)
 			update_eye(0.0)
-		elif event.is_action_pressed("interact") and not event.is_echo() and -eye.global_basis.z.dot(eye.global_position.direction_to(screen.global_position)) > 0.95:
-			set_focus(true)
+		elif event.is_action_pressed("attack") and kit and kit.modes.has(DeskSupplies.IN_HAND):
+			prop_action.emit("desk_toss", -1)
+			get_viewport().set_input_as_handled()
+		elif event.is_action_pressed("interact") and not event.is_echo():
+			var index := kit.target(eye.global_position, -eye.global_basis.z) if kit else -1
+			if index >= 0 and not kit.modes.has(DeskSupplies.IN_HAND):
+				prop_action.emit("desk_grab", index)
+			elif not (kit and kit.modes.has(DeskSupplies.IN_HAND)) and -eye.global_basis.z.dot(eye.global_position.direction_to(screen.global_position)) > 0.95:
+				set_focus(true)
 			get_viewport().set_input_as_handled()
 		return
 	if event.is_action_pressed("ui_cancel") or (event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_B):

@@ -1,0 +1,187 @@
+extends Node3D
+## One employee's setup-only props. No rigid bodies, combat callbacks or impulses.
+const Catalog = preload("res://remake/weapon_catalog.gd")
+const NAMES := ["keyboard", "stapler", "blue pen", "red pen"]
+const OFFSETS := [Vector3.ZERO, Vector3(-0.48, 0, -0.10), Vector3(0.40, 0, 0.04), Vector3(0.55, 0, -0.11)]
+enum { ON_DESK, IN_HAND, IN_FLIGHT }
+var items: Array[Node3D] = []
+var modes := [ON_DESK, ON_DESK, ON_DESK, ON_DESK]
+var speeds := [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]
+var ages := [0.0, 0.0, 0.0, 0.0]
+var keyboard: RumblePickup
+var chair: Vector3
+var rise := 0.0
+var want_peek := false
+var yaw := 0.0
+var pitch := -0.12
+var impacts := 0
+var last_impact := Vector3.ZERO
+var last_posture := Vector3.INF
+signal thunk(at: Vector3)
+
+
+func build(key: RumblePickup, seat: Vector3) -> void:
+	keyboard = key
+	chair = seat
+	for i in NAMES.size():
+		var prop := Node3D.new()
+		add_child(prop)
+		items.append(prop)
+		if i == 0:
+			prop.add_child(Catalog.make_model("keyboard"))
+		elif i == 1:
+			_box(prop, Vector3(0.08, 0.018, 0.20), Vector3(0, 0.009, 0), Color("34353a"))
+			_box(prop, Vector3(0.056, 0.028, 0.16), Vector3(0, 0.033, 0), Color.SILVER)
+			_box(prop, Vector3(0.075, 0.035, 0.19), Vector3(0, 0.057, 0), Color("913d36")).rotation.x = 0.10
+		else:
+			var ink := Color("294e93") if i == 2 else Color("a33e43")
+			_box(prop, Vector3(0.016, 0.016, 0.16), Vector3(0, 0.009, 0), ink)
+			_box(prop, Vector3(0.020, 0.021, 0.05), Vector3(0, 0.012, 0.068), ink.darkened(0.35))
+			_box(prop, Vector3(0.009, 0.010, 0.023), Vector3(0, 0.009, -0.088), Color.SILVER)
+		_rest(i)
+
+
+func _box(parent: Node, size: Vector3, at: Vector3, color: Color) -> MeshInstance3D:
+	var node := MeshInstance3D.new()
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	mesh.material = mat
+	node.mesh = mesh
+	parent.add_child(node)
+	node.position = at
+	return node
+
+
+func _rest(i: int) -> void:
+	modes[i] = ON_DESK
+	items[i].global_transform = Transform3D(Basis(Vector3.UP, 0.35 * i), keyboard.home_position + OFFSETS[i])
+	if i == 0:
+		items[i].hide()
+		keyboard.show()
+
+
+func _exit_tree() -> void:
+	if is_instance_valid(keyboard):
+		keyboard.show()
+
+
+func target(origin: Vector3, direction: Vector3) -> int:
+	var result := -1
+	var best := INF
+	for i in items.size():
+		if modes[i] != ON_DESK:
+			continue
+		var offset := items[i].global_position + Vector3.UP * 0.035 - origin
+		var depth := offset.dot(direction)
+		var miss := (offset - depth * direction).length()
+		if depth > 0 and depth < 1.8 and miss < (0.19 if i == 0 else 0.10) and miss < best:
+			result = i
+			best = miss
+	return result
+
+
+func eye() -> Vector3:
+	return chair + Vector3.UP * (1.30 + rise)
+
+
+func aim() -> Basis:
+	return Basis.from_euler(Vector3(pitch, yaw, 0), EULER_ORDER_YXZ)
+
+
+func grab(i: int) -> void:
+	if i < 0 or i >= items.size() or modes.has(IN_HAND) or modes[i] != ON_DESK:
+		return
+	if target(eye(), -aim().z) != i:
+		return
+	modes[i] = IN_HAND
+	if i == 0:
+		keyboard.hide()
+	items[i].show()
+	_hold(i)
+
+
+func _hold(i: int) -> void:
+	items[i].global_transform = Transform3D(aim(), eye() + aim() * Vector3(0.18, -0.16, -0.36))
+
+
+func toss() -> void:
+	var i := modes.find(IN_HAND)
+	if i < 0:
+		return
+	_hold(i)
+	modes[i] = IN_FLIGHT
+	ages[i] = 0.0
+	speeds[i] = -aim().z * 10.0 + Vector3.UP * 2.0
+
+
+func step(delta: float, owner_actor: RumbleActor, employees: Dictionary) -> void:
+	rise = move_toward(rise, RumbleActor.PEEK_RISE if want_peek else 0.0, delta * 1.7)
+	var posture := Vector3(rise, yaw, pitch)
+	if posture != last_posture:
+		owner_actor.desk_posture(rise, yaw, pitch)
+		last_posture = posture
+	for i in items.size():
+		if modes[i] == IN_HAND:
+			_hold(i)
+		elif modes[i] == IN_FLIGHT:
+			ages[i] += delta
+			if ages[i] > 2.2:
+				_rest(i)
+				continue
+			var from := items[i].global_position
+			var speed: Vector3 = speeds[i] + Vector3.DOWN * 9.8 * delta
+			var to := from + speed * delta
+			var query := PhysicsRayQueryParameters3D.create(from, to, 1 | 4)
+			query.exclude = keyboard.collision_rids()
+			var hit := get_world_3d().direct_space_state.intersect_ray(query)
+			var normal: Vector3 = hit.get("normal", Vector3.ZERO)
+			to = hit.get("position", to)
+			# Seated rigs deliberately have collision disabled. Sweep against their
+			# head and torso without ever calling combat or moving the victim.
+			for other: RumbleActor in employees.values():
+				if other == owner_actor:
+					continue
+				for limb in [1, 2]:
+					var center: Vector3 = other._rig.bodies[limb].global_position
+					var contact := Geometry3D.segment_intersects_sphere(from, to, center, 0.24)
+					if not contact.is_empty():
+						to = contact[0]
+						normal = contact[1]
+			if not normal.is_zero_approx():
+				if speed.length() > 2.5:
+					impacts += 1
+					last_impact = to
+					thunk.emit(to)
+				speed = speed.bounce(normal) * 0.38
+				to += normal * 0.025
+			speeds[i] = speed
+			items[i].global_position = to
+			items[i].rotate_x(delta * minf(speed.length(), 8))
+
+
+func capture() -> Array:
+	var active := []
+	for i in items.size():
+		if modes[i] != ON_DESK:
+			active.append([i, modes[i], items[i].global_transform])
+	return [active, impacts, last_impact]
+
+
+func apply(data: Array, fresh: bool) -> void:
+	var active := []
+	for entry: Array in data[0]:
+		var i := int(entry[0])
+		active.append(i)
+		modes[i] = entry[1]
+		items[i].global_transform = entry[2]
+		items[i].show()
+		if i == 0:
+			keyboard.hide()
+	if not fresh and impacts < int(data[1]):
+		thunk.emit(data[2])
+	impacts = data[1]
+	for i in items.size():
+		if modes[i] != ON_DESK and i not in active:
+			_rest(i)

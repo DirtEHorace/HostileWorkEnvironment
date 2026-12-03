@@ -36,6 +36,8 @@ var camera: Camera3D
 var motor_enabled: bool = true
 var piloting := false
 var at_workstation := false
+const PEEK_RISE := 0.34
+var seated_pose: Array[Transform3D] = []
 var last_input_tick := 0
 var simulation_enabled: bool = true:
 	set(value):
@@ -401,6 +403,23 @@ func sit_at_workstation(chair: Vector3) -> void:
 		thigh.rotation.x = PI / 2
 		thigh.position += Vector3(0, 0.20, -0.17)
 		_rig.bodies[i + 1].position += Vector3(0, 0.24, -0.34)
+	seated_pose.clear()
+	for body: RigidBody3D in _rig.bodies:
+		seated_pose.append(body.global_transform)
+
+
+func desk_posture(rise: float, yaw: float, pitch: float) -> void:
+	# These frozen limb transforms already travel in the normal ragdoll snapshots.
+	for i in _rig.bodies.size():
+		var pose := seated_pose[i]
+		if i < 7:
+			pose.origin.y += rise
+		else:
+			var standing := seated_pose[0].origin - _rig.rest[0] + _rig.rest[i] + Vector3.UP * 0.23
+			pose = pose.interpolate_with(Transform3D(Basis.IDENTITY, standing), rise / PEEK_RISE)
+		if i == 2:
+			pose.basis = Basis.from_euler(Vector3(pitch, yaw, 0), EULER_ORDER_YXZ)
+		_rig.bodies[i].global_transform = pose
 
 
 func leave_workstation(chair: Vector3) -> void:

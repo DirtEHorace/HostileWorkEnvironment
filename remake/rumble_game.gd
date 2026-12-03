@@ -13,7 +13,7 @@ const Effects = preload("res://remake/rumble_effects.gd")
 const RoofAccess = preload("res://remake/roof_access.gd")
 const Minion = preload("res://remake/rumble_minion.gd")
 const LoadoutRules = preload("res://remake/loadouts.gd")
-const PROTOCOL := 21
+const PROTOCOL := 22
 const CHAT_LIMIT := 40
 const MESSAGE_LENGTH := 240
 const POWER_TOOLS := ["chainsaw", "leaf_blower"]
@@ -61,6 +61,9 @@ var minions: Dictionary = {}
 ## Actor ID -> upgrades purchased for this round.
 var loadouts: Dictionary = {}
 var desk_slots: Dictionary = {}
+const DeskSupplies = preload("res://remake/desk_supplies.gd")
+var desk_kits: Dictionary = {}
+var desk_input_clock := 0.0
 const WorkstationView = preload("res://remake/workstation_view.gd")
 var desk_view: WorkstationView
 var wait_for_desk_keys := false
@@ -89,8 +92,11 @@ var phase := "lobby":
 		if phase == value:
 			return
 		if phase == "setup":
+			for kit: DeskSupplies in desk_kits.values():
+				kit.free()
+			desk_kits.clear()
 			if desk_view:
-				wait_for_desk_keys = value == "running" and desk_view.focused
+				wait_for_desk_keys = value == "running"
 				desk_view.stop()
 			for id: int in desk_slots:
 				actors[id].leave_workstation(arena.workstation_chairs[desk_slots[id]])
@@ -220,6 +226,8 @@ func _ready() -> void:
 		desk_view.ui = ui
 		desk_view.menu = menu
 		add_child(desk_view)
+		desk_view.prop_action.connect(func(action: String, index: int) -> void:
+			_send_action(action, {"index": index, "round": round_number, "desk_y": desk_view.yaw, "desk_p": desk_view.pitch}))
 		ui.name_input.text = menu.player_name
 		ui.join_requested.connect(join_game)
 		ui.leave_requested.connect(leave_session)
@@ -458,6 +466,9 @@ func _balance_roster() -> void:
 
 
 func _remove_actor(id: int) -> void:
+	if desk_kits.has(id):
+		desk_kits[id].free()
+		desk_kits.erase(id)
 	desk_slots.erase(id)
 	chat_ready.erase(id)
 	for prop: RumblePickup in pickups.values():
@@ -521,7 +532,34 @@ func _assign_desk(actor: RumbleActor) -> void:
 		if slot not in desk_slots.values():
 			desk_slots[actor.actor_id] = slot
 			actor.sit_at_workstation(arena.workstation_chairs[slot])
+			_make_desk_kit(actor.actor_id, slot)
 			return
+
+
+func _make_desk_kit(id: int, slot: int) -> DeskSupplies:
+	var kit := DeskSupplies.new()
+	if desk_kits.has(id):
+		desk_kits[id].free()
+	add_child(kit)
+	kit.build(pickups[arena.workstation_keyboards[slot]], arena.workstation_chairs[slot])
+	desk_kits[id] = kit
+	if not dedicated:
+		kit.thunk.connect(func(at: Vector3) -> void: audio.play_impact("plastic", at, 0.45))
+	return kit
+
+
+func _desk_command(id: int, command: Dictionary) -> void:
+	if command.get("round") != round_number or not desk_kits.has(id):
+		return
+	var y: Variant = command.get("desk_y")
+	var p: Variant = command.get("desk_p")
+	if not y is float or not p is float or not is_finite(y) or not is_finite(p):
+		return
+	var kit: DeskSupplies = desk_kits[id]
+	kit.yaw = wrapf(y, -PI, PI)
+	kit.pitch = clampf(p, -1.4, 1.4)
+	if command.has("peek"):
+		kit.want_peek = command.peek == true
 
 
 func _safe_spawn(id: int) -> Vector3:
@@ -740,9 +778,12 @@ func action_request(action: String, payload: Dictionary) -> void:
 
 @rpc("any_peer", "call_remote", "unreliable_ordered", 2)
 func input_command(command: Dictionary) -> void:
-	if not multiplayer.is_server() or phase == "setup":
+	if not multiplayer.is_server():
 		return
 	var id := multiplayer.get_remote_sender_id()
+	if phase == "setup":
+		_desk_command(id, command)
+		return
 	if not actors.has(id):
 		return
 	var move: Variant = command.get("move")
@@ -767,6 +808,15 @@ func _physics_process(delta: float) -> void:
 	if phase in ["lobby", "idle"]:
 		return
 	var local_id := multiplayer.get_unique_id()
+	if phase == "setup" and desk_view and desk_view.actor:
+		desk_input_clock -= delta
+		if desk_input_clock <= 0:
+			desk_input_clock = 0.05
+			var seated := {"round": round_number, "desk_y": desk_view.yaw, "desk_p": desk_view.pitch, "peek": desk_view.peeking()}
+			if multiplayer.is_server():
+				_desk_command(local_id, seated)
+			else:
+				input_command.rpc_id(1, seated)
 	var input := {"move": Vector2.ZERO, "yaw": local_yaw, "pitch": local_pitch}
 	if _input_active():
 		# The existing power_tool input bit carries the held Attack button.
@@ -791,6 +841,8 @@ func _physics_process(delta: float) -> void:
 		for id: int in actors:
 			var actor: RumbleActor = actors[id]
 			if phase == "setup":
+				if desk_kits.has(id):
+					desk_kits[id].step(delta, actor, actors)
 				continue
 			if buffered_taps.has(id) and _now() >= float(attack_ready.get(id, 0.0)):
 				buffered_taps[id] -= 1
@@ -920,6 +972,14 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 	if not multiplayer.is_server() or not actors.has(id):
 		return
 	var actor: RumbleActor = actors[id]
+	if action in ["desk_grab", "desk_toss"]:
+		if phase == "setup" and payload.get("round") == round_number and desk_kits.has(id):
+			_desk_command(id, payload)
+			if action == "desk_grab":
+				desk_kits[id].grab(int(payload.get("index", -1)))
+			else:
+				desk_kits[id].toss()
+		return
 	if action == "cancel":
 		charge_starts.erase(id)
 	if action in ["release_grapple", "cancel"]:
@@ -2682,6 +2742,7 @@ func _update_local_ui(delta: float) -> void:
 			return
 		ui.update_desktop(remaining, loadouts.get(actor.actor_id, PackedStringArray()), chat_history, round_number)
 		if desk_view.actor != actor:
+			desk_view.kit = desk_kits.get(actor.actor_id)
 			desk_view.start(actor, arena.workstation_chairs[slot], pickups[arena.workstation_monitors[slot]])
 		desk_view.update_eye(delta)
 		var names := PackedStringArray()
@@ -2851,6 +2912,8 @@ func _snapshot(incremental: bool = false) -> Dictionary:
 		people.back()["roof_warp"] = int(actor.get_meta("roof_warp", 0))
 		if phase == "setup":
 			people.back()["desk_slot"] = desk_slots.get(actor.actor_id, -1)
+			if desk_kits.has(actor.actor_id):
+				people.back()["stationery"] = desk_kits[actor.actor_id].capture()
 		people.back()["grip"] = actor.grapple_target
 		people.back()["grabbed"] = actor.grapple_holder
 		if not actor.is_bot:
@@ -3032,6 +3095,11 @@ func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
 			actor = _spawn_actor(id, data.name, data.bot)
 		if phase == "setup":
 			actor.set_meta("desk_slot", int(data.get("desk_slot", -1)))
+			var slot := int(actor.get_meta("desk_slot"))
+			if slot >= 0 and data.has("stationery"):
+				var new_kit := not desk_kits.has(id) or new_round
+				var kit: DeskSupplies = _make_desk_kit(id, slot) if new_kit else desk_kits[id]
+				kit.apply(data.stationery, new_kit)
 		var revived := actor.health <= 0.0 and float(data.hp) > 0.0
 		var warped := int(actor.get_meta("roof_warp", 0)) != int(data.roof_warp)
 		actor.set_meta("roof_warp", int(data.roof_warp))

@@ -80,7 +80,9 @@ Unlike the RPG, the extinguisher tank needs charge >= 0.8 (0.4 seconds held) for
 
 ### Workstations And Alt Abilities
 
-During setup players can look around while seated. Face the CRT and press Interact to use its screen; Esc or controller B returns to looking around. The first tab, **Slacquer**, opens to a shared `#general` channel with timestamped messages, including history for arrivals partway through setup. Messages reset each round. The **Powerups** tab sells one-round upgrades for chairs, monitors, desks and tables. Everyone starts with two company credits; each upgrade costs one and can be refunded until regulation. Unpurchased items use their default throw. Protocol 21 requires matching client and server builds.
+During setup players can look around while seated and hold Jump to peek over the divider. Other players see head turns and posture changes. Interact picks up a pen, stapler or keyboard from your own desk; Attack tosses it. These props bounce without damage or knockback, return after a short flight, and clear at regulation.
+
+Face the CRT and press Interact to use its screen; Esc or controller B returns to looking around. The first tab, **Slacquer**, opens to a shared `#general` channel with timestamped messages, including history for arrivals partway through setup. Messages reset each round. The **Powerups** tab sells one-round upgrades for chairs, monitors, desks and tables. Everyone starts with two company credits; each upgrade costs one and can be refunded until regulation. Unpurchased items use their default throw. Protocol 22 requires matching client and server builds.
 
 The break room remains a safe zone: employees inside take no damage, cannot start throws, shoves, or grapples, and are ignored by NPC targeting and CRT bots.
 

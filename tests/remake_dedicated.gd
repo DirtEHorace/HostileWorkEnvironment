@@ -10,7 +10,7 @@ var release := ""
 
 
 func physics_checks(authoritative: bool) -> void:
-	check(game.PROTOCOL == 21, "Protocol 21: in-world workstations and structured chat history")
+	check(game.PROTOCOL == 22, "Protocol 22: replicated desk props")
 	var state: Dictionary = game._snapshot()
 	check(state.frame is int and state.supplies.size() == game.arena.pickup_spawns.size() and state.planes.is_empty(), "frame, supplies, and empty plane state")
 	for data: Dictionary in state.actors:
@@ -474,6 +474,40 @@ func client() -> void:
 	check(game.uses_alt(id, "chair"), "Office Supply button purchase arrives in the authoritative loadout")
 	for human in humans():
 		check(("Desk check %d" % human) in game.ui._transcript.get_parsed_text(), "Slacquer delivers each employee's message")
+	# One client turns and peeks while holding a pen; the others observe the
+	# same head pose and hand state before the throw crosses the network.
+	var roster_ids := humans()
+	roster_ids.sort()
+	var sender: int = roster_ids[0]
+	var kit = game.desk_kits[sender]
+	if id == sender:
+		var view = game.desk_view
+		var toward: Vector3 = kit.items[2].global_position + Vector3.UP * 0.035 - view.eye.global_position
+		view.looking_ahead = false
+		view.yaw = atan2(-toward.x, -toward.z)
+		view.pitch = asin(toward.normalized().y)
+		view.prop_action.emit("desk_grab", 2)
+		view.yaw = PI * 0.5
+		view.pitch = 0.08
+		Input.action_press("jump")
+	var head: RigidBody3D = game.actors[sender]._rig.bodies[2]
+	while (kit.modes[2] != kit.IN_HAND or head.global_basis.z.x < 0.9 or head.global_position.y < kit.chair.y + 1.52) and Time.get_ticks_msec() < deadline:
+		await physics_frame
+	check(kit.modes[2] == kit.IN_HAND and head.global_basis.z.x > 0.9 and head.global_position.y > kit.chair.y + 1.52, "clients see the turned head above the divider and held pen (mode=%d facing=%.2f height=%.2f)" % [kit.modes[2], head.global_basis.z.x, head.global_position.y - kit.chair.y])
+	FileAccess.open(release + ".peek" + str(id), FileAccess.WRITE).close()
+	if sender == id:
+		for peer_id in roster_ids:
+			while not FileAccess.file_exists(release + ".peek" + str(peer_id)) and Time.get_ticks_msec() < deadline:
+				await physics_frame
+		game.desk_view.prop_action.emit("desk_toss", -1)
+		Input.action_release("jump")
+	while kit.modes[2] != kit.IN_FLIGHT and Time.get_ticks_msec() < deadline:
+		await physics_frame
+	check(kit.modes[2] == kit.IN_FLIGHT, "pen flight replicates")
+	FileAccess.open(release + ".flight" + str(id), FileAccess.WRITE).close()
+	for peer_id in roster_ids:
+		while not FileAccess.file_exists(release + ".flight" + str(peer_id)) and Time.get_ticks_msec() < deadline:
+			await physics_frame
 	game.leave_session()
 	check(game.actors.is_empty() and game.remote_targets.is_empty() and game.snapshot_parts.is_empty(), "client leave clears replicated state")
 	if "--late" not in OS.get_cmdline_user_args():
