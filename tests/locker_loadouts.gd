@@ -167,6 +167,8 @@ func _run() -> void:
 	var seat_shot = game.projectiles.get(game.projectile_serial)
 	check(seat_shot != null and seat_shot.has_meta("hot_seat"), "Hot Seat chair pieces are marked")
 	if seat_shot:
+		var chair_damage: float = Catalog.component("chair", seat_shot.component_id).damage
+		check(is_equal_approx(seat_shot.damage, chair_damage * 0.70), "Hot Seat deals 30% less damage than a normal chair throw")
 		seat_shot.impact_velocity = Vector3(12, 0, 0)
 		game._shot_contact(seat_shot, victim, victim.position + Vector3.UP, Vector3.LEFT)
 	var seated_for: float = victim.seated_until - game._now()

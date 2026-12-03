@@ -86,7 +86,7 @@ The break room remains a safe zone: employees inside take no damage, cannot star
 
 | Item | Alt | Effect |
 | --- | --- | --- |
-| Chair | Hot Seat | A damaging chair hit pins the target in a conjured chair for half a second: no walking or jumping, aiming still works |
+| Chair | Hot Seat | Deals 30% less throw damage. A damaging chair hit pins the target in a conjured chair for half a second: no walking or jumping, aiming still works |
 | Monitor | Mini Computers | Each part deploys a CRT bot (below) instead of a projectile |
 | Table, Desk | Riot Shield | Carried upright as a shield the whole time it is held; attack does nothing and it is never thrown. Hits, shoves, and CRT-bot punches from the front are blocked, and each block knocks off one piece, so a table blocks 2 hits and a desk 5 before it breaks. Hits from behind get through. Walking is slowed to 70% and sprint is off. Place Shield (R, or right-stick click on a controller) leaves it standing exactly where it was held, as cover; a placed shield stays put, loses a piece per hit, and anyone can pick it back up. Walking back into HR (the break room with the lockers) removes your placed shields and CRT bots that are outside it, and respawning removes all of them |
 
@@ -108,7 +108,7 @@ A shared Segway starts beside the ground-floor reception counter each round. Aim
 
 `E` grabs an available, unheld pickup within 3.4 metres of a reachable point, with server distance and architecture/furniture line-of-sight checks. The full-size assembly and its articulated parts follow the grip without collisions while held. Walls and other props cannot snag it or trigger a drop. The holder previews the grip locally; releasing the item restores normal collisions and free physics.
 
-The held object rides low and to the right of the aim ray, with wide items turned end-on and tall items leaned forward, so the reticle stays clear. Heavier assemblies slow the carrier (`clamp(1 - mass / 70, 0.45, 1)`) and anything at 25 kg or more cannot sprint. A charging throw raises the object into the lower-right view before it settles back.
+The held object rides low and to the right of the aim ray, with wide items turned end-on and tall items leaned forward, so the reticle stays clear. The right hand follows the visible grip as the object moves. Heavier assemblies slow the carrier (`clamp(1 - mass / 70, 0.45, 1)`) and anything at 25 kg or more cannot sprint. A charging throw raises the object into the lower-right view before it settles back.
 
 Held objects also shield. Their bodies move to collision layer 64 with a projectiles-only mask, so they stop incoming pieces, rockets, bullets, and blast fragments without snagging the world. A blocked piece chips parts based on its mass relative to the held assembly; light debris is absorbed for free. Rifle rounds are stopped by anything at least 2 kg. A rocket destroys the blocking item, except a really large hold (35 kg or a 1.8-metre axis: cabinet, fridge, couch, server rack, felled tree) which is left at one part; the holder always takes penetration damage through the item. Explosions are similarly reduced by the carried mass.
 

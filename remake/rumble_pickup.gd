@@ -69,6 +69,7 @@ var simulation_enabled: bool = true:
 
 var _simulation_explicit := false
 var _model: Node3D
+var _grip_meshes: Array[MeshInstance3D] = []
 var _model_kind := ""
 var _shapes: Array[CollisionShape3D] = []
 var _bodies: Dictionary = {}
@@ -154,6 +155,7 @@ func _refresh_geometry() -> void:
 	_shapes.clear()
 	if is_instance_valid(_model):
 		_model.free()
+	_grip_meshes.clear()
 	_model = Node3D.new()
 	_model.name = "FurnitureModel"
 	add_child(_model)
@@ -190,7 +192,10 @@ func _refresh_geometry() -> void:
 			_set_holder_exceptions(body, true)
 			_bodies[id] = body
 			parent = body
-		parent.add_child(Catalog.make_component_model(kind, id, false))
+		var art := Catalog.make_component_model(kind, id, false)
+		parent.add_child(art)
+		for mesh: MeshInstance3D in art.get_children():
+			_grip_meshes.append(mesh)
 		if kind == "rpg" and id == "tube":
 			var stamp := Label3D.new()
 			stamp.text = "FOR INTERNAL USE ONLY" if "memo" in remaining_parts else "ISSUE RESOLVED"
@@ -335,6 +340,31 @@ func pose_art(world_offset: Vector3) -> void:
 
 func grip_pose(anchor: Vector3, yaw: float, pitch: float, lift: float = 0.0) -> Transform3D:
 	return Catalog.hold_pose(kind, remaining_parts, anchor, yaw, pitch, lift)
+
+
+## Follow a remaining piece's rendered surface, including art offsets and hinges.
+## The assembly bounds alone can place the hand in gaps between pieces.
+func visible_grip(palm: Vector3, eye: Vector3) -> Vector3:
+	var closest := palm
+	var best := INF
+	for mesh in _grip_meshes:
+		var pose := mesh.global_transform
+		var inverse := pose.affine_inverse()
+		var bounds := mesh.get_aabb()
+		var local_palm := inverse * palm
+		var point := local_palm.clamp(bounds.position, bounds.end)
+		if bounds.has_point(local_palm):
+			# If the palm is already inside the piece, use its camera-facing surface.
+			var near_face: Variant = bounds.intersects_segment(inverse * eye, local_palm)
+			if near_face is Vector3:
+				point = near_face
+		var surface := pose * point
+		var distance := palm.distance_squared_to(surface)
+		if distance < best:
+			best = distance
+			# Keep the fist center just in front of the mesh so the fingers stay visible.
+			closest = surface + surface.direction_to(eye) * 0.035
+	return closest
 
 
 ## What a hit does to this held assembly. See Catalog.shield_absorb.

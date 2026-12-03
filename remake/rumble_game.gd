@@ -1214,6 +1214,7 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 				var shot := _spawn_shot(projectile_serial, id, actor.weapon_kind, component_id, charge, release, inherited + direction * float(spec.speed) * lerpf(1.0, 1.45, charge))
 				shot.arm(id, actor.collision_rids() + _pickup_rids(prop))
 				if actor.weapon_kind == "chair" and uses_alt(id, "chair"):
+					shot.damage *= LoadoutRules.HOT_SEAT_DAMAGE_SCALE
 					shot.set_meta("hot_seat", true)
 				actor.apply_impulse(-direction * shot.mass * lerpf(0.6, 1.8, charge))
 			attack_ready[id] = now + float(spec.recovery)

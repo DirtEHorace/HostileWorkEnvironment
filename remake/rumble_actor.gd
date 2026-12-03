@@ -714,10 +714,12 @@ func _process(delta: float) -> void:
 	distance_factor *= maxf(1.0, 1.25 / maxf(aspect, 0.1))
 	_view.position.z -= 0.84 * (distance_factor - 1.0)
 	if _view.visible:
-		_guard_view_arms(punch_extension)
+		_guard_view_arms(punch_extension, held)
 
 
-func _guard_view_arms(punch_extension: float) -> void:
+func _guard_view_arms(punch_extension: float, held: RumblePickup) -> void:
+	const UPPER_REACH := 0.35
+	const FOREARM_REACH := 0.57
 	var space := get_world_3d().direct_space_state
 	var query := PhysicsShapeQueryParameters3D.new()
 	query.shape = _arm_point_shape
@@ -730,12 +732,25 @@ func _guard_view_arms(punch_extension: float) -> void:
 		# Sweeping the two connected segments independently lets one elbow
 		# fold against a side wall without moving the other arm.
 		var shoulder := _clear_arm_point(space, query, camera.global_position, camera.to_global(arm.shoulder))
-		var elbow_target := shoulder + (target.to_global(arm.elbow) - shoulder).limit_length(0.35)
+		var elbow_target := shoulder + (target.to_global(arm.elbow) - shoulder).limit_length(UPPER_REACH)
 		var punching := punch_extension > 0.0 and target == _throw_arm
+		var palm_target := target.to_global(arm.palm)
+		if target == _throw_arm and not _rifle_active and not punching \
+				and is_instance_valid(held) and held.holder_id == actor_id and held.available:
+			var grip := held.visible_grip(palm_target, camera.global_position)
+			if not camera.is_position_behind(grip):
+				palm_target = grip
+				var reach := elbow_target.distance_to(grip)
+				if reach > FOREARM_REACH:
+					# Extend the elbow just enough to reach the grip without moving the shoulder.
+					var extended := shoulder.move_toward(grip, UPPER_REACH)
+					var available := reach - extended.distance_to(grip)
+					if available > 0.0:
+						elbow_target = elbow_target.lerp(extended, minf(1.0, (reach - FOREARM_REACH) / available))
 		if punching:
 			elbow_target = elbow_target.lerp(shoulder + get_aim_direction() * (PUNCH_ARM_LENGTH * 0.5), punch_extension)
 		var elbow := _clear_arm_point(space, query, shoulder, elbow_target)
-		var palm_target := elbow + (target.to_global(arm.palm) - elbow).limit_length(0.57)
+		palm_target = elbow + (palm_target - elbow).limit_length(FOREARM_REACH)
 		if punching:
 			palm_target = palm_target.lerp(elbow + get_aim_direction() * (PUNCH_ARM_LENGTH * 0.5 - PUNCH_ARM_RADIUS * 0.5), punch_extension)
 		var palm := _clear_arm_point(space, query, elbow, palm_target)

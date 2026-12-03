@@ -208,6 +208,26 @@ func run() -> void:
 	replica._rig.held_pickup = null
 	await frames(2)
 	check(replica.is_on_floor(), "released item is valid support again")
+	replica.is_local = true
+	replica.actor_id = 42
+	replica.camera.make_current()
+	replica.set_pose(Vector3(0, 5, -25), 0.0, 0.0)
+	var chair := RumblePickup.new()
+	chair.kind = "chair"
+	chair.simulation_enabled = false
+	root.add_child(chair)
+	chair.begin_hold(replica.actor_id, replica.collision_rids())
+	replica._rig.held_pickup = chair
+	for charge in [false, true, false]:
+		replica.set_meta("charging", charge)
+		replica._process(0.2)
+		var right: Dictionary = replica._view_arms[1]
+		var nominal: Vector3 = right.target.to_global(right.palm)
+		var grip := chair.visible_grip(nominal, replica.camera.global_position)
+		var gap: float = right.hand.global_position.distance_to(grip)
+		check(replica._view.visible and gap < 0.02,
+			"right hand follows the held chair (charge=%s, gap=%.3f m, visible=%s)" % [charge, gap, replica._view.visible])
+	chair.queue_free()
 	platform.queue_free()
 	replica.queue_free()
 	actor.queue_free()
