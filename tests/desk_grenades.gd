@@ -65,7 +65,7 @@ func _run() -> void:
 		and float(state.desk_smoke) >= game.desk_smoke_until - game._now() - 0.001, "Join state carries the remaining room smoke")
 	var replica: DeskSupplies = DeskSupplies.new()
 	game.add_child(replica)
-	replica.build(kit.keyboard, kit.chair)
+	replica.build(kit.keyboard, kit.chair, game.actors[1], 0)
 	replica.apply(kit.capture(), true)
 	check(not replica.items[DeskSupplies.SMOKE_GRENADE].visible, "Replicas hide spent grenades")
 	replica.free()

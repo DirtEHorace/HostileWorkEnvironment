@@ -40,6 +40,7 @@ var piloting := false
 var at_workstation := false
 const PEEK_RISE := 0.34
 var seated_pose: Array[Transform3D] = []
+var desk_straw_held := false
 var last_input_tick := 0
 var simulation_enabled: bool = true:
 	set(value):
@@ -415,7 +416,8 @@ func sit_at_workstation(chair: Vector3) -> void:
 		seated_pose.append(body.global_transform)
 
 
-func desk_posture(rise: float, yaw: float, pitch: float) -> void:
+func desk_posture(rise: float, yaw: float, pitch: float, straw_held := false) -> void:
+	desk_straw_held = straw_held
 	# These frozen limb transforms already travel in the normal ragdoll snapshots.
 	for i in _rig.bodies.size():
 		var pose := seated_pose[i]
@@ -430,9 +432,35 @@ func desk_posture(rise: float, yaw: float, pitch: float) -> void:
 			var turn := clampf(wrapf(yaw, -PI, PI) * 0.3, -0.48, 0.48)
 			pose.basis = Basis(Vector3.UP, turn) * pose.basis
 		_rig.bodies[i].global_transform = pose
+	if straw_held:
+		var straw := desk_straw_pose()
+		var grip := straw * Vector3(0.052, -0.025, -0.12)
+		var shoulder := _rig.bodies[5].global_position + Vector3.UP * 0.14
+		var elbow := shoulder.lerp(grip, 0.40) + Vector3.DOWN * 0.09 + straw.basis.x * 0.075
+		var upper := Basis(Quaternion(Vector3.UP, elbow.direction_to(shoulder)))
+		_rig.bodies[5].global_transform = Transform3D(upper, shoulder.lerp(elbow, 0.5))
+		_rig.bodies[6].global_transform = Transform3D(straw.basis, grip + straw.basis.y * 0.05)
+
+
+func desk_straw_pose(rendered := false) -> Transform3D:
+	var head := _rig.bodies[2]
+	var pose := head.get_global_transform_interpolated() if rendered else head.global_transform
+	return pose.translated_local(Vector3(0.032, -0.145, -0.21))
+
+
+func make_desk_straw_hand() -> Node3D:
+	var hand := Node3D.new()
+	var skin := _material(Color(0.82, 0.59, 0.40))
+	var palm := _rounded(hand, Vector3(0.056, -0.028, -0.135), Vector3(0.112, 0.08, 0.11), skin)
+	palm.rotation.z = -0.45
+	_rounded(hand, Vector3(0.018, 0.009, -0.146), Vector3(0.041, 0.032, 0.053), skin)
+	var sleeve := _rounded(hand, Vector3(0.126, -0.121, -0.105), Vector3(0.105, 0.21, 0.114), _shirt_material())
+	sleeve.rotation.z = 0.56
+	return hand
 
 
 func leave_workstation(chair: Vector3) -> void:
+	desk_straw_held = false
 	set_pose(chair + Vector3(0.96, 0.06, 0), aim_yaw, 0.0)
 	at_workstation = false
 	for body: RigidBody3D in _rig.bodies:

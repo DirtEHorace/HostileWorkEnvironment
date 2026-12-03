@@ -131,25 +131,48 @@ func run() -> void:
 	kit.speeds[1] = Vector3.LEFT * 9
 	kit.step(0.03, game.actors[1], game.actors)
 	check(kit.impacts > 0 and kit.speeds[1].x > 0 and victim.health == 100 and victim.velocity.is_zero_approx(), "prank bounces off a coworker without damage or knockback")
-	var spitballs: int = kit.SPITBALLS
-	toward = kit.items[spitballs].global_position + Vector3.UP * 0.035 - view.eye.global_position
+	var straw: int = kit.STRAW
+	toward = kit.items[straw].to_global(Vector3.FORWARD * kit.STRAW_LENGTH * 0.5) - view.eye.global_position
 	view.yaw = atan2(-toward.x, -toward.z)
 	view.pitch = asin(toward.normalized().y)
 	view.update_eye(0.0)
 	root.push_input(interact, true)
-	check(kit.modes[spitballs] == kit.IN_HAND, "Interact equips the spitballs from the desk")
+	view.update_eye(0.0)
+	check(kit.modes[straw] == kit.IN_HAND and is_instance_valid(view.straw_view) and view.straw_view.visible,
+		"Interact equips the straw and shows the first-person grip")
+	view.yaw = -PI / 2
+	view.pitch = 0.08
+	view.update_eye(0.0)
 	root.push_input(attack, true)
-	check(kit.modes[spitballs] == kit.IN_FLIGHT and game.projectiles.is_empty(), "Attack shoots a harmless spitball")
+	check(kit.modes[straw] == kit.IN_HAND and kit.pellet.visible and game.projectiles.is_empty(),
+		"Attack shoots a separate harmless spitball without dropping the straw")
+	check(kit.items[straw].global_transform.is_equal_approx(game.actors[1].desk_straw_pose()),
+		"the world straw starts at the seated mouth")
+	check(kit.pellet.global_position.is_equal_approx(kit.items[straw].to_global(Vector3.FORWARD * kit.STRAW_LENGTH)),
+		"the spitball starts at the open end of the straw")
 	var impacts: int = kit.impacts
-	kit.items[spitballs].global_position = head + Vector3.RIGHT * 0.30
-	kit.speeds[spitballs] = Vector3.LEFT * 24.0
+	kit.pellet.global_position = head + Vector3.RIGHT * 0.30
+	kit.pellet_velocity = Vector3.LEFT * 24.0
 	kit.step(0.025, game.actors[1], game.actors)
-	check(kit.impacts > impacts and kit.modes[spitballs] == kit.ON_DESK and victim.health == 100,
-		"spitballs register an impact and return to the desk without damage")
+	check(kit.impacts > impacts and not kit.pellet.visible and kit.modes[straw] == kit.IN_HAND and victim.health == 100,
+		"spitballs register an impact without damage or unequipping")
+	root.push_input(attack, true)
+	check(kit.pellet.visible, "the same straw can fire again")
+	var replica = kit.get_script().new()
+	game.add_child(replica)
+	replica.build(kit.keyboard, kit.chair, victim, (kit.straw_color + 1) % kit.STRAW_COLORS.size())
+	replica.apply(kit.capture(), true)
+	check(replica.straw_color == kit.straw_color and replica.pellet.visible and replica._straw_mesh.visible,
+		"an observer gets the same stripe color, held straw, and a separate pellet")
+	replica.free()
+	root.push_input(interact, true)
+	view.update_eye(0.0)
+	check(kit.modes[straw] == kit.ON_DESK and not view.straw_view.visible, "Interact puts the straw back")
 	Input.action_release("jump")
 	game._process(game.remaining)
 	check(game.desk_kits.is_empty() and not is_instance_valid(kit), "buzzer removes even airborne stationery")
-	check(game.actors[1].camera.is_current() and not view.screen.visible and not ui.desktop.visible, "round end restores gameplay camera and removes desktop")
+	check(game.actors[1].camera.is_current() and not view.screen.visible and not ui.desktop.visible and not is_instance_valid(view.straw_view),
+		"round start restores the gameplay camera and removes the setup view")
 	game.leave_session()
 	game.queue_free()
 	await process_frame

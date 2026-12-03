@@ -10,7 +10,7 @@ var release := ""
 
 
 func physics_checks(authoritative: bool) -> void:
-	check(game.PROTOCOL == 26, "Protocol 26: desk grenade restocks and office fire")
+	check(game.PROTOCOL == 27, "Protocol 27: colored straws and separate spitballs")
 	var state: Dictionary = game._snapshot()
 	check(state.frame is int and state.supplies.size() == game.arena.pickup_spawns.size() and state.planes.is_empty(), "frame, supplies, and empty plane state")
 	for data: Dictionary in state.actors:
@@ -478,36 +478,47 @@ func client() -> void:
 	check(game.uses_alt(id, "chair"), "Office Supply button purchase arrives in the authoritative loadout")
 	for human in humans():
 		check(("Desk check %d" % human) in game.ui._transcript.get_parsed_text(), "Slacquer delivers each employee's message")
-	# One client turns and peeks while holding a pen; the others observe the
-	# same head pose and hand state before the throw crosses the network.
+	# One client turns and peeks with the straw while the others observe.
 	var roster_ids := humans()
 	roster_ids.sort()
 	var sender: int = roster_ids[0]
 	var kit = game.desk_kits[sender]
+	var straw: int = kit.STRAW
+	var stripe: int = kit.straw_color
 	if id == sender:
 		var view = game.desk_view
-		var toward: Vector3 = kit.items[2].global_position + Vector3.UP * 0.035 - view.eye.global_position
+		var toward: Vector3 = kit.items[straw].to_global(Vector3.FORWARD * kit.STRAW_LENGTH * 0.5) - view.eye.global_position
 		view.looking_ahead = false
 		view.yaw = atan2(-toward.x, -toward.z)
 		view.pitch = asin(toward.normalized().y)
-		view.prop_action.emit("desk_grab", 2)
+		view.prop_action.emit("desk_grab", straw)
 		view.yaw = PI * 0.5
 		view.pitch = 0.08
 		Input.action_press("jump")
 	var head: RigidBody3D = game.actors[sender]._rig.bodies[2]
-	while (kit.modes[2] != kit.IN_HAND or head.global_basis.z.x < 0.9 or head.global_position.y < kit.chair.y + 1.52) and Time.get_ticks_msec() < deadline:
+	while (kit.modes[straw] != kit.IN_HAND or head.global_basis.z.x < 0.9 or head.global_position.y < kit.chair.y + 1.52) and Time.get_ticks_msec() < deadline:
 		await physics_frame
-	check(kit.modes[2] == kit.IN_HAND and head.global_basis.z.x > 0.9 and head.global_position.y > kit.chair.y + 1.52, "clients see the turned head above the divider and held pen (mode=%d facing=%.2f height=%.2f)" % [kit.modes[2], head.global_basis.z.x, head.global_position.y - kit.chair.y])
-	FileAccess.open(release + ".peek" + str(id), FileAccess.WRITE).close()
+	check(kit.modes[straw] == kit.IN_HAND and head.global_basis.z.x > 0.9 and head.global_position.y > kit.chair.y + 1.52, "clients see the turned head above the divider and equipped straw")
+	var mouth: Transform3D = game.actors[sender].desk_straw_pose(true)
+	check(kit.items[straw].global_position.distance_to(mouth.origin) < 0.045, "held straw stays attached to the visible mouth")
+	if id != sender:
+		check(kit._straw_mesh.is_visible_in_tree(), "observers can see the equipped straw")
+	var peek_file := FileAccess.open(release + ".peek" + str(id), FileAccess.WRITE)
+	peek_file.store_8(stripe)
+	peek_file.close()
+	var prior_impacts: int = kit.impacts
 	if sender == id:
 		for peer_id in roster_ids:
 			while not FileAccess.file_exists(release + ".peek" + str(peer_id)) and Time.get_ticks_msec() < deadline:
 				await physics_frame
+			var observed := FileAccess.open(release + ".peek" + str(peer_id), FileAccess.READ)
+			check(observed != null and observed.get_8() == stripe, "all clients observe the same desk straw color")
 		game.desk_view.prop_action.emit("desk_toss", -1)
 		Input.action_release("jump")
-	while kit.modes[2] != kit.IN_FLIGHT and Time.get_ticks_msec() < deadline:
+	while not kit.pellet.visible and kit.impacts <= prior_impacts and Time.get_ticks_msec() < deadline:
 		await physics_frame
-	check(kit.modes[2] == kit.IN_FLIGHT, "pen flight replicates")
+	check((kit.pellet.visible or kit.impacts > prior_impacts) and kit.modes[straw] == kit.IN_HAND,
+		"spitball flight or impact replicates without throwing the straw")
 	FileAccess.open(release + ".flight" + str(id), FileAccess.WRITE).close()
 	for peer_id in roster_ids:
 		while not FileAccess.file_exists(release + ".flight" + str(peer_id)) and Time.get_ticks_msec() < deadline:

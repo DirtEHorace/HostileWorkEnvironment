@@ -15,6 +15,8 @@ const DeskSupplies = preload("res://remake/desk_supplies.gd")
 var kit: DeskSupplies
 var rise := 0.0
 var reticle: Label
+var straw_view: Node3D
+var _view_kit: DeskSupplies
 signal prop_action(action: String, index: int)
 
 
@@ -66,6 +68,9 @@ func stop() -> void:
 	actor.camera.make_current()
 	actor = null
 	kit = null
+	if is_instance_valid(straw_view):
+		straw_view.free()
+	_view_kit = null
 	reticle.hide()
 
 
@@ -115,17 +120,34 @@ func update_eye(delta: float) -> void:
 	var forward := -eye.global_basis.z
 	var aligned := screen.is_visible_in_tree() and forward.dot(eye.global_position.direction_to(screen.global_position)) > 0.95
 	var hint := "%s   •   Hold to peek" % ui._binding("jump", "Space")
+	_update_straw_view()
 	if is_instance_valid(kit):
 		var index := kit.target(eye.global_position, forward)
 		if kit.modes.has(DeskSupplies.IN_HAND):
 			var held: int = kit.modes.find(DeskSupplies.IN_HAND)
-			var verb := "Shoot" if held == DeskSupplies.SPITBALLS else "Toss"
-			hint += "     %s   •   %s %s" % [ui._binding("attack", "LMB"), verb, DeskSupplies.NAMES[held]]
+			if held == DeskSupplies.STRAW:
+				hint += "     %s   •   Shoot spitball     %s   •   Put straw down" % [ui._binding("attack", "LMB"), ui._binding("interact", "E")]
+			else:
+				hint += "     %s   •   Toss %s" % [ui._binding("attack", "LMB"), DeskSupplies.NAMES[held]]
 		elif index >= 0:
 			hint += "     %s   •   Pick up %s" % [ui._binding("interact", "E"), DeskSupplies.NAMES[index]]
 		elif aligned:
 			hint += "     %s   •   Use computer" % ui._binding("interact", "E")
 	ui.desk_hint.text = "Esc / B   •   Look around" if focused else hint
+
+
+func _update_straw_view() -> void:
+	var equipped := is_instance_valid(kit) and kit.modes[DeskSupplies.STRAW] == DeskSupplies.IN_HAND
+	if equipped and (not is_instance_valid(straw_view) or _view_kit != kit):
+		if is_instance_valid(straw_view):
+			straw_view.free()
+		straw_view = actor.make_desk_straw_hand()
+		straw_view.add_child(kit.make_straw())
+		eye.add_child(straw_view)
+		straw_view.position = Vector3(0.055, -0.12, -0.13)
+		_view_kit = kit
+	if is_instance_valid(straw_view):
+		straw_view.visible = equipped and not focused
 
 
 func peeking() -> bool:
@@ -157,7 +179,9 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		elif event.is_action_pressed("interact") and not event.is_echo():
 			var index := kit.target(eye.global_position, -eye.global_basis.z) if kit else -1
-			if index >= 0 and not kit.modes.has(DeskSupplies.IN_HAND):
+			if kit and kit.modes[DeskSupplies.STRAW] == DeskSupplies.IN_HAND:
+				prop_action.emit("desk_grab", DeskSupplies.STRAW)
+			elif index >= 0 and not kit.modes.has(DeskSupplies.IN_HAND):
 				prop_action.emit("desk_grab", index)
 			elif screen.is_visible_in_tree() and not (kit and kit.modes.has(DeskSupplies.IN_HAND)) and -eye.global_basis.z.dot(eye.global_position.direction_to(screen.global_position)) > 0.95:
 				set_focus(true)

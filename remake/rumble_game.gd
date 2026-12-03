@@ -13,7 +13,7 @@ const Effects = preload("res://remake/rumble_effects.gd")
 const RoofAccess = preload("res://remake/roof_access.gd")
 const Minion = preload("res://remake/rumble_minion.gd")
 const LoadoutRules = preload("res://remake/loadouts.gd")
-const PROTOCOL := 26
+const PROTOCOL := 27
 const DESK_GRENADE_SECONDS := DeskSupplies.RESET_SECONDS
 const DESK_GRENADE_REACH := 2.4
 const FOOD_POISON_SECONDS := 5.0
@@ -563,7 +563,8 @@ func _make_desk_kit(id: int, slot: int) -> DeskSupplies:
 	if desk_kits.has(id):
 		desk_kits[id].free()
 	add_child(kit)
-	kit.build(pickups[arena.workstation_keyboards[slot]], arena.workstation_chairs[slot])
+	var color_index := randi_range(0, DeskSupplies.STRAW_COLORS.size() - 1) if multiplayer.is_server() else 0
+	kit.build(pickups[arena.workstation_keyboards[slot]], arena.workstation_chairs[slot], actors[id], color_index)
 	desk_kits[id] = kit
 	if multiplayer.is_server():
 		kit.grenade_pop.connect(_desk_grenade.bind(id))

@@ -1,10 +1,15 @@
 extends Node3D
 ## One employee's setup-only props. No rigid bodies or damage to coworkers.
 const Catalog = preload("res://remake/weapon_catalog.gd")
-const NAMES := ["keyboard", "stapler", "blue pen", "red pen", "spitballs", "smoke grenade", "explosive grenade"]
+const NAMES := ["keyboard", "stapler", "blue pen", "red pen", "striped straw", "smoke grenade", "explosive grenade"]
 const OFFSETS := [Vector3.ZERO, Vector3(-0.48, 0, -0.10), Vector3(0.40, 0, 0.04), Vector3(0.55, 0, -0.11),
 	Vector3(0.48, 0, 0.25), Vector3(-0.48, 0, 0.16), Vector3(0.30, 0, -0.28)]
-const SPITBALLS := 4
+const STRAW := 4
+const STRAW_LENGTH := 0.25
+const STRAW_RADIUS := 0.008
+const STRAW_COLORS := [Color("cf263d"), Color("db4287"), Color("e888aa"), Color("e78624"),
+	Color("91b83a"), Color("268354"), Color("199da6"), Color("245c8a"),
+	Color("6545a1"), Color("654734"), Color("29292b")]
 const SMOKE_GRENADE := 5
 const EXPLOSIVE_GRENADE := 6
 const GRENADE_DELAY := Catalog.DESK_GRENADE_FUSE
@@ -25,13 +30,23 @@ var impacts := 0
 var last_impact := Vector3.ZERO
 var last_posture := Vector3.INF
 var wreck_left := 0.0
+var owner_actor: RumbleActor
+var straw_color := 0
+var _straw_material := ShaderMaterial.new()
+var _straw_mesh: MeshInstance3D
+var pellet: MeshInstance3D
+var pellet_velocity := Vector3.ZERO
+var pellet_left := 0.0
 signal thunk(at: Vector3)
 signal grenade_pop(kind: int, at: Vector3)
 
 
-func build(key: RumblePickup, seat: Vector3) -> void:
+func build(key: RumblePickup, seat: Vector3, employee: RumbleActor, color_index: int) -> void:
 	keyboard = key
 	chair = seat
+	owner_actor = employee
+	_straw_material.shader = preload("res://remake/paper_straw.gdshader")
+	_set_straw_color(color_index)
 	for i in NAMES.size():
 		var prop := Node3D.new()
 		add_child(prop)
@@ -45,11 +60,9 @@ func build(key: RumblePickup, seat: Vector3) -> void:
 			_box(prop, Vector3(0.08, 0.018, 0.20), Vector3(0, 0.009, 0), Color("34353a"))
 			_box(prop, Vector3(0.056, 0.028, 0.16), Vector3(0, 0.033, 0), Color.SILVER)
 			_box(prop, Vector3(0.075, 0.035, 0.19), Vector3(0, 0.057, 0), Color("913d36")).rotation.x = 0.10
-		elif i == SPITBALLS:
-			_box(prop, Vector3(0.11, 0.006, 0.09), Vector3(0, 0.003, 0), Color("a6b4a0"))
-			for at in [Vector3(-0.02, 0.022, -0.02), Vector3(0.02, 0.022, 0), Vector3(-0.01, 0.022, 0.02)]:
-				_box(prop, Vector3(0.031, 0.030, 0.029), at, Color("f1eee2")).rotation.y = at.x * 30.0
-			_box(prop, Vector3(0.043, 0.037, 0.039), Vector3.ZERO, Color("f1eee2")).rotation = Vector3(0.45, 0.6, 0.17)
+		elif i == STRAW:
+			_straw_mesh = make_straw()
+			prop.add_child(_straw_mesh)
 		elif i >= SMOKE_GRENADE:
 			prop.add_child(Catalog.make_model(Catalog.DESK_GRENADES[i - SMOKE_GRENADE]))
 		else:
@@ -58,6 +71,19 @@ func build(key: RumblePickup, seat: Vector3) -> void:
 			_box(prop, Vector3(0.020, 0.021, 0.05), Vector3(0, 0.012, 0.068), ink.darkened(0.35))
 			_box(prop, Vector3(0.009, 0.010, 0.023), Vector3(0, 0.009, -0.088), Color.SILVER)
 		_rest(i)
+	pellet = MeshInstance3D.new()
+	var paper := SphereMesh.new()
+	paper.radius = 0.011
+	paper.height = 0.019
+	paper.radial_segments = 8
+	paper.rings = 4
+	var finish := StandardMaterial3D.new()
+	finish.albedo_color = Color("ddd8c7")
+	finish.roughness = 1.0
+	paper.material = finish
+	pellet.mesh = paper
+	add_child(pellet)
+	pellet.hide()
 
 
 func _box(parent: Node, size: Vector3, at: Vector3, color: Color) -> MeshInstance3D:
@@ -78,17 +104,39 @@ func _rest(i: int) -> void:
 	ages[i] = 0.0
 	items[i].show()
 	items[i].global_transform = Transform3D(Basis(Vector3.UP, 0.35 * i), keyboard.home_position + OFFSETS[i])
-	if i == SPITBALLS:
-		_spitball_art(false)
+	if i == STRAW:
+		items[i].position.y += STRAW_RADIUS
+		_straw_mesh.show()
 	if i == 0:
 		items[i].hide()
 		keyboard.visible = keyboard.available
 
 
-func _spitball_art(in_flight: bool) -> void:
-	var prop := items[SPITBALLS]
-	for child: Node3D in prop.get_children():
-		child.visible = (child == prop.get_child(-1)) == in_flight
+func make_straw() -> MeshInstance3D:
+	var tube := CylinderMesh.new()
+	tube.top_radius = STRAW_RADIUS
+	tube.bottom_radius = STRAW_RADIUS
+	tube.height = STRAW_LENGTH
+	tube.cap_top = false
+	tube.cap_bottom = false
+	tube.radial_segments = 20
+	tube.material = _straw_material
+	var art := MeshInstance3D.new()
+	art.mesh = tube
+	art.rotation.x = -PI / 2.0
+	art.position.z = -STRAW_LENGTH * 0.5
+	return art
+
+
+func _set_straw_color(index: int) -> void:
+	straw_color = index
+	_straw_material.set_shader_parameter("stripe_color", STRAW_COLORS[index])
+
+
+func _process(_delta: float) -> void:
+	if not items.is_empty() and modes[STRAW] == IN_HAND and is_instance_valid(owner_actor):
+		# Follow the rendered head, including interpolation on observers.
+		items[STRAW].global_transform = owner_actor.desk_straw_pose(true)
 
 
 func _exit_tree() -> void:
@@ -102,7 +150,10 @@ func target(origin: Vector3, direction: Vector3) -> int:
 	for i in items.size():
 		if modes[i] != ON_DESK:
 			continue
-		var offset := items[i].global_position + Vector3.UP * 0.035 - origin
+		var point := items[i].global_position + Vector3.UP * 0.035
+		if i == STRAW:
+			point = items[i].to_global(Vector3.FORWARD * STRAW_LENGTH * 0.5)
+		var offset := point - origin
 		var depth := offset.dot(direction)
 		var miss := (offset - depth * direction).length()
 		if depth > 0 and depth < 1.8 and miss < (0.19 if i == 0 else 0.10) and miss < best:
@@ -120,6 +171,9 @@ func aim() -> Basis:
 
 
 func grab(i: int) -> void:
+	if i == STRAW and modes[STRAW] == IN_HAND:
+		_rest(STRAW)
+		return
 	if i < 0 or i >= items.size() or modes.has(IN_HAND) or modes[i] != ON_DESK:
 		return
 	if target(eye(), -aim().z) != i:
@@ -132,22 +186,36 @@ func grab(i: int) -> void:
 
 
 func _hold(i: int) -> void:
-	items[i].global_transform = Transform3D(aim(), eye() + aim() * Vector3(0.18, -0.16, -0.36))
+	if i == STRAW:
+		items[i].global_transform = owner_actor.desk_straw_pose()
+		_straw_mesh.visible = not owner_actor.is_local
+	else:
+		items[i].global_transform = Transform3D(aim(), eye() + aim() * Vector3(0.18, -0.16, -0.36))
 
 
 func toss() -> void:
 	var i := modes.find(IN_HAND)
 	if i < 0:
 		return
+	if i == STRAW:
+		owner_actor.desk_posture(rise, yaw, pitch, true)
 	_hold(i)
+	if i == STRAW:
+		if pellet_left <= 0.0:
+			var muzzle := items[STRAW].to_global(Vector3.FORWARD * STRAW_LENGTH)
+			var direction := -aim().z
+			var hit := _flight_contact(items[STRAW].global_position, muzzle, {})
+			if not hit.is_empty():
+				_register_impact(hit.position)
+				return
+			pellet.global_position = muzzle
+			pellet_velocity = direction * 24.0
+			pellet_left = 0.8
+			pellet.show()
+		return
 	modes[i] = IN_FLIGHT
 	ages[i] = 0.0
-	if i == SPITBALLS:
-		_spitball_art(true)
-		items[i].global_position = eye() + aim() * Vector3(0.04, -0.05, -0.28)
-		speeds[i] = -aim().z * 24.0
-	else:
-		speeds[i] = -aim().z * 10.0 + Vector3.UP * 2.0
+	speeds[i] = -aim().z * 10.0 + Vector3.UP * 2.0
 
 
 func finish_grenades() -> void:
@@ -173,15 +241,19 @@ func scatter(at: Vector3) -> void:
 		speeds[i] = (offset + Vector3(OFFSETS[i].x, 0, 0.25)).normalized() * 4.0 + Vector3.UP * 2.6
 		modes[i] = SCATTERED
 		ages[i] = 0.0
+		if i == STRAW:
+			_straw_mesh.show()
 
 
-func step(delta: float, owner_actor: RumbleActor, employees: Dictionary) -> void:
+func step(delta: float, employee: RumbleActor, employees: Dictionary) -> void:
 	wreck_left = maxf(0.0, wreck_left - delta)
 	rise = move_toward(rise, RumbleActor.PEEK_RISE if want_peek else 0.0, delta * 1.7)
 	var posture := Vector3(rise, yaw, pitch)
-	if posture != last_posture:
-		owner_actor.desk_posture(rise, yaw, pitch)
+	var straw_held := modes[STRAW] == IN_HAND
+	if posture != last_posture or straw_held != employee.desk_straw_held:
+		employee.desk_posture(rise, yaw, pitch, straw_held)
 		last_posture = posture
+	_step_pellet(delta, employees)
 	for i in items.size():
 		if modes[i] == SPENT:
 			ages[i] += delta
@@ -211,37 +283,14 @@ func step(delta: float, owner_actor: RumbleActor, employees: Dictionary) -> void
 					items[i].hide()
 				continue
 			var from := items[i].global_position
-			var gravity := 3.0 if i == SPITBALLS else 9.8
-			var speed: Vector3 = speeds[i] + Vector3.DOWN * gravity * delta
+			var speed: Vector3 = speeds[i] + Vector3.DOWN * 9.8 * delta
 			var to := from + speed * delta
-			var query := PhysicsRayQueryParameters3D.create(from, to, 1 | 4)
-			query.exclude = keyboard.collision_rids()
-			var hit := get_world_3d().direct_space_state.intersect_ray(query)
+			var hit := _flight_contact(from, to, employees)
 			var normal: Vector3 = hit.get("normal", Vector3.ZERO)
 			to = hit.get("position", to)
-			# Seated rigs deliberately have collision disabled. Sweep against their
-			# head and torso without ever calling combat or moving the victim.
-			for other: RumbleActor in employees.values():
-				if other == owner_actor:
-					continue
-				for limb in [1, 2]:
-					var center: Vector3 = other._rig.bodies[limb].global_position
-					var contact := Geometry3D.segment_intersects_sphere(from, to, center, 0.24)
-					if not contact.is_empty():
-						to = contact[0]
-						normal = contact[1]
 			if not normal.is_zero_approx():
 				if speed.length() > 2.5:
-					impacts += 1
-					last_impact = to
-					thunk.emit(to)
-				if i == SPITBALLS:
-					if wreck_left <= 0.0:
-						_rest(i)
-					else:
-						modes[i] = SCATTERED
-						items[i].hide()
-					continue
+					_register_impact(to)
 				speed = speed.bounce(normal) * 0.38
 				to += normal * 0.025
 			speeds[i] = speed
@@ -251,15 +300,60 @@ func step(delta: float, owner_actor: RumbleActor, employees: Dictionary) -> void
 				_pop_grenade(i)
 
 
+func _flight_contact(from: Vector3, to: Vector3, employees: Dictionary) -> Dictionary:
+	var query := PhysicsRayQueryParameters3D.create(from, to, 1 | 4)
+	query.exclude = keyboard.collision_rids()
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	to = hit.get("position", to)
+	# Seated rigs have collision disabled. Sweep against them without dealing damage.
+	for other: RumbleActor in employees.values():
+		if other == owner_actor:
+			continue
+		for limb in [1, 2]:
+			var center: Vector3 = other._rig.bodies[limb].global_position
+			var contact := Geometry3D.segment_intersects_sphere(from, to, center, 0.24)
+			if not contact.is_empty():
+				to = contact[0]
+				hit = {"position": to, "normal": contact[1]}
+	return hit
+
+
+func _register_impact(at: Vector3) -> void:
+	impacts += 1
+	last_impact = at
+	thunk.emit(at)
+
+
+func _step_pellet(delta: float, employees: Dictionary) -> void:
+	if pellet_left <= 0.0:
+		return
+	var travel_time := minf(delta, pellet_left)
+	pellet_left = maxf(0.0, pellet_left - delta)
+	var from := pellet.global_position
+	pellet_velocity += Vector3.DOWN * 3.0 * travel_time
+	var to := from + pellet_velocity * travel_time
+	var hit := _flight_contact(from, to, employees)
+	if not hit.is_empty():
+		_register_impact(hit.position)
+		pellet_left = 0.0
+	pellet.global_position = hit.get("position", to)
+	pellet.visible = pellet_left > 0.0
+
+
 func capture() -> Array:
 	var active := []
 	for i in items.size():
 		if modes[i] != ON_DESK:
 			active.append([i, modes[i], items[i].global_transform, items[i].visible])
-	return [active, impacts, last_impact]
+	return [active, impacts, last_impact, straw_color, pellet.global_position if pellet.visible else null]
 
 
 func apply(data: Array, fresh: bool) -> void:
+	if straw_color != int(data[3]):
+		_set_straw_color(int(data[3]))
+	pellet.visible = data[4] is Vector3
+	if pellet.visible:
+		pellet.global_position = data[4]
 	var active := []
 	for entry: Array in data[0]:
 		var i := int(entry[0])
@@ -267,8 +361,8 @@ func apply(data: Array, fresh: bool) -> void:
 		modes[i] = entry[1]
 		items[i].global_transform = entry[2]
 		items[i].visible = entry[3]
-		if i == SPITBALLS:
-			_spitball_art(modes[i] == IN_FLIGHT)
+		if i == STRAW:
+			_straw_mesh.visible = modes[i] != IN_HAND or not owner_actor.is_local
 		if i == 0:
 			keyboard.hide()
 	if not fresh and impacts < int(data[1]):
