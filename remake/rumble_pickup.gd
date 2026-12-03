@@ -41,7 +41,7 @@ var walk_through := false:
 var support_id: int = -1
 ## A Riot Shield set down as cover: it stays standing until picked up or broken.
 var planted: bool = false
-## Who planted it; their stuff outside is cleared when they go back to the break room.
+## Owner whose planted shield is cleared on respawn.
 var planted_by: int = 0
 var carry_blocked := false
 var home_position := Vector3.ZERO

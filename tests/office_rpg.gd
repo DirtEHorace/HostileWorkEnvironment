@@ -23,7 +23,7 @@ func run() -> void:
 	var launchers: Array = game.pickups.values().filter(func(p): return p.kind == "rpg")
 	check(launchers.size() == 1, "exactly one launcher per round")
 	var prop: RumblePickup = launchers[0]
-	check(not game.arena.in_break_room(prop.position), "launcher is on the office floor")
+	check(game.arena.room_name(prop.position).begins_with("L"), "launcher is on the office floor")
 	game.drop_expirations[prop.pickup_id] = -1
 	prop.sleeping = true
 	game._expire_drops()

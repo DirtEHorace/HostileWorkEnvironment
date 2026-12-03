@@ -82,9 +82,7 @@ Unlike the RPG, the extinguisher tank needs charge >= 0.8 (0.4 seconds held) for
 
 During setup players can look around while seated and hold Jump to peek over the divider. Other players see head turns, torso movement, and posture changes. Interact picks up a pen, stapler, keyboard, or spitballs from your own desk. Attack tosses the item or shoots a spitball. Desk props return after a short flight and clear at regulation; they never deal damage or knockback.
 
-Face the CRT and press Interact to use its screen; Esc or controller B returns to looking around. The first tab, **Slacquer**, opens to a shared `#general` channel with timestamped messages, including history for arrivals partway through setup. Messages reset each round. The **Powerups** tab sells one-round upgrades for chairs, monitors, desks and tables. Everyone starts with two company credits; each upgrade costs one and can be refunded until regulation. Unpurchased items use their default throw. Protocol 23 requires matching client and server builds.
-
-The break room remains a safe zone from other employees: attacks cannot start there, and NPCs and CRT bots ignore employees inside.
+Face the CRT and press Interact to use its screen; Esc or controller B returns to looking around. The first tab, **Slacquer**, opens to a shared `#general` channel with timestamped messages, including history for arrivals partway through setup. Messages reset each round. The **Powerups** tab sells one-round upgrades for chairs, monitors, desks and tables. Everyone starts with two company credits; each upgrade costs one and can be refunded until regulation. Unpurchased items use their default throw. Protocol 24 requires matching client and server builds.
 
 ### Office food
 
@@ -92,7 +90,7 @@ Press Interact to pick up food, then `F` to eat it or Attack to throw it. Healin
 
 | Food | Location | When eaten | Respawn | Throw damage | Throw lifetime |
 | --- | --- | --- | --- | --- | --- |
-| Sandwich | Break-room counter | +75 HP | 45 s | 10 | 10 s |
+| Sandwich | Reception counter | +75 HP | 45 s | 10 | 10 s |
 | Apple | Varying positions on office desks | +20 HP | 20 s | 20 | 30 s |
 | Rotten banana | Ground-floor bathroom | −20 HP over 5 s, with a green health bar | 15 s | 10 | 15 s |
 
@@ -100,7 +98,7 @@ Press Interact to pick up food, then `F` to eat it or Attack to throw it. Healin
 | --- | --- | --- |
 | Chair | Hot Seat | Deals 30% less throw damage. A damaging chair hit pins the target in a conjured chair for half a second: no walking or jumping, aiming still works |
 | Monitor | Mini Computers | Each part deploys a CRT bot (below) instead of a projectile |
-| Table, Desk | Riot Shield | Carried upright as a shield the whole time it is held; attack does nothing and it is never thrown. Hits, shoves, and CRT-bot punches from the front are blocked, and each block knocks off one piece, so a table blocks 2 hits and a desk 5 before it breaks. Hits from behind get through. Walking is slowed to 70% and sprint is off. Place Shield (R, or right-stick click on a controller) leaves it standing exactly where it was held, as cover; a placed shield stays put, loses a piece per hit, and anyone can pick it back up. Walking back into HR (the break room with the lockers) removes your placed shields and CRT bots that are outside it, and respawning removes all of them |
+| Table, Desk | Riot Shield | Carried upright as a shield the whole time it is held; attack does nothing and it is never thrown. Hits, shoves, and CRT-bot punches from the front are blocked, and each block knocks off one piece, so a table blocks 2 hits and a desk 5 before it breaks. Hits from behind get through. Walking is slowed to 70% and sprint is off. Place Shield (R, or right-stick click on a controller) leaves it standing exactly where it was held, as cover; a placed shield stays put, loses a piece per hit, and anyone can pick it back up. Respawning removes your placed shields and CRT bots |
 
 Every other item currently has only its default throw.
 
@@ -116,7 +114,7 @@ Shove has a 0.65-second recovery and deals 18 damage to eligible opponents withi
 
 ## Pickups And Drops
 
-A shared Segway starts beside the ground-floor reception counter each round. Aim at the handlebars and press Interact to board, steer with your usual movement controls, and press Interact again to park. Slow contact shoves another employee; a fast ram slows the rider, deals speed-based damage (up to 42), and credits any knockout to the rider. Separate before hitting the same employee again. Break-room and respawn protection still apply.
+A shared Segway starts beside the ground-floor reception counter each round. Aim at the handlebars and press Interact to board, steer with your usual movement controls, and press Interact again to park. Slow contact shoves another employee; a fast ram slows the rider, deals speed-based damage (up to 42), and credits any knockout to the rider. Separate before hitting the same employee again. Respawn protection still applies.
 
 `E` grabs an available, unheld pickup within 3.4 metres of a reachable point, with server distance and architecture/furniture line-of-sight checks. The full-size assembly and its articulated parts follow the grip without collisions while held. Walls and other props cannot snag it or trigger a drop. The holder previews the grip locally; releasing the item restores normal collisions and free physics.
 
@@ -136,7 +134,7 @@ Empty originals become unavailable and schedule a return after eighteen seconds.
 
 The procedural office has two floors separated by 3.6 metres, two interior staircase routes, and eight spawn points. There are 438 authored assemblies across the office and grounds. Each of the ten archive cases contains 32 individually selectable books. Grab a spine to remove that book; grab the frame to throw the loaded case as a single body.
 
-Both restroom areas have throwable toilets, sinks, dispensers, bins, mirrors, stall doors and partitions. Mirrors do not render live reflections. Counters, cubicle dividers, shelves, lockers and light fixtures can also leave their original footprints; floors, stairs and the structural shell stay in place.
+Both restroom areas have throwable toilets, sinks, dispensers, bins, mirrors, stall doors and partitions. Mirrors do not render live reflections. Counters, cubicle dividers, shelves and light fixtures can also leave their original footprints; floors, stairs and the structural shell stay in place.
 
 `office_arena.gd` builds a clearance-tested AStar3D navigation graph around authored furnishing envelopes. Bots select enemies, route between floors, seek objects when empty, aim with error using the next component's speed, throw quick/charged pieces, shove, and recover from stuck navigation. Each bot randomizes its skill between 0.55 and 0.85.
 

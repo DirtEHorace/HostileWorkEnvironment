@@ -19,11 +19,6 @@ const STAIRWELL_RETURN := Vector3(-22.83, GROUNDS_Y + 1.1, -22.5)
 const CHAIR_SITES := [Vector3(-34, GROUNDS_Y, -11), Vector3(-35, GROUNDS_Y, 11),
 	Vector3(-31, GROUNDS_Y, 21), Vector3(-29, GROUNDS_Y, -25)]
 const ACTOR_HEIGHT: float = 1.7
-## One break-room locker per employee slot, four along each side wall.
-const LOCKER_COUNT := 8
-const LOCKER_Z := [19.4, 20.9, 22.4, 23.9]
-const LOCKER_STEEL := Color("6f7d74")
-const STEEL_HANDLE := Color("c9c3ad")
 const ACTOR_RADIUS: float = 0.35
 const CREAM: Color = Color("d8d0bd")
 const PETROL: Color = Color("444940")
@@ -56,8 +51,6 @@ var spawn_points: Array[Vector3] = []
 var workstation_chairs: Array[Vector3] = []
 var workstation_monitors: Array[int] = []
 var workstation_keyboards: Array[int] = []
-var break_door: StaticBody3D
-var locker_labels: Array[Label3D] = []
 var pickup_spawns: Array[Dictionary] = []
 var navigation_ready: bool = false
 var _graph: AStar3D = AStar3D.new()
@@ -86,19 +79,10 @@ func _ready() -> void:
 	for floor_index in range(2):
 		_build_department_floor(float(floor_index) * SECOND_FLOOR_Y, floor_index)
 	_build_stairs()
-	_build_lockers()
-	for x in [-2, 0, 2]:
-		# Leave the sandwich counter clear between the two back-wall benches.
-		_pickup("bench", Vector3(x, 0, 23.0 if x == 0 else 25.45))
-	for x in [-2.8, 2.8]:
-		_pickup("strip_light", Vector3(x, 3.40, 22))
 	_build_grounds()
 	_build_roof_stairwell()
 	_build_helipad()
 	_build_objective_sites()
-	for x: float in [-3.6, -1.2, 1.2, 3.6]:
-		_pickup("chair" if x < 0 else "monitor", Vector3(x, 0, 21.7))
-		_pickup("keyboard" if x < 0 else "chair", Vector3(x, 0, 24.6))
 	_build_lighting()
 	_flush_art()
 	for y in [0.0, SECOND_FLOOR_Y]:
@@ -367,11 +351,9 @@ func _build_shell() -> void:
 	for y in [0.0, SECOND_FLOOR_Y]:
 		_facade(Vector3(-25, y, -18), Vector3(25, y, -18))
 		if y == 0.0:
-			_facade(Vector3(-25, y, 18), Vector3(-5, y, 18))
-			_facade(Vector3(5, y, 18), Vector3(6.5, y, 18))
+			_facade(Vector3(-25, y, 18), Vector3(6.5, y, 18))
 			_facade(Vector3(9.7, y, 18), Vector3(25, y, 18))
 			_box(Vector3(8.1, 3.16, 18), Vector3(3.2, 0.88, 0.18), PETROL, true)
-			_build_break_room()
 		else:
 			_facade(Vector3(-25, y, 18), Vector3(25, y, 18))
 		_facade(Vector3(-25, y, -18), Vector3(-25, y, 18))
@@ -526,13 +508,6 @@ func _build_grounds() -> void:
 	for at: Vector3 in [Vector3(-0.9, y, 34), Vector3(5.8, y, 35.7), Vector3(-32, y, -5)]:
 		_pickup("garden_rock", at)
 	var fountain := Vector3(2.2, y, 34.5)
-	# Outside skin of the break-room annex, whose floor is above grounds level.
-	_box(Vector3(0,0.36,26.14),Vector3(10.12,6.12,0.05),Yard.CAST)
-	for x in [-3.25,0.0,3.25]:
-		_box(Vector3(x,1.88,26.19),Vector3(2.85,1.22,0.07),INK)
-		_box(Vector3(x,1.89,26.235),Vector3(2.67,1.05,0.025),Yard.GLASS)
-	for x in [-5.13,5.13]:
-		_box(Vector3(x,0.36,22),Vector3(0.05,6.12,8.32),Yard.CAST)
 	_landscape_cylinder(fountain + Vector3.UP * 0.28, 2.35, 0.56, Yard.CAST, 24, true)
 	_landscape_cylinder(fountain + Vector3.UP * 0.57, 2.16, 0.03, Color("465b59"), 32)
 	for r in [0.81,1.07,1.49]:
@@ -731,89 +706,6 @@ func _build_objective_sites() -> void:
 
 func _roof_site(surface: String, at: Vector3, facing: Basis, approach: Vector3, scale_factor := 1.0) -> void:
 	roof_door_sites.append({"surface": surface, "pose": Transform3D(facing, at), "approach": approach, "scale": scale_factor})
-
-
-func _build_break_room() -> void:
-	_box(Vector3(0, -0.12, 22), Vector3(10.2, 0.24, 8), TILE_FLOOR, true)
-	_box(Vector3(0, 3.58, 22), Vector3(10.2, 0.24, 8), CEILING, true)
-	for x: float in [-5.0, 5.0]:
-		_wall(Vector3(x, 0, 18), Vector3(x, 0, 26), 3.6)
-	_wall(Vector3(-5, 0, 26), Vector3(5, 0, 26), 3.6)
-	_label("BREAK ROOM  /  SAFE ZONE", Vector3(0, 2.4, 25.85), 38, CREAM, PI)
-	_label("MAIN FLOOR", Vector3(0, 3.1, 18.18), 38, ORANGE)
-	_box(Vector3(0, 0.48, 25.35), Vector3(1.35, 0.96, 0.75), BAY_WOOD, true)
-	_pickup("sandwich", Vector3(0, 0.97, 25.28))
-	break_door = StaticBody3D.new()
-	break_door.collision_mask = 0
-	break_door.position = Vector3(0, 1.8, 18)
-	add_child(break_door)
-	var shape := BoxShape3D.new()
-	shape.size = Vector3(10, 3.6, 0.18)
-	var collision := CollisionShape3D.new()
-	collision.shape = shape
-	break_door.add_child(collision)
-	var panel := MeshInstance3D.new()
-	var mesh := BoxMesh.new()
-	mesh.size = shape.size
-	var material := StandardMaterial3D.new()
-	material.albedo_color = PETROL
-	mesh.material = material
-	panel.mesh = mesh
-	break_door.add_child(panel)
-
-
-func _build_lockers() -> void:
-	for index in LOCKER_COUNT:
-		var side := -1.0 if index < 4 else 1.0
-		var z: float = LOCKER_Z[index % 4]
-		# Steel cabinet flush with the side wall; its door faces into the room.
-		var face := side * 4.36
-		_fixture("locker", Vector3(side * 4.62, 0, z))
-		_box(Vector3(face, 1.0, z), Vector3(0.03, 1.9, 1.1), LOCKER_STEEL.lightened(0.12))
-		for vent in 4:
-			_box(Vector3(face - side * 0.012, 1.62 + vent * 0.07, z), Vector3(0.02, 0.025, 0.6), INK)
-		_box(Vector3(face - side * 0.02, 1.0, z + 0.42), Vector3(0.04, 0.22, 0.05), STEEL_HANDLE)
-		var label := Label3D.new()
-		label.text = "VACANT"
-		label.position = Vector3(face - side * 0.03, 1.32, z)
-		label.rotation.y = -side * PI / 2.0
-		label.font_size = 26
-		label.pixel_size = 0.008
-		label.modulate = CREAM
-		label.outline_size = 6
-		label.outline_modulate = INK
-		label.width = 130.0
-		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		_fixture_art.add_child(label)
-		locker_labels.append(label)
-		_fixture_art = null
-
-
-## Where an employee stands to use the locker in this slot.
-func locker_point(index: int) -> Vector3:
-	var side := -1.0 if index < 4 else 1.0
-	if index >= 0 and index < locker_labels.size():
-		return locker_labels[index].to_global(Vector3(0, -1.32, 0.61))
-	return to_global(Vector3(side * 3.75, 0.0, LOCKER_Z[posmod(index, LOCKER_COUNT) % 4]))
-
-
-func set_locker_name(index: int, text: String) -> void:
-	if index >= 0 and index < locker_labels.size() and locker_labels[index].text != text:
-		locker_labels[index].text = text
-
-
-func set_break_room_open(open: bool) -> void:
-	break_door.visible = not open
-	break_door.collision_layer = 0 if open else 1
-
-
-func in_break_room(at: Vector3) -> bool:
-	var p := to_local(at)
-	return absf(p.x) <= 5.1 and p.z >= 18 and p.z <= 26.1 and p.y < 3.6
-
-
-func break_room_slot(index: int) -> Vector3:
-	return to_global(Vector3(-3.6 + (index % 4) * 2.4, 0.1, 20.0 + floorf(index / 4.0) * 3.5))
 
 
 func _chart(at: Vector3, title: String, variant: int) -> void:
@@ -1034,6 +926,7 @@ func _build_department_floor(y: float, level: int) -> void:
 		_pickup("monitor", Vector3(0, y, 11.6), PI, base)
 		_pickup("keyboard", Vector3(0, y, 12.15), 0, base)
 		_pickup("phone", Vector3(1.1, y, 11.8), 0, base)
+		_pickup("sandwich", Vector3(-1.1, y, 11.8), 0, base)
 		_pickup("chair", Vector3(0, y, 13))
 	else:
 		var lounge_table: int = _pickup("table", Vector3(0, y, 13))
@@ -1221,8 +1114,6 @@ func _build_navigation() -> void:
 	_grid.clear()
 	_stairs.clear()
 	_excluded.clear()
-	# Routes describe the live arena, when the staging door is open.
-	_excluded.append(break_door.get_rid())
 	# Main may already have spawned actors/loose props. Only fixed arena geometry
 	# belongs in this graph, even if external bodies also use collision layer 1.
 	for node: Node in get_tree().root.find_children("*", "CollisionObject3D", true, false):
@@ -1230,8 +1121,7 @@ func _build_navigation() -> void:
 			_excluded.append((node as CollisionObject3D).get_rid())
 	for floor_index in range(2):
 		for x in range(-24, 25):
-			var end_z := 26 if floor_index == 0 and absi(x) <= 4 else 18
-			for z in range(-17, end_z):
+			for z in range(-17, 18):
 				if absf(absf(float(x)) - 11.0) < 1.8 and z >= 8 and z <= 16:
 					continue
 				var p: Vector3 = to_global(Vector3(x, float(floor_index) * SECOND_FLOOR_Y, z))
@@ -1302,7 +1192,7 @@ func _build_grounds_navigation() -> void:
 			var neighbor := exterior.get(cell + offset, -1) as int
 			if neighbor >= 0 and _clear(_graph.get_point_position(id), _graph.get_point_position(neighbor)):
 				_graph.connect_points(id, neighbor)
-	# Omit isolated spots under the stairwell or between the building and its annex.
+	# Omit isolated spots under exterior structures.
 	for id: int in exterior.values():
 		if _graph.get_id_path(previous, id).is_empty():
 			_graph.remove_point(id)
@@ -1409,8 +1299,6 @@ func get_route(from: Vector3, to: Vector3) -> PackedVector3Array:
 
 
 func room_name(at: Vector3) -> String:
-	if in_break_room(at):
-		return "BREAK ROOM"
 	var p: Vector3 = to_local(at)
 	if p.z < -20.7 and p.z > -24.35 and p.x > -23 and p.x < 19.4:
 		return "Roof stairwell"

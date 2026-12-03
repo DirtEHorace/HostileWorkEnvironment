@@ -52,7 +52,7 @@ func run() -> void:
 	await take("sandwich", Vector3.FORWARD)
 	employee.health = 20.0
 	game.perform_action(1, "killstreak")
-	check(is_equal_approx(employee.health, 95.0) and employee.weapon_kind.is_empty(), "F eats the sandwich for 75 HP in the break room")
+	check(is_equal_approx(employee.health, 95.0) and employee.weapon_kind.is_empty(), "F eats the sandwich for 75 HP at reception")
 	await take("apple", Vector3.BACK)
 	employee.health = 90.0
 	game.perform_action(1, "killstreak")

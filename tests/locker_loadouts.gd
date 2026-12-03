@@ -1,5 +1,5 @@
 extends SceneTree
-## Break-room lockers and alt abilities: the safe zone, locker choices, Hot Seat,
+## Workstation purchases and alt abilities: loadout choices, Hot Seat,
 ## Riot Shield, and the monitor's default throw versus its Mini Computers alt.
 
 const Catalog = preload("res://remake/weapon_catalog.gd")
@@ -90,14 +90,6 @@ func _run() -> void:
 	for id: int in game.actors:
 		game.loadouts[id] = PackedStringArray()
 
-	# Lockers: one per employee, inside the break room, all distinct.
-	var slots := {}
-	for id: int in game.actors:
-		slots[game.locker_index(id)] = true
-	check(slots.size() == game.actors.size() and not slots.has(-1), "every employee gets a distinct locker")
-	check(game.locker_index(1) == 0, "the first human gets the first locker")
-	for index in game.arena.LOCKER_COUNT:
-		check(game.arena.in_break_room(game.arena.locker_point(index)), "locker %d stands inside the break room" % index)
 	check(Array(LoadoutRules.locker_kinds()) == ["chair", "monitor", "desk", "table"], "locker lists only items that have an alt to pick")
 
 	game._begin_round()
@@ -116,29 +108,14 @@ func _run() -> void:
 	game.ui._composer.text = "unfinished draft"
 	game._process(game.remaining)
 	check(not game.ui.desktop.visible and game.ui._composer.text.is_empty(), "round releases focus and clears unfinished chat")
-	var locker_spot: Vector3 = game.arena.locker_point(game.locker_index(1))
-	actor.reset_at(locker_spot + Vector3.UP * 0.05)
-	await wait_real(0.3)
 	game.perform_action(1, "purchase", {"kind": "desk", "buy": true, "round": game.round_number})
-	check(not game.uses_alt(1, "desk"), "returning to lockers cannot bypass the setup deadline")
+	check(not game.uses_alt(1, "desk"), "late purchases cannot bypass the setup deadline")
 	var state: Dictionary = game._snapshot()
 	var mine: Dictionary = {}
 	for person: Dictionary in state.actors:
 		if person.id == 1:
 			mine = person
-	check(mine.has("alts") and PackedStringArray(mine.alts) == PackedStringArray(["monitor"]), "snapshot replicates locker choices")
-
-	# Safe zone: nothing inside the break room can be hurt, and no attacks start there.
-	victim.reset_at(locker_spot + Vector3(0, 0.05, 1.2))
-	await wait_real(0.3)
-	victim.protected_until = 0.0
-	var safe_health: float = victim.health
-	game._damage(victim, 1, 25.0, Vector3.ZERO, "shove")
-	check(victim.health == safe_health, "employees in the break room take no damage")
-	await arm(actor, "chair")
-	game.perform_action(1, "charge", {"yaw": actor.aim_yaw, "pitch": 0.0})
-	check(not game.charge_starts.has(1), "attacks cannot start inside the break room")
-	game._release_hold(1)
+	check(mine.has("alts") and PackedStringArray(mine.alts) == PackedStringArray(["monitor"]), "snapshot replicates loadout choices")
 
 	# Default monitor throws a projectile; the alt deploys a CRT bot.
 	actor.reset_at(Vector3(0, 50.05, 0))
@@ -268,27 +245,11 @@ func _run() -> void:
 	await arm(victim, "table")
 	game.perform_action(-1, "place_shield", {})
 	check(game.held_bodies.has(-1), "a default table cannot be placed as a shield")
-	# Going back into the break room clears your placed shields and CRT bots outside it.
+	# Respawning clears your placed shields and CRT bots.
 	game._release_hold(-1)
 	game.loadouts[-1] = PackedStringArray(["table"])
-	# Use clear floor away from the previous table and broken shield pieces.
-	victim.reset_at(Vector3(-12, 50.05, 12))
-	await wait_real(0.3)
-	await arm(victim, "table")
-	var trap = game.pickups[game.held_bodies[-1]]
-	game.perform_action(-1, "place_shield", {})
-	game._spawn_minion(game.minion_serial + 1, -1, Transform3D(Basis.IDENTITY, Vector3(-10, 50.05, 6)), Vector3.ZERO)
-	game._spawn_minion(game.minion_serial + 1, 1, Transform3D(Basis.IDENTITY, Vector3(-12, 50.05, 6)), Vector3.ZERO)
-	await wait_real(0.3)
-	check(trap.planted and trap.available and game.minions.size() == 2, "your placed shield and CRT bot stay while you are out")
-	victim.reset_at(locker_spot + Vector3(0, 0.05, 1.2))
-	await wait_real(0.3)
-	check(not is_instance_valid(trap) or trap.is_queued_for_deletion() or not trap.available, "entering the break room removes your placed shield")
-	check(game.minions.size() == 1 and game.minions.values()[0].owner_id == 1, "entering the break room removes your CRT bots but not anyone else's")
-	game._clear_minions()
 	victim.reset_at(Vector3(-12, 50.05, 18))
 	await wait_real(0.3)
-	# Respawning clears your placed shields and CRT bots too.
 	await arm(victim, "table")
 	var respawn_trap = game.pickups[game.held_bodies[-1]]
 	game.perform_action(-1, "place_shield", {})

@@ -10,7 +10,7 @@ var release := ""
 
 
 func physics_checks(authoritative: bool) -> void:
-	check(game.PROTOCOL == 23, "Protocol 23: replicated desk props and food")
+	check(game.PROTOCOL == 24, "Protocol 24: updated arena layout")
 	var state: Dictionary = game._snapshot()
 	check(state.frame is int and state.supplies.size() == game.arena.pickup_spawns.size() and state.planes.is_empty(), "frame, supplies, and empty plane state")
 	for data: Dictionary in state.actors:
@@ -279,24 +279,25 @@ func check_match_rules() -> void:
 	var target = game.actors[2]
 	game._damage(target, 3, 10, Vector3.ZERO, "chair")
 	check(target.health == 100, "countdown blocks damage")
-	check(game.arena.break_door.visible and game.arena.break_door.collision_layer == 1, "setup door blocks exit")
 	check(game.SETUP_SECONDS == 30.0, "30-second desk time")
 	game._process(game.remaining - 0.1)
-	check(game.phase == "setup" and game.arena.break_door.visible, "door stays closed until the countdown ends")
+	check(game.phase == "setup", "setup continues until the countdown ends")
 	game._process(game.remaining)
 	check(game.phase == "running" and game.remaining == game.match_duration, "regulation starts at full duration after setup")
-	check(not game.arena.break_door.visible and game.arena.break_door.collision_layer == 0, "round opens exit")
 	check(not target.at_workstation and not target._rig.bodies[0].freeze, "desk releases the physical rig at regulation")
-	target.reset_at(game.arena.break_room_slot(0))
+	var yard := Vector3(0, game.arena.GROUNDS_Y, 22)
+	check(game.arena.room_name(yard) == "Grounds", "former annex is open grounds")
+	target.reset_at(yard)
+	target.protected_until = 0.0
 	game._damage(target, 3, 10, Vector3.ZERO, "chair")
-	check(target.health == 100, "the break room stays a safe zone after the door opens")
+	check(target.health == 90, "unprotected employees take damage on the grounds")
 	game._add_human(8, "Late")
-	check(not game.arena.in_break_room(game.actors[8].position), "late human joins on floor")
+	check(game.arena.room_name(game.actors[8].position).begins_with("L"), "late human joins on floor")
 	for id in range(8, 1, -1):
 		game._peer_left(id)
 		var count := id - 2
 		check(game.brains.size() == (maxi(0, 5 - count) if count else 0), "balance on each departure")
-	check(game.actors.is_empty() and game.phase == "idle" and game.arena.break_door.visible and game.remaining == 0, "abandoned running round closes immediately")
+	check(game.actors.is_empty() and game.phase == "idle" and game.remaining == 0, "abandoned running round closes immediately")
 
 
 func bad_version() -> void:
@@ -331,7 +332,7 @@ func client() -> void:
 	check(game.phase == "running" and game.remaining > 0 and game.remaining <= 90 and game.standings()[0].score == 7, "clients share active clock and existing leader's score")
 	if "--late" in OS.get_cmdline_user_args():
 		check(not game.arena.yard_trees[0].visible and game.arena.yard_trees[0].collision_layer == 0, "late client receives felled tree state")
-		check(not game.arena.in_break_room(game.actors[id].position), "late client starts on the arena floor")
+		check(game.arena.room_name(game.actors[id].position).begins_with("L"), "late client starts on the arena floor")
 		check(game.roof.door_index >= 0 and game.roof._door.visible, "late client sees the already revealed door")
 		check(not game.arena.exterior_panels[0].visible and game.arena.exterior_panels[0].collision_layer == 0,
 			"late client receives the existing breach")

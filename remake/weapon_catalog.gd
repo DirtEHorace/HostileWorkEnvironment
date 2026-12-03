@@ -850,7 +850,7 @@ static func _build_recipe(kind: String) -> Dictionary:
 		"cabinet", "fridge", "server_rack":
 			var fridge := kind == "fridge"
 			var server := kind == "server_rack"
-			title = "Breakroom Cold Storage" if fridge else ("Uptime Liability" if server else "Records Cabinet")
+			title = "Office Cold Storage" if fridge else ("Uptime Liability" if server else "Records Cabinet")
 			paint = Color("bebbaa") if fridge else (DARK if server else Color("838578"))
 			material = "metal"
 			var width := 0.72 if fridge else 0.80
