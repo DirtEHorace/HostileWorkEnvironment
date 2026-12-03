@@ -106,10 +106,15 @@ var _action_duration: float = 0.38
 var _charge_elapsed: float = 0.0
 var _charge_pose: float = 0.0
 var _impact: float = 0.0
+var _launcher_kick := 0.0
 var _jump_held: bool = false
 var _settings_clock: float = 0.0
 var _base_fov: float = 78.0
 var _reduced_motion: bool = false
+
+
+func kick_launcher_view() -> void:
+	_launcher_kick = deg_to_rad(3.5)
 
 
 func _ready() -> void:
@@ -720,7 +725,8 @@ func _process(delta: float) -> void:
 			held.drive_clear_hold(pose, anchor)
 		held.pose_clear_art(Basis.from_euler(Vector3(aim_pitch, aim_yaw, 0.0), EULER_ORDER_YXZ) * offset)
 	# Feedback never modifies authoritative aim, and settles to the exact aim pose.
-	camera.rotation = Vector3(aim_pitch, aim_yaw, sin(_impact * 15.0) * _impact * 0.025 * motion)
+	camera.rotation = Vector3(aim_pitch + _launcher_kick * motion, aim_yaw, sin(_impact * 15.0) * _impact * 0.025 * motion)
+	_launcher_kick = move_toward(_launcher_kick, 0.0, delta * 0.45)
 	camera.fov = lerpf(camera.fov, clampf(_base_fov + maxf(speed - WALK_SPEED, 0.0) * 1.1 * motion, 60.0, 120.0), 1.0 - exp(-delta * 8.0))
 	_view.position = Vector3(wave * 0.012, absf(cos(_phase)) * stride * 0.012, _impact * 0.045) * motion
 	_view.rotation = Vector3(0.0, 0.0, wave * 0.015 * motion)

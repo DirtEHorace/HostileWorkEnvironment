@@ -42,7 +42,7 @@ func run() -> void:
 	var shot: RumbleProjectile = game.projectiles.get(game.projectile_serial)
 	check(shot != null and shot.is_office_rocket(), "tap fires a live memo")
 	if shot:
-		check(shot.armed and shot.charged < 0.8 and is_equal_approx(shot.velocity.length(), 12), "no charge required for powered flight")
+		check(shot.armed and shot.charged < 0.8 and is_equal_approx(shot.velocity.length(), 48), "tap launches a full-speed rocket")
 		check(prop.remaining_parts == PackedStringArray(["tube"]), "only spent tube remains")
 		var at := shot.position + Vector3.FORWARD * 8
 		var wall := StaticBody3D.new()
@@ -91,6 +91,36 @@ func run() -> void:
 		victim.reset_at(Vector3.ZERO)
 		check(not victim._rig.scattered and victim._rig.find_children("*", "ConeTwistJoint3D", false, false).size() == 10, "respawn reconnects every limb")
 	var old_id := prop.pickup_id
+	# Exercise actual physics contacts at launch speed, beyond the drift onset.
+	var origin := Vector3(0, 90, 0)
+	var panel := StaticBody3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(6, 6, 0.05)
+	var collider := CollisionShape3D.new()
+	collider.shape = box
+	panel.add_child(collider)
+	game.add_child(panel)
+	panel.position = origin + Vector3.FORWARD * 38
+	game.projectile_serial += 1
+	var fast: RumbleProjectile = game._spawn_shot(game.projectile_serial, 0, "rpg", "memo", 0,
+		Transform3D(Basis.IDENTITY, origin), Vector3.FORWARD * 48)
+	fast.enable_handheld_drift()
+	var hit: Array = []
+	fast.contacted.connect(func(_p, body, _at, _normal): hit.append(body))
+	var bent := false
+	for i in 90:
+		await physics_frame
+		if not is_instance_valid(fast) or not fast.armed:
+			break
+		fast.simulate(1.0 / Engine.physics_ticks_per_second)
+		var distance := origin.distance_to(fast.position)
+		var angle := rad_to_deg(Vector3.FORWARD.angle_to(fast.velocity))
+		if distance < 10:
+			check(angle < 0.01, "close-range flight follows the crosshair")
+		if distance > 31 and distance < 36:
+			bent = angle > 2 and angle < 3.1
+	check(bent, "handheld flight develops a slight long-range veer")
+	check(hit == [panel], "fast rocket detonates on first thin panel")
 	game._begin_round()
 	check(not game.pickups.has(old_id) and game.pickups.values().filter(func(p): return p.kind == "rpg").size() == 1, "new round replaces spent launcher")
 	game.queue_free()

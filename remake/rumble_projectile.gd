@@ -57,6 +57,8 @@ var _throw_origin: Vector3
 var _slow_time: float = 0.0
 var _expired: bool = false
 var _previous_velocity: Vector3 = Vector3.ZERO
+var _memo_heading := Vector3.ZERO
+var _memo_drift := Vector3.ZERO
 var _snapshot: Dictionary = {}
 
 
@@ -104,6 +106,11 @@ func _ready() -> void:
 
 func is_office_rocket() -> bool:
 	return kind == "rpg" and component_id == "memo"
+
+
+func enable_handheld_drift() -> void:
+	_memo_heading = linear_velocity.normalized()
+	_memo_drift = global_basis.x.rotated(_memo_heading, randf() * TAU)
 
 
 func _start_memo_trail() -> void:
@@ -182,6 +189,9 @@ func simulate(delta: float) -> void:
 		return
 	life = maxf(0.0, life - delta)
 	_throw_age += delta
+	if armed and not _memo_heading.is_zero_approx():
+		var bend := tan(deg_to_rad(3.0)) * smoothstep(10.0, 36.0, global_position.distance_to(_throw_origin))
+		linear_velocity = (_memo_heading + _memo_drift * bend).normalized() * linear_velocity.length()
 	if _throw_age >= 0.3 and global_position.distance_to(_throw_origin) > radius + 0.5:
 		for rid in _owner_rids:
 			PhysicsServer3D.body_remove_collision_exception(get_rid(), rid)

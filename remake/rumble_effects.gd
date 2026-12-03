@@ -145,11 +145,11 @@ func memo_blast(at: Vector3) -> void:
 	var paint := StandardMaterial3D.new()
 	paint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	paint.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	paint.albedo_color = Color("ffbb49c0")
+	paint.albedo_color = Color("fff0b8ed")
 	cloud.material_override = paint
 	add_child(cloud)
 	cloud.global_position = at
 	var tween := cloud.create_tween().set_parallel(true)
-	tween.tween_property(cloud, "scale", Vector3(5.5, 4, 5.5), 0.3).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	tween.tween_property(paint, "albedo_color", Color("9a7a6500"), 0.4)
+	tween.tween_property(cloud, "scale", Vector3(5.5, 4, 5.5), 0.12).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tween.tween_property(paint, "albedo_color", Color("9a7a6500"), 0.18)
 	tween.chain().tween_callback(cloud.queue_free)

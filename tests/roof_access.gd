@@ -204,7 +204,7 @@ func _run() -> void:
 	opponent.set_pose(impact + Vector3(1.1, -1.1, 0), 0, 0)
 	game.perform_action(1, "roof_fire", {"yaw": 0.0, "pitch": 0.0})
 	var rocket: RumbleProjectile = game.projectiles.get(game.projectile_serial)
-	check(rocket != null and rocket.is_office_rocket() and is_equal_approx(rocket.velocity.length(),12), "Gunship launches the same powered RPG body")
+	check(rocket != null and rocket.is_office_rocket() and is_equal_approx(rocket.velocity.length(),48), "Gunship launches the same powered RPG body")
 	var first_ready := game.roof.missile_ready
 	game.perform_action(1, "roof_fire")
 	check(game.roof.missile_ready == first_ready, "Reload prevents firing again immediately")

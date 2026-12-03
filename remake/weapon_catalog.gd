@@ -1074,7 +1074,7 @@ static func _finish(title: String, color: Color, material: String, parts: Array)
 			"material": part.material, "throw_scale": 1.0,
 			"heavy": mass >= 5.0 or extent >= 0.85, "special": part.special, "mass": mass}
 		if part.id == "memo":
-			data.speed = 12.0
+			data.speed = 48.0
 		elif title == "Helicopter Key":
 			data.damage = 50.0
 		elif title == "Cuck Chair":

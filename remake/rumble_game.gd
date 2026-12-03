@@ -1352,6 +1352,8 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 				projectile_serial += 1
 				var shot := _spawn_shot(projectile_serial, id, actor.weapon_kind, component_id, charge, release, inherited + direction * float(spec.speed) * lerpf(1.0, 1.45, charge))
 				shot.arm(id, actor.collision_rids() + _pickup_rids(prop))
+				if component_id == "memo":
+					shot.enable_handheld_drift()
 				if actor.weapon_kind == "chair" and uses_alt(id, "chair"):
 					shot.damage *= LoadoutRules.HOT_SEAT_DAMAGE_SCALE
 					shot.set_meta("hot_seat", true)
@@ -2697,6 +2699,8 @@ func combat_event(kind: String, who: int, victim: int, at: Vector3, weapon: Stri
 			if not actor or not actor.is_local:
 				audio.play_part(at, Catalog.component(weapon, component_id), false, false)
 		"fire":
+			if actor and actor.is_local and component_id == "memo" and who != roof.pilot:
+				actor.kick_launcher_view()
 			if not predicted:
 				audio.play_part(at, Catalog.component(weapon, component_id), true, actor != null and actor.is_local)
 		"pickup": audio.play_pickup(at, material, who == multiplayer.get_unique_id())
