@@ -102,7 +102,7 @@ func gameplay() -> void:
 	var quick = game.projectiles.values()[0]
 	check(quick.component_id == "left_arm" and quick.charged < 0.1 and actor.remaining_parts == game.Catalog.component_ids("chair").slice(1), "payload cannot forge charge; quick consumes exact first component")
 	game.perform_action(1, "charge")
-	check(not game.charge_starts.has(1), "recovery rejects immediate charge")
+	check(game.charge_starts.get(1) == game.attack_ready[1], "early press starts charging when recovery ends")
 	await wait_real(0.6)
 	game.perform_action(1, "charge")
 	await wait_real(1.0)
