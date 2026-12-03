@@ -32,8 +32,8 @@ Empty-handed employees can hold Interact while aiming at another employee within
 | Rule | Implemented Value |
 | --- | --- |
 | Mode | Timed free-for-all, up to eight humans/bots combined |
-| Setup | 30 seconds in the locked break room before regulation; the door then opens |
-| Regulation | 240 seconds starting when the break-room door opens |
+| Setup | 30 seconds seated at assigned cubicle computers |
+| Regulation | 240 seconds starting when employees stand up beside their chairs |
 | Score | 1 point per KO; deaths tracked separately |
 | Overtime | Up to 30 seconds when the top score is tied and positive |
 | Overtime finish | After a KO produces an outright lead, or time expires |
@@ -78,9 +78,11 @@ Physical heavy is independent of charge: a piece is heavy at mass >= 5 kg or aut
 
 Unlike the RPG, the extinguisher tank needs charge >= 0.8 (0.4 seconds held) for powered flight and a one-time impact burst. Thrust applies below 24 m/s. The burst affects other actors within 3.5 metres with line-of-sight checks and damage falling from 28 toward zero at the edge; it excludes that contact's direct victim. Ordinary thrown components arc under gravity without a burst. Direct hits deduplicate by actor ID across all limbs for each arming. Ordinary physical collisions do not imply health damage: armed projectile contacts/bursts and explicit shoves drive authoritative combat damage.
 
-### Lockers And Alt Abilities
+### Workstations And Alt Abilities
 
-The break room is a safe zone at all times: employees inside take no damage, cannot start throws, shoves, or grapples, and are ignored by NPC targeting and CRT bots. Its side walls hold eight lockers (`office_arena.gd`), one per employee slot, labelled with that employee's name (humans first by join order, then NPCs). Standing at your own locker, `E` opens a menu listing only the items that have an alt to pick (chair, monitor, desk, table); everything else always throws. Each item is set to **Throw** (the default) or its alt ability, whenever you are in the break room: during setup or by walking back in mid-round. Choices are server-validated (`loadout` action, break room only), last for the session, and replicate as each actor's `alts` (protocol 13). NPC employees roll Hot Seat and Mini Computers at random when they spawn. `remake/loadouts.gd` defines the alts; `tests/locker_loadouts.gd` covers them.
+During setup, **Office Supply** sells one-round upgrades for chairs, monitors, desks and tables. Everyone starts with two company credits; each upgrade costs one and can be refunded until regulation. Unpurchased items use their default throw. **Slacquer** is a shared `#general` channel: employees at their computers can read and send timestamped messages, including arrivals partway through setup. Messages reset each round. Protocol 20 requires matching client and server builds.
+
+The break room remains a safe zone: employees inside take no damage, cannot start throws, shoves, or grapples, and are ignored by NPC targeting and CRT bots.
 
 | Item | Alt | Effect |
 | --- | --- | --- |
@@ -124,7 +126,7 @@ Both restroom areas have throwable toilets, sinks, dispensers, bins, mirrors, st
 
 `office_arena.gd` builds a clearance-tested AStar3D navigation graph around authored furnishing envelopes. Bots select enemies, route between floors, seek objects when empty, aim with error using the next component's speed, throw quick/charged pieces, shove, and recover from stuck navigation. Each bot randomizes its skill between 0.55 and 0.85.
 
-The dedicated server waits for the first registered human before starting the break-room countdown. The match clock stays at 4:00 until the door opens. Further joins and departures preserve the countdown or match while anyone remains. The last human leaving ends the round, clears its state, and returns the server to idle until someone joins again. Bots fill an occupied roster to five and yield slots as humans join. Players stage empty-handed and can set their lockers; once the door opens the eight break-room objects can be grabbed (combat stays outside the safe zone), and new arrivals and respawns go to the main floor. After the recap, all connected players stage together for the next round.
+The dedicated server starts the desk countdown with the first registered human. Further joins and departures preserve the countdown or match while anyone remains. The last human leaving ends the round and returns the server to idle. Bots fill an occupied roster to five and yield slots as humans join. Players stage empty-handed. During regulation, new arrivals and respawns go to the main floor. After the recap all connected players return to their workstations.
 
 ### Roof Access
 

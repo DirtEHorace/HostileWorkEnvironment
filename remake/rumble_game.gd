@@ -13,7 +13,9 @@ const Effects = preload("res://remake/rumble_effects.gd")
 const RoofAccess = preload("res://remake/roof_access.gd")
 const Minion = preload("res://remake/rumble_minion.gd")
 const LoadoutRules = preload("res://remake/loadouts.gd")
-const PROTOCOL := 19
+const PROTOCOL := 20
+const CHAT_LIMIT := 40
+const MESSAGE_LENGTH := 240
 const POWER_TOOLS := ["chainsaw", "leaf_blower"]
 const GUST_RANGE := 9.0
 const Segway = preload("res://remake/segway.gd")
@@ -54,8 +56,11 @@ var pickups: Dictionary = {}
 var projectiles: Dictionary = {}
 var planes: Dictionary = {}
 var minions: Dictionary = {}
-## Actor ID -> PackedStringArray of kinds switched to their alt at the locker.
+## Actor ID -> upgrades purchased for this round.
 var loadouts: Dictionary = {}
+var desk_slots: Dictionary = {}
+var chat_history: Array = []
+var chat_ready: Dictionary = {}
 var minion_serial := 0
 var brains: Dictionary = {}
 var commands: Dictionary = {}
@@ -78,6 +83,15 @@ var phase := "lobby":
 	set(value):
 		if phase == value:
 			return
+		if phase == "setup":
+			for id: int in desk_slots:
+				actors[id].leave_workstation(arena.workstation_chairs[desk_slots[id]])
+			desk_slots.clear()
+			commands.clear()
+			if ui:
+				ui.close_desktop()
+				if value == "running" and not menu.is_open and DisplayServer.get_name() != "headless":
+					Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		phase = value
 		if music and not dedicated and DisplayServer.get_name() != "headless":
 			if value in ["setup", "running", "overtime"]:
@@ -195,8 +209,10 @@ func _ready() -> void:
 		ui.join_requested.connect(join_game)
 		ui.leave_requested.connect(leave_session)
 		ui.settings_requested.connect(menu.open_menu.bind(true))
-		ui.locker_changed.connect(_locker_changed)
-		ui.locker_closed.connect(_locker_closed)
+		ui.purchase_requested.connect(func(kind: String, buy: bool) -> void:
+			_send_action("purchase", {"kind": kind, "buy": buy, "round": round_number}))
+		ui.chat_requested.connect(func(text: String) -> void:
+			_send_action("chat", {"text": text, "round": round_number}))
 		ui.show_lobby()
 	multiplayer.peer_connected.connect(_peer_connected)
 	multiplayer.peer_disconnected.connect(_peer_left)
@@ -291,6 +307,9 @@ func leave_session(message: String = "") -> void:
 		peer.close()
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
 	phase = "lobby"
+	loadouts.clear()
+	chat_history.clear()
+	chat_ready.clear()
 	connecting = false
 	local_charge = -1.0
 	input_clock = 0.0
@@ -375,7 +394,9 @@ func register_employee(version: int, nickname: String) -> void:
 		(multiplayer.multiplayer_peer as ENetMultiplayerPeer).disconnect_peer(id)
 		return
 	_add_human(id, nickname.strip_edges().left(20))
-	initial_state.rpc_id(id, _snapshot())
+	var baseline := _snapshot()
+	baseline["chat"] = chat_history if phase == "setup" else []
+	initial_state.rpc_id(id, baseline)
 	_broadcast("announce", ["%s clocked in" % actors[id].nickname, "info"])
 
 
@@ -422,6 +443,8 @@ func _balance_roster() -> void:
 
 
 func _remove_actor(id: int) -> void:
+	desk_slots.erase(id)
+	chat_ready.erase(id)
 	for prop: RumblePickup in pickups.values():
 		if prop.wind_owner == id:
 			prop.clear_wind()
@@ -460,7 +483,10 @@ func _spawn_actor(id: int, nickname: String, bot: bool) -> RumbleActor:
 	actor.name = "Employee_%s" % str(id).replace("-", "Bot")
 	add_child(actor)
 	actors[id] = actor
-	actor.reset_at(_safe_spawn(id))
+	if phase == "setup" and multiplayer.is_server():
+		_assign_desk(actor)
+	elif phase != "setup":
+		actor.reset_at(_safe_spawn(id))
 	if phase in ["running", "overtime"]:
 		actor.protected_until = _now() + 2.0
 	if multiplayer.is_server() and phase in ["running", "overtime"]:
@@ -475,21 +501,15 @@ func _spawn_actor(id: int, nickname: String, bot: bool) -> RumbleActor:
 	return actor
 
 
+func _assign_desk(actor: RumbleActor) -> void:
+	for slot in arena.workstation_chairs.size():
+		if slot not in desk_slots.values():
+			desk_slots[actor.actor_id] = slot
+			actor.sit_at_workstation(arena.workstation_chairs[slot])
+			return
+
+
 func _safe_spawn(id: int) -> Vector3:
-	if phase == "setup":
-		# Choose the most distant staging slot, including for mid-setup arrivals.
-		var slot := Vector3.ZERO
-		var clearance := -1.0
-		for index in 8:
-			var point := arena.break_room_slot(index)
-			var nearest := INF
-			for other: RumbleActor in actors.values():
-				if other.actor_id != id:
-					nearest = minf(nearest, point.distance_squared_to(other.position))
-			if nearest > clearance:
-				clearance = nearest
-				slot = point
-		return slot
 	var best := arena.spawn_points[posmod(id, arena.spawn_points.size())]
 	var best_score := -INF
 	for index in arena.spawn_points.size():
@@ -553,6 +573,10 @@ func _reset_round_world() -> void:
 func _begin_round() -> void:
 	round_number += 1
 	phase = "setup"
+	desk_slots.clear()
+	chat_history.clear()
+	chat_ready.clear()
+	loadouts.clear()
 	remaining = SETUP_SECONDS
 	_reset_round_world()
 	var location: Vector3 = arena.spawn_points.pick_random()
@@ -565,7 +589,9 @@ func _begin_round() -> void:
 		actor.set_rifle_active(false)
 		actor.score = 0
 		actor.deaths = 0
-		actor.reset_at(_safe_spawn(actor.actor_id))
+		_assign_desk(actor)
+		if actor.is_bot:
+			loadouts[actor.actor_id] = LoadoutRules.random_npc()
 		actor.set_weapon("")
 		actor.set_meta("charging", false)
 		if actor.is_local:
@@ -582,12 +608,12 @@ func _menu_changed(open: bool) -> void:
 		sprint_latched = false
 		local_charge = -1.0
 		_send_action("cancel")
-	elif phase == "results":
+	elif phase in ["setup", "results"]:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
 func _input_active() -> bool:
-	return not dedicated and phase in ["setup", "running", "overtime"] and not menu.is_open and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+	return not dedicated and phase in ["running", "overtime"] and not menu.is_open and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -604,8 +630,6 @@ func _unhandled_input(event: InputEvent) -> void:
 		local_charge = -1.0
 		if actor and (actor.riding or segway.can_board(actor)):
 			_send_action("segway")
-		elif actor and not is_instance_valid(hovered) and _locker_reachable(actor):
-			_open_locker()
 		elif actor and not roof.interaction(actor).is_empty():
 			_send_action("roof_interact")
 		elif actor and _grapple_candidate(actor):
@@ -694,7 +718,7 @@ func action_request(action: String, payload: Dictionary) -> void:
 
 @rpc("any_peer", "call_remote", "unreliable_ordered", 2)
 func input_command(command: Dictionary) -> void:
-	if not multiplayer.is_server():
+	if not multiplayer.is_server() or phase == "setup":
 		return
 	var id := multiplayer.get_remote_sender_id()
 	if not actors.has(id):
@@ -743,6 +767,8 @@ func _physics_process(delta: float) -> void:
 		var pilot_command: Dictionary = {}
 		for id: int in actors:
 			var actor: RumbleActor = actors[id]
+			if phase == "setup":
+				continue
 			if buffered_taps.has(id) and _now() >= float(attack_ready.get(id, 0.0)):
 				buffered_taps[id] -= 1
 				if buffered_taps[id] == 0:
@@ -829,6 +855,8 @@ func _physics_process(delta: float) -> void:
 			if not multiplayer.get_peers().is_empty():
 				_send_snapshot()
 	else:
+		if phase == "setup":
+			return
 		input_tick += 1
 		input["input_tick"] = input_tick
 		if actors.has(local_id):
@@ -872,11 +900,28 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 		if actor.grapple_target != 0:
 			_end_grapple(id)
 		return
-	if action == "loadout":
-		# Lockers live in the break room; choices change whenever you stand there.
-		if phase in ["setup", "running", "overtime", "results"] and arena.in_break_room(actor.position):
-			loadouts[id] = LoadoutRules.sanitize(payload.get("alts", []))
-			charge_starts.erase(id)
+	if action in ["purchase", "chat"]:
+		if phase != "setup" or not desk_slots.has(id) or payload.get("round") != round_number:
+			return
+		if action == "chat":
+			var raw: Variant = payload.get("text")
+			if raw is String and _now() >= float(chat_ready.get(id, 0.0)):
+				var text := String(raw).left(MESSAGE_LENGTH).strip_escapes().strip_edges()
+				if not text.is_empty():
+					chat_ready[id] = _now() + 0.4
+					var stamp := Time.get_time_string_from_system(true).left(5)
+					_broadcast("desk_message", [round_number, stamp, actor.nickname.strip_escapes(), text])
+		else:
+			var kind: Variant = payload.get("kind")
+			var buy: Variant = payload.get("buy")
+			if not kind is String or not buy is bool or not LoadoutRules.has_alt(kind):
+				return
+			var owned: PackedStringArray = loadouts.get(id, PackedStringArray())
+			if buy and kind not in owned and owned.size() < LoadoutRules.DESK_CREDITS:
+				owned.append(kind)
+			elif not buy and kind in owned:
+				owned.remove_at(owned.find(kind))
+			loadouts[id] = owned
 		return
 	if phase not in ["running", "overtime"] or actor.health <= 0.0:
 		return
@@ -1301,7 +1346,7 @@ func _hold_pose(actor: RumbleActor, prop: RumblePickup) -> Transform3D:
 	return prop.grip_pose(actor.global_position + Vector3.UP * 1.2, actor.aim_yaw, actor.aim_pitch, float(hold_lift.get(actor.actor_id, 0.0)))
 
 
-## True when this employee switched the kind to its alt ability at their locker.
+## True when this employee has this item's upgrade.
 func uses_alt(id: int, kind: String) -> bool:
 	return kind in PackedStringArray(loadouts.get(id, PackedStringArray()))
 
@@ -1390,28 +1435,16 @@ func locker_index(id: int) -> int:
 	return index % arena.LOCKER_COUNT if index >= 0 else -1
 
 
-func _locker_reachable(actor: RumbleActor) -> bool:
-	var index := locker_index(actor.actor_id)
-	return index >= 0 and actor.health > 0.0 and arena.in_break_room(actor.position) \
-		and actor.global_position.distance_to(arena.locker_point(index)) <= 1.9
-
-
-func _open_locker() -> void:
-	var id := multiplayer.get_unique_id()
-	local_charge = -1.0
-	_send_action("cancel")
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	ui.open_locker(PackedStringArray(loadouts.get(id, PackedStringArray())), actors[id].nickname)
-
-
-func _locker_changed(alts: PackedStringArray) -> void:
-	loadouts[multiplayer.get_unique_id()] = alts
-	_send_action("loadout", {"alts": alts})
-
-
-func _locker_closed() -> void:
-	if not menu.is_open and phase in ["setup", "running", "overtime"] and DisplayServer.get_name() != "headless":
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+@rpc("authority", "reliable")
+func desk_message(quarter: int, stamp: String, sender: String, text: String) -> void:
+	if quarter < round_number:
+		return
+	var line := "%s   %s\n%s" % [sender, stamp, text]
+	chat_history.append({"round": quarter, "line": line})
+	if chat_history.size() > CHAT_LIMIT:
+		chat_history.pop_front()
+	if ui and quarter == round_number:
+		ui.receive_message(line)
 
 
 func _blow(actor: RumbleActor, tool: RumblePickup) -> void:
@@ -2536,21 +2569,24 @@ func standings() -> Array:
 	return entries
 
 
-func _refresh_lockers(actor: RumbleActor) -> void:
+func _refresh_lockers() -> void:
 	var names: Dictionary = {}
 	for id: int in actors:
 		names[locker_index(id)] = actors[id].nickname
 	for index in arena.LOCKER_COUNT:
 		arena.set_locker_name(index, str(names.get(index, "VACANT")))
-	if ui.locker_open() and (phase not in ["setup", "running", "overtime"] or not _locker_reachable(actor)):
-		ui.close_locker()
 
 
 func _update_local_ui(delta: float) -> void:
 	var actor: RumbleActor = actors.get(multiplayer.get_unique_id())
 	if not actor:
 		return
-	_refresh_lockers(actor)
+	_refresh_lockers()
+	if phase == "setup":
+		ui.update_desktop(remaining, loadouts.get(actor.actor_id, PackedStringArray()), chat_history, round_number)
+		if not menu.is_open:
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		return
 	# The local view draws its own held object; tell it when that is an upright shield.
 	actor.set_meta("shielding", is_shielding(actor))
 	if phase == "results":
@@ -2662,21 +2698,14 @@ func _update_local_ui(delta: float) -> void:
 		held.set_component_highlight(held.remaining_parts[0], local_charge >= 0.0)
 	var event := event_name
 	var clock := remaining
-	if phase == "setup":
-		event = "BREAK ROOM / DOORS OPEN IN %d" % ceili(remaining)
-		clock = match_duration
-	elif phase == "overtime":
+	if phase == "overtime":
 		event = "OVERTIME / TAKE THE OUTRIGHT LEAD"
 	if roof.reveal_banner_until > _now():
 		event = RoofAccess.REVEAL_BANNER
 	var next_part := str(Catalog.component(actor.weapon_kind, actor.remaining_parts[0]).title) if not actor.remaining_parts.is_empty() else ""
 	if actor.weapon_kind == "chainsaw" and prompt.is_empty():
 		prompt = "HOLD %s  /  SAW EMPLOYEE OR TREE" % ui._binding("attack", "LMB")
-	if phase == "setup":
-		prompt = ""
-	if not hovered and _locker_reachable(actor):
-		prompt = "%s  OPEN LOCKER" % interact_key
-	elif is_shielding(actor) and prompt.is_empty():
+	if is_shielding(actor) and prompt.is_empty():
 		prompt = "%s  PLACE SHIELD" % ui._binding("place_shield", "R")
 	var ride_prompt := phase in ["running", "overtime"] and (actor.riding or segway.can_board(actor))
 	if ride_prompt:
@@ -2754,6 +2783,7 @@ func _snapshot(incremental: bool = false) -> Dictionary:
 
 @rpc("authority", "reliable")
 func initial_state(state: Dictionary) -> void:
+	chat_history = state.get("chat", [])
 	snapshot_parts.clear()
 	# The reliable baseline can overtake older motion packets on channel 3.
 	last_snapshot = int(state.frame)
@@ -2933,7 +2963,7 @@ func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
 			actor.set_meta("charge_progress", float(data.get("charge", 0.0)))
 		loadouts[id] = LoadoutRules.sanitize(data.get("alts", []))
 		actor.seated_until = _now() + float(data.get("seat", 0.0))
-		var snap := force_snap or fresh or new_round or revived or warped
+		var snap := force_snap or fresh or new_round or revived or warped or previous_phase == "setup" and phase != "setup"
 		if snap or not actor.is_local or int(state.frame) > local_pose_frame:
 			var rig: Array = Actor.ActiveRagdoll.unpack_pose(data.rig) if data.rig is PackedByteArray else data.rig
 			actor.apply_physics(rig, snap, float(state.get("sim_time", float(state.frame) * 0.05)), data.get("movement", {}))

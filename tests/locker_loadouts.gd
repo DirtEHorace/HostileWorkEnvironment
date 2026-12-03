@@ -100,21 +100,27 @@ func _run() -> void:
 		check(game.arena.in_break_room(game.arena.locker_point(index)), "locker %d stands inside the break room" % index)
 	check(Array(LoadoutRules.locker_kinds()) == ["chair", "monitor", "desk", "table"], "locker lists only items that have an alt to pick")
 
-	# Locker choices only change inside the break room, and junk is dropped.
-	actor.reset_at(Vector3(0, 50.05, 0))
-	await wait_real(0.2)
-	game.perform_action(1, "loadout", {"alts": PackedStringArray(["chair"])})
-	check(not game.uses_alt(1, "chair"), "locker choices are refused outside the break room")
+	game._begin_round()
+	var chair: Vector3 = actor.position
+	game.commands[1] = {"move": Vector2.UP, "jump": true}
+	await wait_real(0.3)
+	check(actor.position.is_equal_approx(chair) and actor.at_workstation, "setup pins employee to chair")
+	for kind in ["chair", "table", "desk", "copier"]:
+		game.perform_action(1, "purchase", {"kind": kind, "buy": true, "round": game.round_number})
+	check(Array(game.loadouts[1]) == ["chair", "table"], "two credits buy exactly two valid upgrades")
+	for kind in ["table", "chair"]:
+		game.perform_action(1, "purchase", {"kind": kind, "buy": false, "round": game.round_number})
+	game.perform_action(1, "purchase", {"kind": "monitor", "buy": true, "round": game.round_number})
+	check(Array(game.loadouts[1]) == ["monitor"], "refund restores purchasing power")
+	game.ui._select_app(true)
+	game.ui._composer.text = "unfinished draft"
+	game._process(game.remaining)
+	check(not game.ui.desktop.visible and game.ui._composer.text.is_empty(), "round releases focus and clears unfinished chat")
 	var locker_spot: Vector3 = game.arena.locker_point(game.locker_index(1))
 	actor.reset_at(locker_spot + Vector3.UP * 0.05)
 	await wait_real(0.3)
-	check(game._locker_reachable(actor), "standing at your own locker can open it")
-	game.perform_action(1, "loadout", {"alts": ["chair", "table", "copier", "chair", 42]})
-	check(game.uses_alt(1, "chair") and game.uses_alt(1, "table") and game.loadouts[1].size() == 2, "locker keeps only real alts, once each")
-	game.phase = "setup"
-	game.perform_action(1, "loadout", {"alts": PackedStringArray(["monitor"])})
-	check(game.uses_alt(1, "monitor") and not game.uses_alt(1, "chair"), "locker works during setup too")
-	game.phase = "running"
+	game.perform_action(1, "purchase", {"kind": "desk", "buy": true, "round": game.round_number})
+	check(not game.uses_alt(1, "desk"), "returning to lockers cannot bypass the setup deadline")
 	var state: Dictionary = game._snapshot()
 	var mine: Dictionary = {}
 	for person: Dictionary in state.actors:
@@ -188,6 +194,7 @@ func _run() -> void:
 		victim.reset_at(Vector3(6, 50.05, 0))
 		victim.health = 100.0
 		await wait_real(0.3)
+		aim_at(victim, actor.position)
 		await arm(victim, kind)
 		aim_at(victim, actor.position)
 		var pieces: int = victim.remaining_parts.size()

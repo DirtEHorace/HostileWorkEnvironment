@@ -10,7 +10,7 @@ var release := ""
 
 
 func physics_checks(authoritative: bool) -> void:
-	check(game.PROTOCOL == 19, "Protocol 19: expanded authored supply IDs")
+	check(game.PROTOCOL == 20, "Protocol 20: desk purchases and chat")
 	var state: Dictionary = game._snapshot()
 	check(state.frame is int and state.supplies.size() == game.arena.pickup_spawns.size() and state.planes.is_empty(), "frame, supplies, and empty plane state")
 	for data: Dictionary in state.actors:
@@ -20,7 +20,7 @@ func physics_checks(authoritative: bool) -> void:
 		check(not data.has("p") and not data.has("v") and data.rig.size() == 11, "eleven-body rig, no root p/v")
 		check(actor._rig.bodies.size() == 11 and actor.find_children("*", "RigidBody3D", true, false).size() == 11, "exactly eleven real actor bodies, no extra corpse")
 		for body: RigidBody3D in actor._rig.bodies:
-			check(body.freeze == not authoritative, "actual limb freeze follows authority")
+			check(body.freeze == (not authoritative or actor.at_workstation), "desk seats freeze authoritative limbs until release")
 		for limb: Array in data.rig:
 			check(limb.size() == 4 and limb[0] is Transform3D and limb[1] is Vector3 and limb[2] is Vector3 and limb[3] is bool, "rig transform/linear/angular/sleep schema")
 		check(data.hp == actor.health and data.parts == actor.remaining_parts, "health and exact components captured")
@@ -269,19 +269,24 @@ func check_match_rules() -> void:
 			physics_checks(true)
 			game._process(1.0)
 		check(game.phase == "setup" and game.remaining == game.SETUP_SECONDS - 1.0, "joining does not restart setup")
+		var occupied := {}
 		for actor in game.actors.values():
-			check(game.arena.in_break_room(actor.position), "setup stages every actor")
+			check(actor.at_workstation and actor.position.distance_to(game.arena.workstation_chairs[game.desk_slots[actor.actor_id]]) < 0.3, "setup stages each employee in their assigned chair")
+			occupied[game.desk_slots[actor.actor_id]] = true
 			check(actor.weapon_kind.is_empty() and not game.held_bodies.has(actor.actor_id), "setup stages everyone empty-handed")
+		check(occupied.size() == game.actors.size(), "every employee has a different workstation")
 	var target = game.actors[2]
 	game._damage(target, 3, 10, Vector3.ZERO, "chair")
 	check(target.health == 100, "countdown blocks damage")
 	check(game.arena.break_door.visible and game.arena.break_door.collision_layer == 1, "setup door blocks exit")
-	check(game.SETUP_SECONDS == 30.0, "30-second break room")
+	check(game.SETUP_SECONDS == 30.0, "30-second desk time")
 	game._process(game.remaining - 0.1)
 	check(game.phase == "setup" and game.arena.break_door.visible, "door stays closed until the countdown ends")
 	game._process(game.remaining)
 	check(game.phase == "running" and game.remaining == game.match_duration, "regulation starts at full duration after setup")
 	check(not game.arena.break_door.visible and game.arena.break_door.collision_layer == 0, "round opens exit")
+	check(not target.at_workstation and not target._rig.bodies[0].freeze, "desk releases the physical rig at regulation")
+	target.reset_at(game.arena.break_room_slot(0))
 	game._damage(target, 3, 10, Vector3.ZERO, "chair")
 	check(target.health == 100, "the break room stays a safe zone after the door opens")
 	game._add_human(8, "Late")
@@ -458,8 +463,17 @@ func client() -> void:
 	while game.round_number == active_round and Time.get_ticks_msec() < deadline:
 		await physics_frame
 	check(game.round_number == active_round + 1 and game.phase == "setup", "client enters shared next round")
+	deadline = Time.get_ticks_msec() + 6000
+	while not game.ui.desktop.visible and Time.get_ticks_msec() < deadline:
+		await process_frame
+	game.ui._buy_buttons["chair"].pressed.emit()
+	game.ui._select_app(true)
+	game.ui._submit_message("Desk check %d" % id)
+	while (game.ui._messages.size() < expected or not game.uses_alt(id, "chair")) and Time.get_ticks_msec() < deadline:
+		await process_frame
+	check(game.uses_alt(id, "chair"), "Office Supply button purchase arrives in the authoritative loadout")
 	for human in humans():
-		check(game.arena.in_break_room(game.actors[human].position), "connected human staged in break room")
+		check(("Desk check %d" % human) in game.ui._transcript.text, "Slacquer delivers each employee's message")
 	game.leave_session()
 	check(game.actors.is_empty() and game.remote_targets.is_empty() and game.snapshot_parts.is_empty(), "client leave clears replicated state")
 	if "--late" not in OS.get_cmdline_user_args():
@@ -470,5 +484,5 @@ func client() -> void:
 		while game.connecting and Time.get_ticks_msec() < deadline:
 			await physics_frame
 		check(game.phase == "setup" and game.remaining > 28 and game.round_number == active_round + 2, "first reconnect gets a fresh countdown")
-		check(game.ui._clock.text == "04:00", "regulation clock stays full during staging")
+		check(game.ui.desktop.visible and game.ui._messages.is_empty(), "fresh workstation opens without old chat")
 		FileAccess.open(release + ".rejoined", FileAccess.WRITE).close()

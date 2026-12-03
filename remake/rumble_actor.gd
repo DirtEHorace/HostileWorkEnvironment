@@ -31,6 +31,7 @@ var aim_pitch: float = 0.0
 var camera: Camera3D
 var motor_enabled: bool = true
 var piloting := false
+var at_workstation := false
 var last_input_tick := 0
 var simulation_enabled: bool = true:
 	set(value):
@@ -265,6 +266,8 @@ func _wish_velocity(input: Dictionary) -> Vector3:
 
 
 func _physics_process(delta: float) -> void:
+	if at_workstation:
+		return
 	if simulation_enabled:
 		var wish := _wish_velocity(_motor_input)
 		var jump: bool = grapple_holder == 0 and grapple_target == 0 and _motor_input.get("jump", false)
@@ -363,6 +366,32 @@ func set_pose(pos: Vector3, yaw: float, pitch: float) -> void:
 		camera.rotation = Vector3(aim_pitch, aim_yaw, 0.0)
 		camera.global_position = _camera_position
 	reset_physics_interpolation()
+
+
+## Freeze the authority's rig in the existing chair; replicas receive this limb pose.
+func sit_at_workstation(chair: Vector3) -> void:
+	reset_at(chair - Vector3.UP * 0.23)
+	set_pose(position, 0.0, -0.12)
+	at_workstation = true
+	_rig.set_authoritative(false)
+	# A frozen ragdoll must not push the movable chair out from under itself.
+	for body: RigidBody3D in _rig.bodies:
+		body.collision_layer = 0
+		body.collision_mask = 0
+	for i in [7, 9]:
+		var thigh: RigidBody3D = _rig.bodies[i]
+		thigh.rotation.x = PI / 2
+		thigh.position += Vector3(0, 0.20, -0.17)
+		_rig.bodies[i + 1].position += Vector3(0, 0.24, -0.34)
+
+
+func leave_workstation(chair: Vector3) -> void:
+	set_pose(chair + Vector3(0.96, 0.06, 0), aim_yaw, 0.0)
+	at_workstation = false
+	for body: RigidBody3D in _rig.bodies:
+		body.collision_layer = 2
+		body.collision_mask = 1 | 2 | 4 | 8 | 16
+	_rig.set_authoritative(simulation_enabled)
 
 
 func reset_at(pos: Vector3) -> void:

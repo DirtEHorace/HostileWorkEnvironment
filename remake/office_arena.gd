@@ -47,6 +47,7 @@ const BAY_FINISHES := {
 }
 
 var spawn_points: Array[Vector3] = []
+var workstation_chairs: Array[Vector3] = []
 var break_door: StaticBody3D
 var locker_labels: Array[Label3D] = []
 var pickup_spawns: Array[Dictionary] = []
@@ -886,6 +887,8 @@ func _build_department_floor(y: float, level: int) -> void:
 			var x: float = -8.4 + float(column) * 5.6
 			var z: float = -1.5 + float(row) * 4.6
 			_desk(Vector3(x, y, z))
+			if level == 0:
+				workstation_chairs.append(Vector3(x, y, z + 0.95))
 			_pickup("cubicle_panel", Vector3(x, y, z - 0.85))
 			_pickup("cubicle_return", Vector3(x - 1.7, y, z - 0.07), PI/2)
 	# Meeting rooms west/east; door gaps face the central work floor.

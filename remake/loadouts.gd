@@ -1,7 +1,6 @@
 class_name Loadouts
 extends RefCounted
-## Locker choices: every holdable kind uses its default throw unless the employee
-## switched it to the kind's alt ability at their break-room locker.
+## Office Supply upgrades replace a kind's default throw for one round.
 
 const Catalog = preload("res://remake/weapon_catalog.gd")
 
@@ -13,6 +12,7 @@ const ALTS := {
 	"table": {"name": "Riot Shield", "summary": "Carried upright as a shield. Blocks hits from the front; each block knocks off a piece."},
 }
 const DEFAULT_NAME := "Throw"
+const DESK_CREDITS := 2
 const SEAT_SECONDS := 0.5
 ## Riot Shield: tables and desks carried upright. Front-facing hits within this cone
 ## are blocked, each block knocks off one piece, and walking is slowed.

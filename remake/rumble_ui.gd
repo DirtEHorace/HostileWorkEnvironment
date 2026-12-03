@@ -7,9 +7,8 @@ extends CanvasLayer
 signal join_requested
 signal leave_requested
 signal settings_requested
-## Locker: the full set of kinds switched to their alt, sent on every change.
-signal locker_changed(alts: PackedStringArray)
-signal locker_closed
+signal purchase_requested(kind: String, buy: bool)
+signal chat_requested(text: String)
 
 const LoadoutRules = preload("res://remake/loadouts.gd")
 const LockerCatalog = preload("res://remake/weapon_catalog.gd")
@@ -41,7 +40,6 @@ var _attack_binding := "LMB"
 var _charge_binding := "RMB"
 ## True after the last input came from a controller; prompts then show Xbox buttons.
 var using_controller := false
-var _locker_footer: Label
 var _connect_buttons: Array[Button] = []
 var _cancel: Button
 var _hud: Control
@@ -73,10 +71,20 @@ var _scoreboard: PanelContainer
 var _scoreboard_rows: VBoxContainer
 var _results_signature := ""
 var _scoreboard_signature := ""
-var _locker: Control
-var _locker_title: Label
-var _locker_rows: VBoxContainer
-var _locker_alts := PackedStringArray()
+var desktop: Control
+var _desk_clock: Label
+var _balance: Label
+var _shop: BoxContainer
+var _chat: BoxContainer
+var _shop_tab: Button
+var _chat_tab: Button
+var _buy_buttons := {}
+var _owned := PackedStringArray()
+var _transcript: RichTextLabel
+var _composer: LineEdit
+var _messages := PackedStringArray()
+var _unread := 0
+var _desk_round := -1
 
 
 class Reticle extends Control:
@@ -274,7 +282,7 @@ func _ready() -> void:
 	_build_lobby()
 	_build_hud()
 	_build_reports()
-	_build_locker()
+	_build_desktop()
 	_feed = VBoxContainer.new()
 	_feed.add_theme_constant_override("separation", 6)
 	_feed.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -537,8 +545,6 @@ func _refresh_bindings() -> void:
 	var movement := "/".join([_binding("move_forward", "W"), _binding("move_left", "A"), _binding("move_back", "S"), _binding("move_right", "D")])
 	if using_controller and movement == "LEFT STICK/LEFT STICK/LEFT STICK/LEFT STICK":
 		movement = "LEFT STICK"
-	if is_instance_valid(_locker_footer):
-		_locker_footer.text = "A to choose     B to close" if using_controller else "%s or Esc to close" % grab
 	_lobby_controls.text = "%s move     %s jump     %s killstreak / shove" % [movement, _binding("jump", "SPACE"), shove]
 	_hud_controls.text = "%s GRAB / DROP     %s KILLSTREAK / SHOVE     %s STANDINGS" % [grab, shove, standings]
 	_board_controls.text = "%s / BACK TO WORK" % standings
@@ -656,115 +662,129 @@ func _build_reports() -> void:
 	_board_controls = _label(board, "", 11, MUTED)
 
 
-func _build_locker() -> void:
-	_locker = _screen()
-	_locker.mouse_filter = Control.MOUSE_FILTER_STOP
+func _build_desktop() -> void:
+	desktop = _screen()
+	desktop.mouse_filter = Control.MOUSE_FILTER_STOP
 	var shade := ColorRect.new()
-	shade.color = Color(0.1, 0.09, 0.08, 0.55)
+	shade.color = Color("183333af")
 	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_locker.add_child(shade)
+	desktop.add_child(shade)
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var sheet := _panel(_locker)
-	_place(sheet, Vector2(0.5, 0.5), Vector2(0.5, 0.5), Vector4(-360, -320, 360, 320))
+	var sheet := _panel(desktop)
+	_place(sheet, Vector2(0.06, 0.07), Vector2(0.94, 0.93), Vector4.ZERO)
 	var column := _box(sheet)
-	_locker_title = _label(column, "YOUR LOCKER", 28)
-	_wrap(_label(column, "Choose what each object does when you attack with it. Default throws it like always. Changes apply right away.", 13, MUTED))
+	var bar := _box(column, true)
+	var title := _label(bar, "QuarterOS  /  Employee Desktop", 20)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_desk_clock = _label(bar, "", 18, ORANGE)
+	var tabs := _box(column, true)
+	_shop_tab = _button(tabs, "Office Supply", _select_app.bind(false))
+	_chat_tab = _button(tabs, "Slacquer", _select_app.bind(true))
+	_shop = _box(column)
+	_shop.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_balance = _label(_shop, "", 18)
+	_wrap(_label(_shop, "One credit per upgrade. Refunds accepted until the shift starts.", 14, MUTED))
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.follow_focus = true
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	column.add_child(scroll)
-	_locker_rows = VBoxContainer.new()
-	_locker_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_locker_rows.add_theme_constant_override("separation", 4)
-	scroll.add_child(_locker_rows)
-	var footer := _box(column, true)
-	_locker_footer = _wrap(_label(footer, "%s or Esc to close" % _binding("interact", "E"), 12, MUTED))
-	var done := _button(footer, "CLOSE LOCKER", close_locker, true)
-	done.size_flags_horizontal = Control.SIZE_SHRINK_END
-	done.custom_minimum_size.x = 180
-	_locker.hide()
-
-
-func _fill_locker() -> void:
-	for child in _locker_rows.get_children():
-		child.queue_free()
+	_shop.add_child(scroll)
+	var rows := _box(scroll)
+	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	for kind: String in LoadoutRules.locker_kinds():
-		var row_panel := _panel(_locker_rows)
-		row_panel.add_theme_stylebox_override("panel", _style(Color("e8e0cd"), RULE, 0))
+		var row_panel := _panel(rows)
 		var row := _box(row_panel, true)
 		var info := _box(row)
 		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		info.add_theme_constant_override("separation", 0)
-		_label(info, str(LockerCatalog.spec(kind).title), 16)
-		_wrap(_label(info, LoadoutRules.summary(kind), 11, ORANGE))
-		var group := ButtonGroup.new()
-		var throw := _choice(row, LoadoutRules.DEFAULT_NAME, group, kind not in _locker_alts)
-		throw.toggled.connect(func(on: bool) -> void: _set_alt(kind, not on))
-		var alt := _choice(row, LoadoutRules.alt_name(kind), group, kind in _locker_alts)
-		alt.toggled.connect(func(on: bool) -> void: _set_alt(kind, on))
+		_label(info, "%s  /  %s" % [LockerCatalog.spec(kind).title, LoadoutRules.alt_name(kind)], 16)
+		_wrap(_label(info, LoadoutRules.summary(kind), 13, MUTED))
+		_buy_buttons[kind] = _button(row, "Buy", func() -> void: purchase_requested.emit(kind, kind not in _owned))
+	_chat = _box(column, true)
+	_chat.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var rail := _panel(_chat)
+	rail.add_theme_stylebox_override("panel", _style(Color("49354d")))
+	var channels := _box(rail)
+	_label(channels, "Slacquer", 20, PAPER)
+	_label(channels, "WORKSPACE\nHostile HQ\n\nCHANNELS\n●  #general", 14, PAPER)
+	var channel := _box(_chat)
+	channel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_label(channel, "#general", 19)
+	_wrap(_label(channel, "For all employees. This meeting could have been a message.", 13, MUTED))
+	_transcript = RichTextLabel.new()
+	_transcript.scroll_following = true
+	_transcript.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_transcript.add_theme_color_override("default_color", INK)
+	channel.add_child(_transcript)
+	var compose := _box(channel, true)
+	_composer = LineEdit.new()
+	_composer.placeholder_text = "Message #general"
+	_composer.max_length = 240
+	_composer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	compose.add_child(_composer)
+	_composer.text_submitted.connect(_submit_message)
+	_button(compose, "Send", func() -> void: _submit_message(_composer.text))
+	desktop.hide()
 
 
-func _choice(parent: Node, text: String, group: ButtonGroup, pressed: bool) -> Button:
-	var button := Button.new()
-	button.text = text
-	button.toggle_mode = true
-	button.button_group = group
-	button.button_pressed = pressed
-	button.custom_minimum_size = Vector2(132, 36)
-	button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	button.add_theme_stylebox_override("pressed", _style(ORANGE, ORANGE))
-	button.add_theme_color_override("font_pressed_color", PAPER)
-	button.add_theme_color_override("font_hover_pressed_color", PAPER)
-	parent.add_child(button)
-	return button
+func _submit_message(text: String) -> void:
+	if not text.strip_edges().is_empty():
+		chat_requested.emit(text)
+		_composer.clear()
+	_composer.grab_focus()
 
 
-func _set_alt(kind: String, on: bool) -> void:
-	if on == (kind in _locker_alts):
+func _select_app(chat: bool) -> void:
+	_shop.visible = not chat
+	_chat.visible = chat
+	if chat:
+		_unread = 0
+		_chat_tab.text = "Slacquer"
+		_composer.grab_focus()
+
+
+func update_desktop(seconds: float, owned: PackedStringArray, history: Array, quarter: int) -> void:
+	if not desktop.visible or _desk_round != quarter:
+		_desk_round = quarter
+		desktop.show()
+		_hud.hide()
+		_feed.hide()
+		_select_app(false)
+		_composer.clear()
+		_messages.clear()
+		_transcript.text = ""
+		_unread = 0
+		_chat_tab.text = "Slacquer"
+		for entry: Dictionary in history:
+			if entry.round == quarter:
+				receive_message(entry.line)
+		_shop_tab.grab_focus()
+	_desk_clock.text = "Shift starts in %02ds" % maxi(0, ceili(seconds))
+	_owned = owned
+	_balance.text = "Office Supply   /   %d company credits available" % (LoadoutRules.DESK_CREDITS - owned.size())
+	for kind: String in _buy_buttons:
+		var button: Button = _buy_buttons[kind]
+		button.text = "Refund" if kind in owned else "Buy · 1 credit"
+		button.disabled = kind not in owned and owned.size() >= LoadoutRules.DESK_CREDITS
+
+
+func receive_message(line: String) -> void:
+	if not desktop.visible:
 		return
-	if on:
-		_locker_alts.append(kind)
-	else:
-		_locker_alts.remove_at(_locker_alts.find(kind))
-	locker_changed.emit(_locker_alts.duplicate())
+	_messages.append(line)
+	if _messages.size() > 40:
+		_messages.remove_at(0)
+	_transcript.text = "\n\n".join(_messages)
+	if not _chat.visible:
+		_unread += 1
+		_chat_tab.text = "Slacquer  (%d)" % _unread
 
 
-func open_locker(alts: PackedStringArray, owner_name: String) -> void:
-	_locker_alts = alts.duplicate()
-	_locker_title.text = "%s'S LOCKER" % owner_name.to_upper()
-	_fill_locker()
-	_locker.show()
-	_focus_locker.call_deferred()
-
-
-## Controllers need a focused button for the D-pad and A to work.
-func _focus_locker() -> void:
-	for row in _locker_rows.get_children():
-		if row.is_queued_for_deletion():
-			continue
-		for button in row.find_children("*", "Button", true, false):
-			if not button.disabled:
-				button.grab_focus()
-				return
-
-
-func close_locker() -> void:
-	if not _locker.visible:
-		return
-	_locker.hide()
-	locker_closed.emit()
-
-
-func locker_open() -> bool:
-	return _locker != null and _locker.visible
-
-
-func _unhandled_input(event: InputEvent) -> void:
-	var back_button: bool = event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_B
-	if locker_open() and (event.is_action_pressed("interact") or event.is_action_pressed("ui_cancel") or back_button):
-		get_viewport().set_input_as_handled()
-		close_locker()
+func close_desktop() -> void:
+	if desktop.visible:
+		desktop.hide()
+		_composer.clear()
+		_hud.show()
+		_feed.show()
 
 
 func _table(parent: Node) -> VBoxContainer:
@@ -850,8 +870,7 @@ func _resize() -> void:
 
 
 func show_lobby(message: String = "") -> void:
-	if locker_open():
-		_locker.hide()
+	close_desktop()
 	_refresh_bindings()
 	_lobby.show()
 	_hud.hide()
