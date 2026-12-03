@@ -23,7 +23,7 @@ func _run() -> void:
 	game.phase = "running"
 	var player = game.actors[1]
 	var victim = game.actors[-1]
-	check(game.PROTOCOL == 17, "killstreaks share protocol 17 snapshots")
+	check(game.PROTOCOL == 18, "killstreaks share protocol 18 snapshots")
 	check(game.KILLSTREAK_PLANE == 3 and game.KILLSTREAK_RADAR == 6 and game.KILLSTREAK_HR == 9 and game.KILLSTREAK_RIFLE == 12, "killstreak thresholds")
 	check(game.PLANE_SECONDS == 20.0 and game.RIFLE_ROUNDS == 60 and is_equal_approx(game.RIFLE_DAMAGE, 50.0), "killstreak contract constants")
 	grant_kills(player, victim, 12)
@@ -36,7 +36,7 @@ func _run() -> void:
 	check(is_equal_approx(game.ui._killstreak_bar.anchor_right, 1.0) and is_equal_approx(game.ui._killstreak_bar.anchor_bottom, 1.0), "ability bar is anchored bottom-right")
 	check(game.ui._killstreak_bar.available == [3, 6, 9, 12], "earned rewards light the matching ability icons")
 	check(game.ui._killstreak_bar.next_tier == 12, "highest banked reward is marked next")
-	check(game.ui._counter.text.contains("KILLSTREAK 12 READY"), "status strip names the next banked reward")
+	check(game.ui._status_strip.text.contains("KILLSTREAK 12 READY"), "status strip names the next banked reward")
 	await check_stack(player, victim)
 	game.leave_session()
 	game.queue_free()

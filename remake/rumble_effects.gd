@@ -44,7 +44,7 @@ func burst(at: Vector3, color: Color, strength: float = 1.0) -> void:
 		tween.tween_callback(piece.queue_free)
 
 
-func counter(at: Vector3) -> void:
+func block(at: Vector3) -> void:
 	burst(at, Color("69aaa4"), 1.3)
 
 

@@ -19,7 +19,7 @@ class Game:
 		actions.append(action)
 		if action == "charge":
 			charge_starts[id] = Time.get_ticks_msec() * 0.001
-		elif action in ["cancel", "fire", "shove", "counter"]:
+		elif action in ["cancel", "fire", "shove"]:
 			charge_starts.erase(id)
 
 var failures := 0

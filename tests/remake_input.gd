@@ -88,13 +88,13 @@ func bindings(standings_key: Key) -> void:
 	check(label + " STANDINGS" in hud, "HUD reflects persisted/captured standings binding: " + hud)
 	check(board == label + " / BACK TO WORK", "scoreboard reflects binding: " + board)
 	check("W/A/S/D" in lobby and "E GRAB" in hud, "orientation reflects physical movement/grab: " + lobby)
-	for action: String in ["attack", "counter"]:
+	for action: String in ["attack", "charged_throw"]:
 		var button := MOUSE_BUTTON_LEFT if action == "attack" else MOUSE_BUTTON_RIGHT
 		var found := false
 		for event: InputEvent in InputMap.action_get_events(action):
 			found = found or (event is InputEventMouseButton and event.button_index == button)
 		check(found, "InputMap mouse binding: " + action)
-	check("TAP LMB" in game.ui._weapon_hint.text and "RMB TIMED COUNTER" in game.ui._hud_controls.text, "HUD reflects attack/counter bindings")
+	check("TAP LMB" in game.ui._weapon_hint.text and "HOLD RMB" in game.ui._weapon_hint.text, "HUD reflects quick and charged throw bindings")
 	var slide_button := InputEventJoypadButton.new()
 	slide_button.button_index = JOY_BUTTON_B
 	slide_button.pressed = true
@@ -174,7 +174,7 @@ func _run() -> void:
 	await wait_real(0.2)
 	check(root.has_focus() and not game.menu.is_open, "window focused and menu intentionally closed")
 	var actor: Node3D = game.actors[1]
-	actor.position = Vector3(0, 0.1, -8)
+	actor.set_pose(Vector3(0, 0.1, -8), game.local_yaw, game.local_pitch)
 	await wait_real(0.3)
 	var yaw: float = game.local_yaw
 	var pitch: float = game.local_pitch
@@ -186,35 +186,39 @@ func _run() -> void:
 	check(actor.position.distance_to(before) > 0.5, "physical W moves actor")
 	key(KEY_CTRL, true)
 	await wait_real(0.08)
-	check(actor._slide_left > 0.0, "physical Ctrl starts grounded moving slide")
+	check(actor._motor_input.get("slide", false), "physical Ctrl engages brace")
 	key(KEY_CTRL, false)
 	key(KEY_W, false)
 	await wait_real(0.8)
-	actor.position = Vector3(0, 0.1, -8)
+	actor.set_pose(Vector3(0, 0.1, -8), game.local_yaw, game.local_pitch)
 	await wait_real(0.2)
 	key(KEY_F, true)
 	key(KEY_F, false)
 	check(float(game.attack_ready.get(1, 0.0)) > Time.get_ticks_msec() * 0.001, "physical F triggers authoritative shove recovery")
 	await wait_real(0.75)
-	mouse(MOUSE_BUTTON_RIGHT, true)
-	mouse(MOUSE_BUTTON_RIGHT, false)
-	var counter_end: float = actor.counter_until
-	check(counter_end > Time.get_ticks_msec() * 0.001, "RMB opens authoritative counter window")
-	mouse(MOUSE_BUTTON_RIGHT, true)
-	mouse(MOUSE_BUTTON_RIGHT, false)
-	check(actor.counter_until == counter_end, "counter cooldown rejects repeated input")
-	await wait_real(1.2)
-	mouse(MOUSE_BUTTON_RIGHT, true)
-	mouse(MOUSE_BUTTON_RIGHT, false)
-	check(actor.counter_until > counter_end, "counter available after real cooldown")
+	game._give_starter(actor)
+	await wait_real(0.2)
 	var ammo: int = actor.ammo
 	var parts: PackedStringArray = actor.remaining_parts.duplicate()
 	var serial: int = game.projectile_serial
 	mouse(MOUSE_BUTTON_LEFT, true)
-	check(game.local_charge >= 0.0 and game.charge_starts.has(1), "LMB reaches main and starts authoritative charge")
+	check(actor.ammo == ammo - 1 and game.projectile_serial == serial + 1, "LMB press immediately throws one piece")
+	await wait_real(0.65)
+	mouse(MOUSE_BUTTON_LEFT, false)
+	check(actor.ammo == ammo - 1 and not game.charge_starts.has(1), "holding and releasing LMB does not throw again or charge")
+	for i in 2:
+		mouse(MOUSE_BUTTON_LEFT, true)
+		mouse(MOUSE_BUTTON_LEFT, false)
+	check(actor.remaining_parts == parts.slice(3) and game.projectile_serial == serial + 3, "rapid clicks spend successive pieces without waiting")
+	await wait_real(0.75)
+	ammo = actor.ammo
+	parts = actor.remaining_parts.duplicate()
+	serial = game.projectile_serial
+	mouse(MOUSE_BUTTON_RIGHT, true)
+	check(game.local_charge >= 0.0 and game.charge_starts.has(1), "RMB reaches main and starts authoritative charge")
 	await wait_real(0.15)
 	check(game.ui._charge.value > 0.0, "charge displayed on rendered HUD")
-	mouse(MOUSE_BUTTON_LEFT, false)
+	mouse(MOUSE_BUTTON_RIGHT, false)
 	check(game.local_charge < 0.0 and not game.charge_starts.has(1), "release clears charge")
 	check(game.projectile_serial == serial + 1 and game.projectiles.has(serial + 1) and actor.ammo == ammo - 1, "release creates actual projectile and consumes fragment")
 	check(actor.remaining_parts == parts.slice(1), "physical release removes exact next component")
@@ -224,7 +228,7 @@ func _run() -> void:
 	await wait_real(0.75)
 	ammo = actor.ammo
 	serial = game.projectile_serial
-	mouse(MOUSE_BUTTON_LEFT, true)
+	mouse(MOUSE_BUTTON_RIGHT, true)
 	check(game.charge_starts.has(1), "second charge accepted after real recovery")
 	key(KEY_ESCAPE, true)
 	key(KEY_ESCAPE, false)
@@ -232,7 +236,7 @@ func _run() -> void:
 	check(game.local_charge < 0.0 and not game.charge_starts.has(1), "Escape cancels local and authoritative charge")
 	game.ui.settings_requested.emit()
 	check(game.menu._settings.is_visible_in_tree(), "settings page visible")
-	mouse(MOUSE_BUTTON_LEFT, false)
+	mouse(MOUSE_BUTTON_RIGHT, false)
 	before = actor.position
 	yaw = game.local_yaw
 	key(KEY_W, true)
@@ -247,16 +251,17 @@ func _run() -> void:
 	check(not game.menu.is_open and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED, "Escape resumes mouse capture without test intervention")
 	# Move an existing supply into the clear aisle; hover must still come from raycast.
 	var prop: Node3D = game.pickups[0]
-	actor.position = Vector3(0, 0.1, -8)
+	actor.set_pose(Vector3(0, 0.1, -8), game.local_yaw, game.local_pitch)
 	# Aim along the clear east-west aisle using the same mouse input path.
 	motion(Vector2((game.local_yaw + PI / 2.0) / game.menu.mouse_sensitivity, game.local_pitch / game.menu.mouse_sensitivity))
 	await wait_real(0.1)
-	prop.position = actor.position + actor.get_aim_direction() * 2.0 + Vector3.UP
-	await wait_real(0.2)
+	var center := game.Catalog.assembly_bounds(prop.kind, prop.remaining_parts).get_center() as Vector3
+	prop.reset_home(Transform3D(Basis.IDENTITY, actor.camera.global_position + actor.get_aim_direction() * 2.0 - center), prop.remaining_parts)
+	await wait_real(0.05)
 	check(game.hovered == prop, "real hover ray selects relocated supply: hover=%s position=%s aim=%s" % [game.hovered, actor.position, actor.get_aim_direction()])
 	key(KEY_E, true)
 	key(KEY_E, false)
-	check(not prop.available and prop.holder_id == 1 and actor.weapon_kind == prop.kind, "physical E picks up hovered supply")
+	check(prop.holder_id == 1 and actor.weapon_kind == prop.kind, "physical E picks up hovered supply")
 	check(actor.remaining_parts == prop.remaining_parts, "physical E transfers exact supply components")
 	key(KEY_TAB, true)
 	await wait_real(0.1)
@@ -276,14 +281,14 @@ func _run() -> void:
 	mouse(MOUSE_BUTTON_LEFT, false)
 	await wait_real(0.2)
 	key(KEY_W, false)
-	check(actor.position == before and game.projectile_serial == serial, "results block gameplay input")
+	check(not game._input_active() and game.projectile_serial == serial, "results block gameplay input")
 	var deadline := Time.get_ticks_msec() + 20000
 	while game.round_number == previous_round and Time.get_ticks_msec() < deadline:
 		await process_frame
 	await wait_real(0.1)
 	check(game.round_number == previous_round + 1 and game.phase == "setup", "12-second results automatically start next round")
 	check(game.ui._hud.is_visible_in_tree() and not game.ui._results.visible and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED, "automatic round restores HUD and capture: hud=%s results=%s mouse=%s menu=%s focus=%s" % [game.ui._hud.visible, game.ui._results.visible, Input.mouse_mode, game.menu.is_open, root.has_focus()])
-	actor.position = Vector3(0, 0.1, -8)
+	actor.set_pose(Vector3(0, 0.1, -8), game.local_yaw, game.local_pitch)
 	await wait_real(0.2)
 	before = actor.position
 	key(KEY_W, true)

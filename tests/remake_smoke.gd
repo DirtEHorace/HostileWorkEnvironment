@@ -71,6 +71,14 @@ func gameplay() -> void:
 	var target = game.actors[-1]
 	for employee in game.actors.values():
 		employee.is_bot = false
+	# Keep the physical rig at the test elevation while real charge timers run.
+	var floor_body := StaticBody3D.new()
+	var floor_collision := CollisionShape3D.new()
+	floor_collision.shape = BoxShape3D.new()
+	floor_collision.shape.size = Vector3(40, 1, 40)
+	floor_body.add_child(floor_collision)
+	floor_body.position.y = 49.5
+	game.add_child(floor_body)
 	actor.reset_at(Vector3(0, 50, 0))
 	target.reset_at(Vector3(5, 50, 0))
 	check(not game._input_active(), "headless gameplay input is intentionally inactive")
@@ -80,6 +88,7 @@ func gameplay() -> void:
 		actor.simulate(1.0 / 60.0, {"move": Vector2.RIGHT, "yaw": 0.0})
 	check(actor.position.x > before.x + 0.1, "direct simulate moves actor")
 	actor.reset_at(Vector3(0, 50, 0))
+	game._give_starter(actor)
 	game.perform_action(1, "fire")
 	check(game.projectiles.is_empty(), "fire requires authoritative charge")
 	game.perform_action(1, "charge")
@@ -105,25 +114,12 @@ func gameplay() -> void:
 		return
 	check(heavy.heavy == bool(game.Catalog.component("chair", "right_arm").heavy), "physical heaviness is independent of charge")
 	check(is_equal_approx(heavy.velocity.length(), float(game.Catalog.component("chair", "right_arm").speed) * 1.45) and is_equal_approx(heavy.damage, float(game.Catalog.component("chair", "right_arm").damage) * 1.5), "full charge scales component speed and damage")
-	# Counter coverage needs a physically heavy piece, not a charged light arm.
-	heavy = game._spawn_shot(8999, 1, "chair", "base", 0.0, Transform3D(Basis.IDENTITY, Vector3(0, 85, 0)), Vector3.FORWARD * 11.0)
-	check(heavy.heavy, "chair base is physically heavy even uncharged")
-	# Isolated contact checks exercise counter authority without altering its guard.
-	target.aim_yaw = PI
-	quick.velocity = Vector3.FORWARD * 18.0
-	game.perform_action(-1, "counter")
-	var counter_end: float = target.counter_until
-	game.perform_action(-1, "counter")
-	check(target.counter_until == counter_end, "counter cooldown cannot extend window")
-	game._shot_contact(quick, target, target.position, Vector3.BACK)
-	check(quick.owner_id == -1 and quick.simulation_enabled and target.health == 100.0, "quick parry reflects ownership without damage")
-	check(game.counter_scores.get(-1, 0) == 1, "counter score increments")
-	await wait_real(1.15)
-	game.perform_action(-1, "counter")
-	heavy.velocity = Vector3.FORWARD * 11.0
-	var counter_damage: float = heavy.damage * 0.3
-	game._shot_contact(heavy, target, target.position, Vector3.BACK)
-	check(is_equal_approx(target.health, 100.0 - counter_damage), "heavy counter reduces component damage to 30 percent")
+	var remaining: PackedStringArray = actor.remaining_parts.duplicate()
+	for part in remaining:
+		game.perform_action(1, "quick_throw")
+		var shot = game.projectiles.get(game.projectile_serial)
+		check(shot.component_id == part and shot.charged == 0.0, "quick throw immediately releases uncharged " + part)
+	check(actor.ammo == 0 and not game.held_bodies.has(1), "rapid quick throws empty the held object")
 	game._damage(target, 1, 200.0, Vector3.ZERO, "chair")
 	check(target.health == 0 and target.deaths == 1 and actor.score == 1, "lethal damage updates deaths and score")
 	game._damage(target, 1, 200.0, Vector3.ZERO, "chair")
@@ -165,7 +161,7 @@ func gameplay() -> void:
 	check(game.phase == "setup" and game.round_number == previous_round + 1, "results automatically reset round")
 	for employee in game.actors.values():
 		check(employee.score == 0 and employee.deaths == 0 and employee.health == 100 and employee.ammo == 5, "round restores employee state")
-	check(game.counter_scores.is_empty() and game.attack_ready.is_empty(), "round resets combat bookkeeping")
+	check(game.charge_starts.is_empty() and game.attack_ready.is_empty(), "round resets combat bookkeeping")
 	game.leave_session()
 	check(game.phase == "lobby" and game.actors.is_empty() and game.projectiles.is_empty() and game.commands.is_empty(), "leave clears session")
 	check(game.multiplayer.multiplayer_peer is OfflineMultiplayerPeer, "leave restores offline peer")

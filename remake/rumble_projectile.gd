@@ -172,12 +172,6 @@ func record_hit(actor_id: int) -> void:
 	_victims[actor_id] = true
 
 
-func deflect(new_owner: int, direction: Vector3, exclusions: Array[RID]) -> void:
-	var speed := clampf(maxf(linear_velocity.length(), impact_velocity.length()) * 1.15, 8.0, 30.0)
-	linear_velocity = direction.normalized() * speed
-	arm(new_owner, exclusions)
-
-
 func simulate(delta: float) -> void:
 	if not simulation_enabled or _expired or delta <= 0.0 or not is_inside_tree():
 		return
