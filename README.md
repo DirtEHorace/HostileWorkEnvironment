@@ -88,7 +88,7 @@ On the host, use `readlink /opt/hwe/current` to see the deployed revision, `jour
 
 After one minute of combat with players in the round, everyone sees **ROOF ACCESS REVEALED**. Find the glowing **Roof Access** door and the oversized glowing **Helicopter Key** inside. The door can appear on walls, cubicles, floors, ceilings, or stairs; consecutive rounds use different surface types and key locations. Interact to enter the stairwell. While carrying the key, you can throw it for one 50-damage hit and recover it, but can't drop it or grab something else.
 
-Bring the key to the rooftop gunship and interact to take the pilot’s seat. Use movement to pitch and bank, Sprint + left/right to yaw, and Jump / Descend to raise or lower collective. Leveling the helicopter leaves it drifting; tilt back to brake. Look around independently and use Attack to fire an office RPG rocket (3.2-second reload). Both launchers can breach exterior panels and send loose furniture and debris tumbling across the room. Land gently before exiting. A hard crash kills the pilot and scatters throwable wreckage; the gunship stays down until the next round.
+Bring the key to the rooftop gunship and interact to take the pilot’s seat. Movement eases into flight with a gentle bank. Use Sprint + left/right to turn and Jump / Descend to change altitude. Release the controls to level off, brake, and hover. Look down and use Attack to blow a hole in the office roof (3.2-second reload), then fire through it at the exposed upper floor. The handheld RPG opens the same holes. Intact roof sections still provide cover. Land before exiting; a hard crash kills the pilot and scatters throwable wreckage.
 
 [In-game cockpit view](docs/office-art/gunship-cockpit.jpg)
 

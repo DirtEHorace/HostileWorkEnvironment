@@ -147,6 +147,7 @@ func server() -> void:
 					break
 			game.roof.step(0.0)
 			game.roof.breached.append(0)
+			game.roof.breached.append(int(game.arena.roof_panels[5].get_meta("exterior_panel")))
 			game.arena.set_breaches(game.roof.breached)
 			print("ACTIVE ROUND")
 		if not full and humans().size() == expected:
@@ -334,6 +335,8 @@ func client() -> void:
 		check(game.roof.door_index >= 0 and game.roof._door.visible, "late client sees the already revealed door")
 		check(not game.arena.exterior_panels[0].visible and game.arena.exterior_panels[0].collision_layer == 0,
 			"late client receives the existing breach")
+		check(not game.arena.roof_panels[5].visible and game.arena.roof_panels[5].collision_layer == 0 and game.arena.roof_panels[6].visible,
+			"late client receives the same roof opening and surrounding cover")
 	check(id > 1 and game.actors.has(id) and not game.actors.has(1), "own actor exists, no dedicated Player1")
 	check(game.actors.size() == maxi(5, expected), "balanced replicated roster")
 	print("ROSTER " + roster())

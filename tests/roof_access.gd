@@ -155,6 +155,9 @@ func _run() -> void:
 	var drift := game.roof.flight_at.z
 	game.roof.step(0.1)
 	check(game.roof.tilt.x < 0 and game.roof.flight_at.z < drift, "Cyclic pitches forward and released controls preserve momentum")
+	for tick in 180:
+		game.roof.step(1.0/60)
+	check(game.roof.airspeed.length() < 0.05 and game.roof.tilt.length() < 0.002, "Released controls settle into a level hover")
 	game.roof._process(0)
 	check(game.roof._cockpit.visible and not game.roof._helicopter.visible and player.camera.position.distance_to(game.roof._cockpit.position) < 0.01, "Local pilot sees the seated interior")
 	if OS.get_environment("COCKPIT_PREVIEW") != "":
@@ -163,6 +166,35 @@ func _run() -> void:
 		await RenderingServer.frame_post_draw
 		root.get_texture().get_image().save_png(OS.get_environment("COCKPIT_PREVIEW"))
 	opponent.health = 100.0
+	var tile: StaticBody3D = game.arena.roof_panels[35]
+	var sight := PhysicsRayQueryParameters3D.create(tile.position + Vector3.UP, tile.position + Vector3.DOWN, 1)
+	var space := game.get_world_3d().direct_space_state
+	check(space.intersect_ray(sight).get("collider") == tile, "Intact roof blocks sight into upper office")
+	game.roof.flight_at = tile.position + Vector3.UP*3 - Roof.SEAT
+	game.roof.step(1.0/60)
+	game.perform_action(1, "roof_fire", {"yaw": 0.0, "pitch": -1.45})
+	for tick in 60:
+		await physics_frame
+		if not tile.visible:
+			break
+	check(not tile.visible and space.intersect_ray(sight).is_empty(), "Downward gunship rocket opens a real sightline through the roof")
+	var next: StaticBody3D = game.arena.roof_panels[36]
+	sight.from = next.position + Vector3.UP
+	sight.to = next.position + Vector3.DOWN
+	check(space.intersect_ray(sight).get("collider") == next, "Neighboring roof tile still shields its room")
+	# Place a defender under the opening after the initial blast. Only a
+	# follow-up projectile passing through the missing tile can damage them.
+	opponent.set_pose(Vector3(tile.position.x, RumbleArena.SECOND_FLOOR_Y + 0.05, tile.position.z - 0.95), 0, 0)
+	opponent.protected_until = 0.0
+	game.roof.missile_ready = 0
+	game.perform_action(1, "roof_fire", {"yaw": 0.0, "pitch": -1.45})
+	for tick in 90:
+		await physics_frame
+		if opponent.health < 100:
+			break
+	check(opponent.health < 100, "Follow-up rocket reaches a defender on the exposed upper floor")
+	opponent.reset_at(next.position)
+	game.roof.missile_ready = 0
 	var panel: StaticBody3D
 	for wall: StaticBody3D in game.arena.exterior_panels:
 		if wall.position.x == -25.0 and wall.position.y > 0.0 and absf(wall.position.z - Roof.PAD.z) < 2.3:
@@ -217,7 +249,7 @@ func _run() -> void:
 		"Join baseline includes rotorcraft destruction, open access and the exact breach")
 
 	game._begin_round()
-	check(game.roof.door_index == -1 and game.roof.items.is_empty() and not game.roof.unlocked and heli.visible and panel.visible,
+	check(game.roof.door_index == -1 and game.roof.items.is_empty() and not game.roof.unlocked and heli.visible and panel.visible and tile.visible and tile.collision_layer == 1,
 		"Next round resets roof objectives, helicopter, and exterior")
 	game.roof.reveal()
 	game.phase = "running"
