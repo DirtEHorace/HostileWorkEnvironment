@@ -5,6 +5,7 @@ extends Node3D
 
 const SECOND_FLOOR_Y: float = 3.6
 const ROOF_Y := 7.16
+const WORKSTATION_AIR := AABB(Vector3(-12.8, 0.04, -5.8), Vector3(25.6, 3.24, 12.6))
 const HELIPAD_CENTER := Vector3(-19, ROOF_Y, 2)
 const GROUNDS_Y := -2.7
 const SAW_SITE := Vector3(7, GROUNDS_Y + 0.20, 32)
@@ -52,6 +53,7 @@ const BAY_FINISHES := {
 
 var spawn_points: Array[Vector3] = []
 var workstation_chairs: Array[Vector3] = []
+var workstation_desks: Array[int] = []
 var workstation_monitors: Array[int] = []
 var workstation_keyboards: Array[int] = []
 var break_door: StaticBody3D
@@ -64,6 +66,8 @@ var _stairs: Array[PackedInt64Array] = []
 var _materials: Dictionary[Color, StandardMaterial3D] = {}
 var _batches: Dictionary[Color, Array] = {}
 var _disco_material: ShaderMaterial
+var _workstation_environment: Environment
+var _workstation_fog: FogVolume
 var _capsule: CapsuleShape3D = CapsuleShape3D.new()
 var _excluded: Array[RID] = []
 var _contact_shadows: Array[Transform3D] = []
@@ -822,6 +826,7 @@ func _desk(at: Vector3, yaw: float = 0.0, workstation := false) -> int:
 	var facing: Basis = Basis(Vector3.UP, yaw)
 	var monitor := _pickup("monitor", at + facing * Vector3(-0.08, 0, -0.17), yaw + PI, desk_id)
 	if workstation:
+		workstation_desks.append(desk_id)
 		workstation_monitors.append(monitor)
 		workstation_chairs.append(to_global(at + facing * Vector3(0, 0, 0.95)))
 	var keyboard := _pickup("keyboard", at + facing * Vector3(0, 0, 0.25), yaw, desk_id)
@@ -1082,7 +1087,23 @@ func _build_lighting() -> void:
 		environment.ssao_detail = 0.5
 		environment.ssao_light_affect = 0.4
 	world.environment = environment
+	_workstation_environment = environment
 	add_child(world)
+	if RenderingServer.get_current_rendering_method() == "forward_plus":
+		var fog := FogMaterial.new()
+		fog.albedo = Color("c9d0cc")
+		fog.density = 1.0
+		fog.edge_fade = 0.07
+		_workstation_fog = FogVolume.new()
+		_workstation_fog.size = WORKSTATION_AIR.size
+		_workstation_fog.position = WORKSTATION_AIR.get_center()
+		_workstation_fog.material = fog
+		_workstation_fog.hide()
+		environment.volumetric_fog_density = 0.0
+		add_child(_workstation_fog)
+	else:
+		environment.fog_light_color = Color("c9d0cc")
+		environment.fog_density = 0.6
 	var sun: DirectionalLight3D = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-48, -32, 0)
 	sun.light_color = Color("e5eff6")
@@ -1107,6 +1128,17 @@ func _build_lighting() -> void:
 				light.omni_attenuation = 1.2
 				light.shadow_enabled = false
 				add_child(light)
+
+
+func set_workstation_smoke(active: bool, viewer: Vector3) -> void:
+	if _workstation_fog:
+		if active != _workstation_fog.visible:
+			_workstation_environment.volumetric_fog_enabled = active
+			_workstation_fog.visible = active
+	else:
+		var inside := active and WORKSTATION_AIR.has_point(to_local(viewer))
+		if _workstation_environment.fog_enabled != inside:
+			_workstation_environment.fog_enabled = inside
 
 
 func _supported(at: Vector3) -> bool:

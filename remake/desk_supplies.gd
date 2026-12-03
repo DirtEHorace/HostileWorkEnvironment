@@ -1,10 +1,14 @@
 extends Node3D
-## One employee's setup-only props. No rigid bodies, combat callbacks or impulses.
+## One employee's setup-only props. No rigid bodies or damage to coworkers.
 const Catalog = preload("res://remake/weapon_catalog.gd")
-const NAMES := ["keyboard", "stapler", "blue pen", "red pen", "spitballs"]
-const OFFSETS := [Vector3.ZERO, Vector3(-0.48, 0, -0.10), Vector3(0.40, 0, 0.04), Vector3(0.55, 0, -0.11), Vector3(0.48, 0, 0.25)]
+const NAMES := ["keyboard", "stapler", "blue pen", "red pen", "spitballs", "smoke grenade", "explosive grenade"]
+const OFFSETS := [Vector3.ZERO, Vector3(-0.48, 0, -0.10), Vector3(0.40, 0, 0.04), Vector3(0.55, 0, -0.11),
+	Vector3(0.48, 0, 0.25), Vector3(-0.48, 0, 0.16), Vector3(0.30, 0, -0.28)]
 const SPITBALLS := 4
-enum { ON_DESK, IN_HAND, IN_FLIGHT }
+const SMOKE_GRENADE := 5
+const EXPLOSIVE_GRENADE := 6
+const GRENADE_DELAY := 0.9
+enum { ON_DESK, IN_HAND, IN_FLIGHT, SPENT }
 var items: Array[Node3D] = []
 var modes: Array[int] = []
 var speeds: Array[Vector3] = []
@@ -19,6 +23,7 @@ var impacts := 0
 var last_impact := Vector3.ZERO
 var last_posture := Vector3.INF
 signal thunk(at: Vector3)
+signal grenade_pop(kind: int, at: Vector3)
 
 
 func build(key: RumblePickup, seat: Vector3) -> void:
@@ -42,6 +47,8 @@ func build(key: RumblePickup, seat: Vector3) -> void:
 			for at in [Vector3(-0.02, 0.022, -0.02), Vector3(0.02, 0.022, 0), Vector3(-0.01, 0.022, 0.02)]:
 				_box(prop, Vector3(0.031, 0.030, 0.029), at, Color("f1eee2")).rotation.y = at.x * 30.0
 			_box(prop, Vector3(0.043, 0.037, 0.039), Vector3.ZERO, Color("f1eee2")).rotation = Vector3(0.45, 0.6, 0.17)
+		elif i >= SMOKE_GRENADE:
+			_grenade_art(prop, i == SMOKE_GRENADE)
 		else:
 			var ink := Color("294e93") if i == 2 else Color("a33e43")
 			_box(prop, Vector3(0.016, 0.016, 0.16), Vector3(0, 0.009, 0), ink)
@@ -61,6 +68,23 @@ func _box(parent: Node, size: Vector3, at: Vector3, color: Color) -> MeshInstanc
 	parent.add_child(node)
 	node.position = at
 	return node
+
+
+func _grenade_art(prop: Node3D, smoke: bool) -> void:
+	var capsule := CylinderMesh.new()
+	capsule.bottom_radius = 0.055 if smoke else 0.066
+	capsule.top_radius = 0.055 if smoke else 0.048
+	capsule.height = 0.135
+	capsule.radial_segments = 10
+	var finish := StandardMaterial3D.new()
+	finish.albedo_color = Color("738d93") if smoke else Color("cf7838")
+	capsule.material = finish
+	var body := MeshInstance3D.new()
+	body.mesh = capsule
+	body.position.y = capsule.height * 0.5
+	prop.add_child(body)
+	_box(prop, Vector3(0.069, 0.028, 0.062), Vector3(0, 0.137, 0), Color("353638"))
+	_box(prop, Vector3(0.012, 0.07, 0.034), Vector3(0.045, 0.117, 0), Color("e4dcc3"))
 
 
 func _rest(i: int) -> void:
@@ -138,6 +162,18 @@ func toss() -> void:
 		speeds[i] = -aim().z * 10.0 + Vector3.UP * 2.0
 
 
+func finish_grenades() -> void:
+	for i in [SMOKE_GRENADE, EXPLOSIVE_GRENADE]:
+		if modes[i] == IN_FLIGHT:
+			_pop_grenade(i)
+
+
+func _pop_grenade(i: int) -> void:
+	modes[i] = SPENT
+	items[i].hide()
+	grenade_pop.emit(i, items[i].global_position)
+
+
 func step(delta: float, owner_actor: RumbleActor, employees: Dictionary) -> void:
 	rise = move_toward(rise, RumbleActor.PEEK_RISE if want_peek else 0.0, delta * 1.7)
 	var posture := Vector3(rise, yaw, pitch)
@@ -185,6 +221,8 @@ func step(delta: float, owner_actor: RumbleActor, employees: Dictionary) -> void
 			speeds[i] = speed
 			items[i].global_position = to
 			items[i].rotate_x(delta * minf(speed.length(), 8))
+			if i >= SMOKE_GRENADE and ages[i] >= GRENADE_DELAY:
+				_pop_grenade(i)
 
 
 func capture() -> Array:
@@ -202,7 +240,7 @@ func apply(data: Array, fresh: bool) -> void:
 		active.append(i)
 		modes[i] = entry[1]
 		items[i].global_transform = entry[2]
-		items[i].show()
+		items[i].visible = modes[i] != SPENT
 		if i == SPITBALLS:
 			_spitball_art(modes[i] == IN_FLIGHT)
 		if i == 0:

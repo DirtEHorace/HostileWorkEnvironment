@@ -13,7 +13,9 @@ const Effects = preload("res://remake/rumble_effects.gd")
 const RoofAccess = preload("res://remake/roof_access.gd")
 const Minion = preload("res://remake/rumble_minion.gd")
 const LoadoutRules = preload("res://remake/loadouts.gd")
-const PROTOCOL := 23
+const PROTOCOL := 24
+const DESK_GRENADE_SECONDS := 5.0
+const DESK_GRENADE_REACH := 2.4
 const FOOD_POISON_SECONDS := 5.0
 const FOOD_POISON_PER_SECOND := 4.0
 const CHAT_LIMIT := 40
@@ -65,6 +67,8 @@ var loadouts: Dictionary = {}
 var desk_slots: Dictionary = {}
 const DeskSupplies = preload("res://remake/desk_supplies.gd")
 var desk_kits: Dictionary = {}
+var desk_blast_returns: Dictionary[int, float] = {}
+var desk_smoke_until := 0.0
 var desk_input_clock := 0.0
 const WorkstationView = preload("res://remake/workstation_view.gd")
 var desk_view: WorkstationView
@@ -95,6 +99,8 @@ var phase := "lobby":
 			return
 		if phase == "setup":
 			for kit: DeskSupplies in desk_kits.values():
+				if value == "running" and multiplayer.is_server():
+					kit.finish_grenades()
 				kit.free()
 			desk_kits.clear()
 			if desk_view:
@@ -333,6 +339,7 @@ func join_game(address: String = SessionMenu.DEFAULT_SERVER_ADDRESS) -> void:
 
 
 func leave_session(message: String = "") -> void:
+	_clear_desk_grenades()
 	segway.park(actors, true)
 	roof.reset()
 	for id: int in held_bodies.keys():
@@ -555,9 +562,63 @@ func _make_desk_kit(id: int, slot: int) -> DeskSupplies:
 	add_child(kit)
 	kit.build(pickups[arena.workstation_keyboards[slot]], arena.workstation_chairs[slot])
 	desk_kits[id] = kit
+	if multiplayer.is_server():
+		kit.grenade_pop.connect(_desk_grenade.bind(id))
 	if not dedicated:
 		kit.thunk.connect(func(at: Vector3) -> void: audio.play_impact("plastic", at, 0.45))
 	return kit
+
+
+func _desk_grenade(kind: int, at: Vector3, id: int) -> void:
+	if phase != "setup":
+		return
+	if kind == DeskSupplies.SMOKE_GRENADE:
+		desk_smoke_until = _now() + DESK_GRENADE_SECONDS
+		_broadcast("combat_event", ["desk_smoke", id, 0, at, ""])
+		return
+	_broadcast("combat_event", ["desk_blast", id, 0, at, ""])
+	var nearest := DESK_GRENADE_REACH
+	var target := -1
+	for slot: int in desk_slots.values():
+		var desk: RumblePickup = pickups[arena.workstation_desks[slot]]
+		var center := desk.global_position + Vector3.UP * 0.65
+		var distance := center.distance_to(at)
+		if desk.available and distance < nearest and _line_clear(at, center):
+			nearest = distance
+			target = slot
+	if target < 0:
+		return
+	var desk: RumblePickup = pickups[arena.workstation_desks[target]]
+	desk.set_available(false)
+	_settle_supported_props(desk)
+	desk_blast_returns[target] = _now() + DESK_GRENADE_SECONDS
+
+
+func _restore_blasted_desks(now: float) -> void:
+	for slot: int in desk_blast_returns.keys():
+		if desk_blast_returns[slot] > now:
+			continue
+		var desk: RumblePickup = pickups[arena.workstation_desks[slot]]
+		if phase == "setup":
+			_restore_supply(desk, true)
+			_restore_supply(pickups[arena.workstation_monitors[slot]], true)
+			var keyboard: RumblePickup = pickups[arena.workstation_keyboards[slot]]
+			_restore_supply(keyboard, true)
+			for actor_id: int in desk_slots:
+				var kit: DeskSupplies = desk_kits.get(actor_id)
+				if desk_slots[actor_id] == slot and kit and kit.modes[0] != DeskSupplies.ON_DESK:
+					keyboard.hide()
+		elif not _restore_supply(desk):
+			# Once combat starts, give an employee time to move out of the footprint.
+			desk_blast_returns[slot] = now + 0.25
+			continue
+		desk_blast_returns.erase(slot)
+
+
+func _clear_desk_grenades() -> void:
+	desk_smoke_until = 0.0
+	desk_blast_returns.clear()
+	arena.set_workstation_smoke(false, Vector3.ZERO)
 
 
 func _desk_command(id: int, command: Dictionary) -> void:
@@ -605,6 +666,7 @@ func _safe_spawn(id: int) -> Vector3:
 
 
 func _reset_round_world() -> void:
+	_clear_desk_grenades()
 	local_radar_pings.clear()
 	local_radar_until = 0.0
 	arena.set_felled_mask(0)
@@ -2608,6 +2670,11 @@ func combat_event(kind: String, who: int, victim: int, at: Vector3, weapon: Stri
 	if not component_id.is_empty() and Catalog.kinds().has(weapon):
 		material = str(Catalog.component(weapon, component_id).get("material", material))
 	match kind:
+		"desk_blast":
+			effects.burst(at, Color("e8ae68"), 1.3)
+			audio.play_impact("wood", at, 0.9)
+		"desk_smoke":
+			audio.play_impact("soft", at, 0.45)
 		"gust":
 			audio.play_blower(at)
 			if actor:
@@ -2732,6 +2799,7 @@ func _process(delta: float) -> void:
 				(multiplayer.multiplayer_peer as ENetMultiplayerPeer).disconnect_peer(id)
 		if phase == "idle":
 			return
+		_restore_blasted_desks(_now())
 		if phase in ["running", "overtime"] and not actors.is_empty():
 			active_round_play += delta
 		remaining -= delta
@@ -2780,6 +2848,9 @@ func _process(delta: float) -> void:
 		remaining = maxf(0.0, remaining - delta)
 	if ui:
 		_update_local_ui(delta)
+		var camera := get_viewport().get_camera_3d()
+		if camera:
+			arena.set_workstation_smoke(desk_smoke_until > _now(), camera.global_position)
 
 
 func _finish_round() -> void:
@@ -3043,7 +3114,8 @@ func _snapshot(incremental: bool = false) -> Dictionary:
 	var bots: Array = []
 	for minion: Minion in minions.values():
 		bots.append(minion.capture_physics())
-	return {"frame": snapshot_serial, "sim_time": float(Engine.get_physics_frames()) / Engine.physics_ticks_per_second, "round": round_number, "phase": phase, "time": remaining, "actors": people, "shots": shots, "planes": flying_planes, "supplies": supplies, "drops": drops, "minions": bots, "event": event_name, "roof": roof.capture(now), "trees": arena.felled_mask, "segway": [segway.rider, segway.transform]}
+	return {"frame": snapshot_serial, "sim_time": float(Engine.get_physics_frames()) / Engine.physics_ticks_per_second, "round": round_number, "phase": phase, "time": remaining, "actors": people, "shots": shots, "planes": flying_planes, "supplies": supplies, "drops": drops, "minions": bots, "event": event_name, "roof": roof.capture(now), "trees": arena.felled_mask, "segway": [segway.rider, segway.transform],
+		"desk_smoke": maxf(0.0, desk_smoke_until - now)}
 
 
 @rpc("authority", "reliable")
@@ -3177,6 +3249,7 @@ func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
 				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	remaining = state.time
 	event_name = state.event
+	desk_smoke_until = _now() + float(state.get("desk_smoke", 0.0))
 	if new_round:
 		roof.reveal_banner_until = 0.0
 	roof.apply(state.roof, _now())
