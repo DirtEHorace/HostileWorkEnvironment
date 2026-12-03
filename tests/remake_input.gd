@@ -186,7 +186,8 @@ func _run() -> void:
 	check(actor.position.distance_to(before) > 0.5, "physical W moves actor")
 	key(KEY_CTRL, true)
 	await wait_real(0.08)
-	check(actor._motor_input.get("slide", false), "physical Ctrl engages brace")
+	var walking := {"move": Vector2.UP}
+	check(actor._motor_input.get("slide", false) and actor._wish_velocity(walking.merged({"slide": true})).is_equal_approx(actor._wish_velocity(walking)), "holding Ctrl does not reduce walking speed")
 	key(KEY_CTRL, false)
 	key(KEY_W, false)
 	await wait_real(0.8)

@@ -263,15 +263,14 @@ func _wish_velocity(input: Dictionary) -> Vector3:
 	if riding:
 		return wish * 12.0
 	wish *= RUN_SPEED if bool(input.get("sprint", false)) else WALK_SPEED
-	return wish * 0.45 if grapple_target != 0 or bool(input.get("slide", false)) else wish
+	return wish * 0.45 if grapple_target != 0 else wish
 
 
 func _physics_process(delta: float) -> void:
 	if simulation_enabled:
 		var wish := _wish_velocity(_motor_input)
-		var brace := bool(_motor_input.get("slide", false))
 		var jump: bool = grapple_holder == 0 and grapple_target == 0 and _motor_input.get("jump", false)
-		_rig.step(delta, wish, aim_yaw, jump and not _jump_held and not riding, not piloting and motor_enabled and health > 0.0 and dead_until <= Time.get_ticks_msec() * 0.001, brace and not riding, riding, aim_pitch)
+		_rig.step(delta, wish, aim_yaw, jump and not _jump_held and not riding, not piloting and motor_enabled and health > 0.0 and dead_until <= Time.get_ticks_msec() * 0.001, riding, aim_pitch)
 		last_input_tick = int(_motor_input.get("input_tick", last_input_tick))
 		_jump_held = jump
 	else:

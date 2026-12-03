@@ -319,7 +319,7 @@ func _clears_contacts(motion: Vector3, normals: Array[Vector3]) -> bool:
 	return true
 
 
-func step(delta: float, wish: Vector3, yaw: float, jump: bool, motors: bool, brace: bool = false, riding: bool = false, aim_pitch := 0.0) -> void:
+func step(delta: float, wish: Vector3, yaw: float, jump: bool, motors: bool, riding: bool = false, aim_pitch := 0.0) -> void:
 	stagger = maxf(0.0, stagger - delta)
 	jump_lock = maxf(0.0, jump_lock - delta)
 	var pelvis := bodies[0]
@@ -340,7 +340,7 @@ func step(delta: float, wish: Vector3, yaw: float, jump: bool, motors: bool, bra
 	if not motors:
 		in_jump = false
 		return
-	var strength := (0.35 if brace else 0.18) if stagger > 0.0 else 1.0
+	var strength := 0.18 if stagger > 0.0 else 1.0
 	var support := 0.0
 	if grounded:
 		in_jump = false
@@ -372,7 +372,7 @@ func step(delta: float, wish: Vector3, yaw: float, jump: bool, motors: bool, bra
 		elif i >= 7:
 			pitch = sin(phase + (PI if i >= 9 else 0.0)) * minf(speed / 8.2, 1.0) * 0.65
 		elif i >= 3:
-			pitch = -0.65 if brace else -sin(phase + (PI if i >= 5 else 0.0)) * minf(speed / 8.2, 1.0) * 0.4
+			pitch = -sin(phase + (PI if i >= 5 else 0.0)) * minf(speed / 8.2, 1.0) * 0.4
 		var desired := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch)
 		var error := (desired * body.global_basis.inverse()).get_rotation_quaternion().normalized()
 		if error.w < 0.0:
@@ -380,7 +380,7 @@ func step(delta: float, wish: Vector3, yaw: float, jump: bool, motors: bool, bra
 		var axis := Vector3(error.x, error.y, error.z)
 		var rotation_error := axis.normalized() * (2.0 * atan2(axis.length(), error.w)) if axis.length() > 0.00001 else Vector3.ZERO
 		# Inertia-scaled PD torque, no orientation assignment or angular locks.
-		var angular_accel := (rotation_error * (165.0 if brace else 130.0) - body.angular_velocity * 22.0) * strength
+		var angular_accel := (rotation_error * 130.0 - body.angular_velocity * 22.0) * strength
 		var inverse_inertia := body.get_inverse_inertia_tensor()
 		if absf(inverse_inertia.determinant()) > 0.000001:
 			body.apply_torque((inverse_inertia.inverse() * angular_accel).limit_length(body.mass * 35.0))

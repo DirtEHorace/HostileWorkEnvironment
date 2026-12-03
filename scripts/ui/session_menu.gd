@@ -161,8 +161,8 @@ func _input(event: InputEvent) -> void:
 					continue
 				for existing: InputEvent in InputMap.action_get_events(action):
 					if existing.is_match(binding):
-						_binding_prompt.text = "Already bound to %s. Choose another input; Escape cancels." % action.capitalize()
-						_binding_buttons[_capture_action][int(_capture_controller)].text = "Used by %s. Retry / Esc cancels" % action.capitalize()
+						_binding_prompt.text = "Already bound to %s. Choose another input; Escape cancels." % _action_label(action)
+						_binding_buttons[_capture_action][int(_capture_controller)].text = "Used by %s. Retry / Esc cancels" % _action_label(action)
 						return
 			for existing: InputEvent in InputMap.action_get_events(_capture_action):
 				if _is_controller(existing) == _capture_controller:
@@ -329,10 +329,14 @@ func _decode_binding(fields: Variant) -> InputEvent:
 	return null
 
 
+func _action_label(action: String) -> String:
+	return "Break free / Descend" if action == "slide" else action.capitalize()
+
+
 func _begin_binding(action: String, controller: bool) -> void:
 	_capture_action = action
 	_capture_controller = controller
-	_binding_prompt.text = "%s: press %s. Escape cancels." % [action.capitalize(), "a controller button or move an axis" if controller else "a key or mouse button"]
+	_binding_prompt.text = "%s: press %s. Escape cancels." % [_action_label(action), "a controller button or move an axis" if controller else "a key or mouse button"]
 	_binding_buttons[action][int(controller)].text = "Press pad button / axis; Esc cancels" if controller else "Press key / mouse button; Esc cancels"
 
 
@@ -440,7 +444,7 @@ func _build_ui() -> void:
 		_binding_prompt = _label(_settings, "", 16)
 		_cancel_binding()
 		for action: String in _default_bindings:
-			_label(_settings, action.capitalize(), 16)
+			_label(_settings, _action_label(action), 16)
 			var keys := _button(_settings, "", _begin_binding.bind(action, false))
 			var pad := _button(_settings, "", _begin_binding.bind(action, true))
 			for button: Button in [keys, pad]:

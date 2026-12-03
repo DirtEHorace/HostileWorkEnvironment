@@ -367,7 +367,7 @@ func client() -> void:
 				saw_punch = true
 				if id == victim_id:
 					# A headless viewport can't capture the mouse. Send the
-					# same continuous brace command as a playing client.
+					# same continuous escape command as a playing client.
 					game.set_physics_process(false)
 					game.input_command.rpc_id(1, {"move": Vector2.ZERO, "slide": true})
 		elif saw_punch:

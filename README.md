@@ -74,14 +74,14 @@ On the host, use `readlink /opt/hwe/current` to see the deployed revision, `jour
 - The circular top-right minimap shows the current floor's authored walls, partitions, and large furnishings, plus your facing and any security-camera pings.
 - Consecutive KOs bank server-authoritative rewards at 3, 6, 9, and 12 kills: Paperwork Airstrike, Security Camera Access, Human Resource Firing, and the M16 Active Shooter. A KO resets the victim's streak.
 - Banked rewards fill icons in the bottom-right ability bar. `F` activates the highest banked reward first, so a later 6-kill reward must be used before an earlier 3-kill reward; left mouse still detonates a plane in flight.
-- With empty hands, aim at a nearby employee and hold **Interact** to grapple. Tap **Attack** to punch and release **Interact** to let go. If grabbed, hold **Brace** for one second to escape.
+- With empty hands, aim at a nearby employee and hold **Interact** to grapple. Tap **Attack** to punch and release **Interact** to let go. If grabbed, hold **Break free** for one second to escape.
 - Scoreboards show score and deaths. Supplies replenish during the match.
 
 ### Roof Access
 
 After one minute of combat with players in the round, everyone sees **ROOF ACCESS REVEALED**. Find the glowing **Roof Access** door and the oversized glowing **Helicopter Key** inside. The door can appear on walls, cubicles, floors, ceilings, or stairs; consecutive rounds use different surface types and key locations. Interact to enter the stairwell. While carrying the key, you can throw it for one 1.5-damage hit and recover it, but can't drop it or grab something else.
 
-Bring the key to the rooftop military gunship and interact to board. Use your movement controls to fly, **Jump** to ascend, and **Brace** to descend. Look to aim and use **Attack** to fire a visible missile; the HUD shows the 3.2-second reload. Thrown props damage the gunship, and the glowing **Cuck Chair** outside destroys it in one hit. An airborne crash scatters a rotor blade, landing skid, and cowling panel that players can grab and throw. The gunship stays destroyed until the next round.
+Bring the key to the rooftop military gunship and interact to board. Use your movement controls to fly, **Jump** to ascend, and **Descend** to lower the gunship. Look to aim and use **Attack** to fire a visible missile; the HUD shows the 3.2-second reload. Thrown props damage the gunship, and the glowing **Cuck Chair** outside destroys it in one hit. An airborne crash scatters a rotor blade, landing skid, and cowling panel that players can grab and throw. The gunship stays destroyed until the next round.
 
 Jump off the roof to fight in the grounds, then return through the **Main Entrance** and reception lobby stairs.
 
@@ -95,7 +95,7 @@ Default controller labels use the Xbox/Godot convention; physical labels vary by
 | Look | Mouse | Right stick |
 | Sprint | `Shift` | Left-stick click |
 | Jump | `Space` | A |
-| Brace (stronger balance, slower movement) | `Ctrl` | B |
+| Break free / Descend | `Ctrl` | B |
 | Grab / drop / swap / enter door / board or exit helicopter | `E` | X |
 | Throw next piece / fire a helicopter missile | Left mouse | Right trigger |
 | Activate killstreak (otherwise shove) | `F` | Right shoulder |
@@ -104,7 +104,7 @@ Default controller labels use the Xbox/Godot convention; physical labels vary by
 | Hold standings | `Tab` | Back / View |
 | Menu | `Esc` | Start / Menu |
 
-Settings provides separate keyboard/mouse and controller rebinding for gameplay actions, conflict rejection, and restore defaults. Right-stick look is read directly and is not remappable through that action UI; there is no dedicated controller-look sensitivity setting. Start opens the menu; B braces. Brace retains the old `slide` action identifier and its saved bindings. The `shove` binding is contextual: `F` / right shoulder activates the highest banked killstreak, then drives its active plane, M16, or HR marking; with nothing banked or active it shoves. With empty hands, `attack` grapples a nearby employee, while `shove` punches or falls back to the usual shove. Gameplay hints reflect current bindings; the HUD identifies the next piece, remaining count, and active reward.
+Settings provides separate keyboard/mouse and controller rebinding for gameplay actions, conflict rejection, and restore defaults. Right-stick look is read directly and is not remappable through that action UI; there is no dedicated controller-look sensitivity setting. Start opens the menu. The `shove` binding is contextual: `F` / right shoulder activates the highest banked killstreak, then drives its active plane, M16, or HR marking; with nothing banked or active it shoves. With empty hands, `attack` grapples a nearby employee, while `shove` punches or falls back to the usual shove. Gameplay hints reflect current bindings; the HUD identifies the next piece, remaining count, and active reward.
 
 Settings apply locally and persist in `user://session_settings.cfg`: mouse sensitivity, FOV, master/SFX/ambience volumes, reduced motion, reduced flashes, toggle sprint, player name, and bindings. Opening the menu or losing focus releases the cursor and cancels charging; the match keeps running.
 

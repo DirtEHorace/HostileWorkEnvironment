@@ -532,7 +532,6 @@ func _refresh_bindings() -> void:
 	_attack_binding = _binding("attack", "LMB")
 	_charge_binding = _binding("charged_throw", "RMB")
 	var shove := _binding("shove", "F")
-	var slide := _binding("slide", "CTRL")
 	var grab := _binding("interact", "E")
 	var standings := _binding("scoreboard", "TAB")
 	var movement := "/".join([_binding("move_forward", "W"), _binding("move_left", "A"), _binding("move_back", "S"), _binding("move_right", "D")])
@@ -541,7 +540,7 @@ func _refresh_bindings() -> void:
 	if is_instance_valid(_locker_footer):
 		_locker_footer.text = "A to choose     B to close" if using_controller else "%s or Esc to close" % grab
 	_lobby_controls.text = "%s move     %s jump     %s killstreak / shove" % [movement, _binding("jump", "SPACE"), shove]
-	_hud_controls.text = "%s GRAB / DROP     %s KILLSTREAK / SHOVE     %s BRACE     %s STANDINGS" % [grab, shove, slide, standings]
+	_hud_controls.text = "%s GRAB / DROP     %s KILLSTREAK / SHOVE     %s STANDINGS" % [grab, shove, standings]
 	_board_controls.text = "%s / BACK TO WORK" % standings
 	_weapon_hint.text = THROW_HINT % [_attack_binding, _charge_binding, WeaponCatalog.FULL_CHARGE_SECONDS]
 
@@ -907,7 +906,7 @@ func update_hud(state: Dictionary) -> void:
 	_room.text = str(state.get("room", "OFFICE FLOOR")).to_upper()
 	_health.text = str(health)
 	_health_bar.value = health
-	_status.text = "OFFLINE" if not alive else ("PROTECTED" if protected else ("CRITICAL" if health <= 25 else ("BRACED" if bool(state.get("brace", false)) else "ACTIVE")))
+	_status.text = "OFFLINE" if not alive else ("PROTECTED" if protected else ("CRITICAL" if health <= 25 else "ACTIVE"))
 	_status.visible = _status.text != "ACTIVE"
 	_diagram.update_parts(state.get("kind", ""), state.get("parts", PackedStringArray()))
 	_diagram.visible = not _diagram.kind.is_empty()

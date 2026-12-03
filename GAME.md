@@ -5,7 +5,7 @@ This document describes the current `res://remake/Rumble.tscn` implementation, n
 ## Core Loop
 
 1. Spawn with 100 health and a five-component Executive Chair.
-2. Force-walk, sprint, jump, and brace around the two-floor office.
+2. Walk, sprint, and jump around the two-floor office.
 3. Grab a highlighted physical furnishing or recover disarmed debris with `E`.
 4. Left-click to throw the next visible component immediately, or hold right mouse and release to boost that same piece, reaching maximum charge at 0.5 seconds.
 5. Shove at close range, then score KOs and rearm.
@@ -23,11 +23,11 @@ One **RPG (Rapid Performance Grader)** appears at a random indoor arena spawn ea
 
 `RumbleActor` is a `Node3D`, not a `CharacterBody3D` controller. Its always-physical rig has eleven `RigidBody3D` limbs connected by ten limited `ConeTwistJoint3D` joints. Ground-support springs, inertia-scaled angular PD torque, and a force-driven walking motor balance and move it; jumps apply impulses. Limbs exclude each other from collision but collide with the office, furniture, projectiles, and other actors. Art follows those bodies.
 
-`Ctrl` / controller B now means **BRACE**: movement target speed falls to 45%, while angular balance and stagger recovery strength increase. The old `slide` input action and saved rebinding identity remain. KO sets `motor_enabled = false`; the same collidable bodies fall for three seconds, then reset with motors enabled. There is no separately spawned corpse or corpse weapon.
+KO sets `motor_enabled = false`; the same collidable bodies fall for three seconds, then reset with motors enabled. There is no separately spawned corpse or corpse weapon.
 
 ## Match Rules
 
-Empty-handed employees can hold Interact while aiming at another employee within 1.5 metres to grapple. A spring pulls the grabbing forearm toward the defender’s chest. Attack delivers a 10-damage punch every 0.4 seconds while held. Release Interact to let go; defenders can hold Brace continuously for one second to escape. Bots automatically struggle. Both players’ grapple roles and physical limb poses replicate from the server.
+Empty-handed employees can hold Interact while aiming at another employee within 1.5 metres to grapple. A spring pulls the grabbing forearm toward the defender’s chest. Attack delivers a 10-damage punch every 0.4 seconds while held. Release Interact to let go; defenders can hold Break free for one second to escape. Bots automatically struggle. Both players’ grapple roles and physical limb poses replicate from the server.
 
 | Rule | Implemented Value |
 | --- | --- |
@@ -130,7 +130,7 @@ The dedicated server waits for the first registered human before starting the br
 
 After 60 seconds of active play, a shared HUD announcement reveals the emissive white door and oversized matching key indoors. The door can surface on floors, ceilings, stairs, cubicle panels, interior hallways, or shell walls. It does not reuse the previous round's surface type, and the key does not reuse its previous location. Interacting takes an employee to a three-flight stairwell with a return door and roof landing. The office key blocks other pickups and can be thrown for 1.5 damage once per throw, then recovered. It drops on KO or disconnect; a lost key returns indoors.
 
-The key unlocks the military gunship for the round. A pilot can fly within the grounds, use Jump and Brace to change altitude, and aim a visible missile with a 3.2-second HUD reload timer. Direct and clear blast hits one-shot damageable opponents. Missiles that strike an exterior panel remove both its art and collision. Armed thrown items damage the 150-HP airframe. The glowing Cuck Chair spawns by a random tree, facing the building, when the first employee enters the door; its hit KOs an opponent or destroys the helicopter outright. Destroyed helicopters do not return until the next round. An airborne crash scatters a physical rotor blade, landing skid, and cowling panel that can be picked up and thrown.
+The key unlocks the military gunship for the round. A pilot can fly within the grounds, use Jump and Descend to change altitude, and aim a visible missile with a 3.2-second HUD reload timer. Direct and clear blast hits one-shot damageable opponents. Missiles that strike an exterior panel remove both its art and collision. Armed thrown items damage the 150-HP airframe. The glowing Cuck Chair spawns by a random tree, facing the building, when the first employee enters the door; its hit KOs an opponent or destroys the helicopter outright. Destroyed helicopters do not return until the next round. An airborne crash scatters a physical rotor blade, landing skid, and cowling panel that can be picked up and thrown.
 
 Players can jump off the roof to fight on bounded grounds and walk back into the building via the main entrance, reception lobby, and stairs. Bots can route between the office and grounds; the helicopter objective is player-operated.
 
