@@ -80,7 +80,7 @@ Unlike the RPG, the extinguisher tank needs charge >= 0.8 (0.4 seconds held) for
 
 ### Workstations And Alt Abilities
 
-During setup, **Office Supply** sells one-round upgrades for chairs, monitors, desks and tables. Everyone starts with two company credits; each upgrade costs one and can be refunded until regulation. Unpurchased items use their default throw. **Slacquer** is a shared `#general` channel: employees at their computers can read and send timestamped messages, including arrivals partway through setup. Messages reset each round. Protocol 20 requires matching client and server builds.
+During setup players can look around while seated. Face the CRT and press Interact to use its screen; Esc or controller B returns to looking around. The first tab, **Slacquer**, opens to a shared `#general` channel with timestamped messages, including history for arrivals partway through setup. Messages reset each round. The **Powerups** tab sells one-round upgrades for chairs, monitors, desks and tables. Everyone starts with two company credits; each upgrade costs one and can be refunded until regulation. Unpurchased items use their default throw. Protocol 21 requires matching client and server builds.
 
 The break room remains a safe zone: employees inside take no damage, cannot start throws, shoves, or grapples, and are ignored by NPC targeting and CRT bots.
 

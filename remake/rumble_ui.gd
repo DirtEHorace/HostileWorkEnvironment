@@ -72,6 +72,11 @@ var _scoreboard_rows: VBoxContainer
 var _results_signature := ""
 var _scoreboard_signature := ""
 var desktop: Control
+var crt := SubViewport.new()
+var desk_hint: Label
+var _details: PanelContainer
+var _members: Label
+var _presence: Label
 var _desk_clock: Label
 var _balance: Label
 var _shop: BoxContainer
@@ -82,7 +87,7 @@ var _buy_buttons := {}
 var _owned := PackedStringArray()
 var _transcript: RichTextLabel
 var _composer: LineEdit
-var _messages := PackedStringArray()
+var _messages: Array[Dictionary] = []
 var _unread := 0
 var _desk_round := -1
 
@@ -663,23 +668,43 @@ func _build_reports() -> void:
 
 
 func _build_desktop() -> void:
-	desktop = _screen()
-	desktop.mouse_filter = Control.MOUSE_FILTER_STOP
-	var shade := ColorRect.new()
-	shade.color = Color("183333af")
-	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	desktop.add_child(shade)
-	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	desk_hint = _label(_root, "", 17, Color.WHITE)
+	desk_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	desk_hint.add_theme_constant_override("outline_size", 5)
+	desk_hint.add_theme_color_override("font_outline_color", Color("241329"))
+	_place(desk_hint, Vector2(0, 1), Vector2.ONE, Vector4(0, -53, 0, -16))
+	desk_hint.hide()
+	crt.size = Vector2i(900, 630)
+	crt.disable_3d = true
+	crt.handle_input_locally = true
+	crt.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	add_child(crt)
+	desktop = Control.new()
+	desktop.theme = _root.theme
+	crt.add_child(desktop)
+	desktop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var sheet := _panel(desktop)
-	_place(sheet, Vector2(0.06, 0.07), Vector2(0.94, 0.93), Vector4.ZERO)
+	sheet.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	sheet.add_theme_stylebox_override("panel", _flat(Color("ffffff"), 0))
 	var column := _box(sheet)
-	var bar := _box(column, true)
-	var title := _label(bar, "QuarterOS  /  Employee Desktop", 20)
+	column.add_theme_constant_override("separation", 0)
+	var chrome := _panel(column)
+	chrome.add_theme_stylebox_override("panel", _flat(Color("2c102e"), 8))
+	var bar := _box(chrome, true)
+	_label(bar, "● ● ●", 16, Color("ecad91"))
+	var title := _label(bar, "QuarterOS   /   Hostile HQ", 16, Color.WHITE)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_desk_clock = _label(bar, "", 18, ORANGE)
-	var tabs := _box(column, true)
-	_shop_tab = _button(tabs, "Office Supply", _select_app.bind(false))
-	_chat_tab = _button(tabs, "Slacquer", _select_app.bind(true))
+	_chat_tab = _button(bar, "Slacquer", _select_app.bind(true))
+	_shop_tab = _button(bar, "Powerups", _select_app.bind(false))
+	for tab: Button in [_chat_tab, _shop_tab]:
+		tab.toggle_mode = true
+		tab.add_theme_stylebox_override("normal", _flat(Color("412341"), 7))
+		tab.add_theme_stylebox_override("hover", _flat(Color("694368"), 7))
+		tab.add_theme_stylebox_override("pressed", _flat(Color("754d75"), 7))
+		tab.add_theme_stylebox_override("hover_pressed", _flat(Color("754d75"), 7))
+		for state in ["font_color", "font_hover_color", "font_focus_color", "font_pressed_color", "font_hover_pressed_color"]:
+			tab.add_theme_color_override(state, Color.WHITE)
+	_desk_clock = _label(bar, "", 15, Color.WHITE)
 	_shop = _box(column)
 	_shop.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_balance = _label(_shop, "", 18)
@@ -700,16 +725,39 @@ func _build_desktop() -> void:
 		_wrap(_label(info, LoadoutRules.summary(kind), 13, MUTED))
 		_buy_buttons[kind] = _button(row, "Buy", func() -> void: purchase_requested.emit(kind, kind not in _owned))
 	_chat = _box(column, true)
+	_chat.add_theme_constant_override("separation", 0)
 	_chat.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var ribbon := _panel(_chat)
+	ribbon.add_theme_stylebox_override("panel", _flat(Color("28102c"), 7))
+	var badges := _box(ribbon)
+	for badge: Array in [["HQ", "12639a"], ["HR", "bc782b"]]:
+		var tile := _panel(badges)
+		tile.add_theme_stylebox_override("panel", _flat(Color(badge[1]), 5))
+		_label(tile, badge[0], 16, Color.WHITE)
 	var rail := _panel(_chat)
-	rail.add_theme_stylebox_override("panel", _style(Color("49354d")))
+	rail.add_theme_stylebox_override("panel", _flat(Color("421640"), 10))
+	rail.custom_minimum_size.x = 156
 	var channels := _box(rail)
-	_label(channels, "Slacquer", 20, PAPER)
-	_label(channels, "WORKSPACE\nHostile HQ\n\nCHANNELS\n●  #general", 14, PAPER)
-	var channel := _box(_chat)
-	channel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_label(channel, "#general", 19)
-	_wrap(_label(channel, "For all employees. This meeting could have been a message.", 13, MUTED))
+	_label(channels, "Hostile HQ  ⌄", 19, Color.WHITE)
+	_presence = _label(channels, "", 14, Color("a5ddbe"))
+	_presence.clip_text = true
+	channels.add_child(HSeparator.new())
+	_label(channels, "⌄  Channels", 15, Color("e0cddd"))
+	var active := _panel(channels)
+	active.add_theme_stylebox_override("panel", _flat(Color("10679d"), 6))
+	_label(active, "#  general", 16, Color.WHITE)
+	var paper := _panel(_chat)
+	paper.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	paper.add_theme_stylebox_override("panel", _flat(Color.WHITE, 12))
+	var channel := _box(paper)
+	var header := _box(channel, true)
+	var channel_name := _label(header, "#general", 24, INK)
+	channel_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var details_toggle := _button(header, "ⓘ  Details", func() -> void: _details.visible = not _details.visible)
+	details_toggle.size_flags_horizontal = Control.SIZE_SHRINK_END
+	details_toggle.add_theme_stylebox_override("normal", _flat(Color("f3f3f4"), 7))
+	_wrap(_label(channel, "Company-wide  •  This meeting could have been a message.", 14, MUTED))
+	channel.add_child(HSeparator.new())
 	_transcript = RichTextLabel.new()
 	_transcript.scroll_following = true
 	_transcript.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -722,8 +770,43 @@ func _build_desktop() -> void:
 	_composer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	compose.add_child(_composer)
 	_composer.text_submitted.connect(_submit_message)
-	_button(compose, "Send", func() -> void: _submit_message(_composer.text))
+	var send := _button(compose, "Send", func() -> void: _submit_message(_composer.text))
+	send.size_flags_horizontal = Control.SIZE_SHRINK_END
+	send.add_theme_stylebox_override("normal", _flat(Color("247557"), 9))
+	send.add_theme_color_override("font_color", Color.WHITE)
+	_details = _panel(_chat)
+	_details.custom_minimum_size.x = 155
+	_details.add_theme_stylebox_override("panel", _flat(Color("f4f4f5"), 9))
+	var detail_col := _box(_details)
+	_label(detail_col, "Details", 20)
+	_label(detail_col, "#general", 15, MUTED)
+	detail_col.add_child(HSeparator.new())
+	_label(detail_col, "About", 17)
+	_wrap(_label(detail_col, "Topic\nMandatory voluntary conversation.", 14, MUTED))
+	detail_col.add_child(HSeparator.new())
+	_label(detail_col, "Clocked in", 17)
+	_members = _wrap(_label(detail_col, "", 13, MUTED))
 	desktop.hide()
+
+
+func _flat(color: Color, margin: int) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = color
+	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+		style.set_content_margin(side, margin)
+	return style
+
+
+func update_members(employee: String, names: PackedStringArray) -> void:
+	_presence.text = "●  " + employee
+	_members.text = "\n".join(names)
+
+
+func focus_app() -> void:
+	if _chat.visible:
+		_composer.grab_focus()
+	else:
+		_shop_tab.grab_focus()
 
 
 func _submit_message(text: String) -> void:
@@ -734,6 +817,8 @@ func _submit_message(text: String) -> void:
 
 
 func _select_app(chat: bool) -> void:
+	_chat_tab.set_pressed_no_signal(chat)
+	_shop_tab.set_pressed_no_signal(not chat)
 	_shop.visible = not chat
 	_chat.visible = chat
 	if chat:
@@ -748,16 +833,20 @@ func update_desktop(seconds: float, owned: PackedStringArray, history: Array, qu
 		desktop.show()
 		_hud.hide()
 		_feed.hide()
-		_select_app(false)
+		crt.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		desk_hint.show()
+		_select_app(true)
+		_details.show()
 		_composer.clear()
 		_messages.clear()
 		_transcript.text = ""
+		_draw_chat()
 		_unread = 0
 		_chat_tab.text = "Slacquer"
 		for entry: Dictionary in history:
 			if entry.round == quarter:
-				receive_message(entry.line)
-		_shop_tab.grab_focus()
+				receive_message(entry)
+		crt.gui_release_focus()
 	_desk_clock.text = "Shift starts in %02ds" % maxi(0, ceili(seconds))
 	_owned = owned
 	_balance.text = "Office Supply   /   %d company credits available" % (LoadoutRules.DESK_CREDITS - owned.size())
@@ -767,20 +856,44 @@ func update_desktop(seconds: float, owned: PackedStringArray, history: Array, qu
 		button.disabled = kind not in owned and owned.size() >= LoadoutRules.DESK_CREDITS
 
 
-func receive_message(line: String) -> void:
+func receive_message(entry: Dictionary) -> void:
 	if not desktop.visible:
 		return
-	_messages.append(line)
+	_messages.append(entry)
 	if _messages.size() > 40:
 		_messages.remove_at(0)
-	_transcript.text = "\n\n".join(_messages)
+	_draw_chat()
 	if not _chat.visible:
 		_unread += 1
 		_chat_tab.text = "Slacquer  (%d)" % _unread
 
 
+func _draw_chat() -> void:
+	_transcript.clear()
+	_transcript.push_bold()
+	_transcript.add_text("Welcome to #general\n")
+	_transcript.pop()
+	_transcript.add_text("Your quarter starts here. Say hi to the next cubicle.\n\n")
+	for entry: Dictionary in _messages:
+		var sender := str(entry.sender)
+		_transcript.push_bgcolor(Color.from_hsv(posmod(sender.hash(), 360) / 360.0, 0.65, 0.53))
+		_transcript.push_color(Color.WHITE)
+		_transcript.add_text(" " + sender.left(2).to_upper() + " ")
+		_transcript.pop()
+		_transcript.pop()
+		_transcript.push_bold()
+		_transcript.add_text("  " + sender)
+		_transcript.pop()
+		_transcript.push_color(MUTED)
+		_transcript.add_text("   " + str(entry.stamp))
+		_transcript.pop()
+		_transcript.add_text("\n" + str(entry.text) + "\n\n")
+
+
 func close_desktop() -> void:
 	if desktop.visible:
+		crt.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		desk_hint.hide()
 		desktop.hide()
 		_composer.clear()
 		_hud.show()

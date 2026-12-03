@@ -785,7 +785,7 @@ func _update_visibility() -> void:
 			if child is Node3D and not child is CollisionShape3D:
 				var show_fist := grapple_target != 0 and body in [_rig.bodies[4], _rig.bodies[6]]
 				child.visible = not piloting and (not is_local or not alive or show_fist)
-	_view.visible = alive and is_local and not piloting
+	_view.visible = alive and is_local and not piloting and camera.is_current()
 	_world_carry.visible = alive and not is_local and not _rifle_active and not bool(get_meta("physical_hold", false))
 	_view_carry.visible = alive and not _rifle_active and not bool(get_meta("physical_hold", false))
 	if is_instance_valid(_rifle_art):

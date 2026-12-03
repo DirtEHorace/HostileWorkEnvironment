@@ -13,7 +13,7 @@ const Effects = preload("res://remake/rumble_effects.gd")
 const RoofAccess = preload("res://remake/roof_access.gd")
 const Minion = preload("res://remake/rumble_minion.gd")
 const LoadoutRules = preload("res://remake/loadouts.gd")
-const PROTOCOL := 20
+const PROTOCOL := 21
 const CHAT_LIMIT := 40
 const MESSAGE_LENGTH := 240
 const POWER_TOOLS := ["chainsaw", "leaf_blower"]
@@ -61,6 +61,9 @@ var minions: Dictionary = {}
 ## Actor ID -> upgrades purchased for this round.
 var loadouts: Dictionary = {}
 var desk_slots: Dictionary = {}
+const WorkstationView = preload("res://remake/workstation_view.gd")
+var desk_view: WorkstationView
+var wait_for_desk_keys := false
 var chat_history: Array = []
 var chat_ready: Dictionary = {}
 var minion_serial := 0
@@ -86,6 +89,9 @@ var phase := "lobby":
 		if phase == value:
 			return
 		if phase == "setup":
+			if desk_view:
+				wait_for_desk_keys = value == "running" and desk_view.focused
+				desk_view.stop()
 			for id: int in desk_slots:
 				actors[id].leave_workstation(arena.workstation_chairs[desk_slots[id]])
 			desk_slots.clear()
@@ -210,6 +216,10 @@ func _ready() -> void:
 		add_child(menu)
 		menu.leave_requested.connect(leave_session)
 		menu.open_changed.connect(_menu_changed)
+		desk_view = WorkstationView.new()
+		desk_view.ui = ui
+		desk_view.menu = menu
+		add_child(desk_view)
 		ui.name_input.text = menu.player_name
 		ui.join_requested.connect(join_game)
 		ui.leave_requested.connect(leave_session)
@@ -613,11 +623,18 @@ func _menu_changed(open: bool) -> void:
 		sprint_latched = false
 		local_charge = -1.0
 		_send_action("cancel")
-	elif phase in ["setup", "results"]:
+	elif phase == "setup" and desk_view and desk_view.actor:
+		desk_view.set_focus(desk_view.focused)
+	elif phase == "results":
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
 func _input_active() -> bool:
+	if wait_for_desk_keys:
+		for action in ["move_forward", "move_back", "move_left", "move_right", "jump", "attack", "interact", "slide", "sprint"]:
+			if Input.is_action_pressed(action):
+				return false
+		wait_for_desk_keys = false
 	return not dedicated and phase in ["running", "overtime"] and not menu.is_open and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 
 
@@ -1505,12 +1522,12 @@ func locker_index(id: int) -> int:
 func desk_message(quarter: int, stamp: String, sender: String, text: String) -> void:
 	if quarter < round_number:
 		return
-	var line := "%s   %s\n%s" % [sender, stamp, text]
-	chat_history.append({"round": quarter, "line": line})
+	var entry := {"round": quarter, "sender": sender, "stamp": stamp, "text": text}
+	chat_history.append(entry)
 	if chat_history.size() > CHAT_LIMIT:
 		chat_history.pop_front()
 	if ui and quarter == round_number:
-		ui.receive_message(line)
+		ui.receive_message(entry)
 
 
 func _blow(actor: RumbleActor, tool: RumblePickup) -> void:
@@ -2659,9 +2676,17 @@ func _update_local_ui(delta: float) -> void:
 		return
 	_refresh_lockers()
 	if phase == "setup":
+		var slot := int(actor.get_meta("desk_slot", desk_slots.get(actor.actor_id, -1)))
+		if slot < 0 or slot >= arena.workstation_monitors.size():
+			return
 		ui.update_desktop(remaining, loadouts.get(actor.actor_id, PackedStringArray()), chat_history, round_number)
-		if not menu.is_open:
-			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		if desk_view.actor != actor:
+			desk_view.start(actor, arena.workstation_chairs[slot], pickups[arena.workstation_monitors[slot]])
+		desk_view.update_eye(delta)
+		var names := PackedStringArray()
+		for employee: RumbleActor in actors.values():
+			names.append(employee.nickname)
+		ui.update_members(actor.nickname, names)
 		return
 	# The local view draws its own held object; tell it when that is an upright shield.
 	actor.set_meta("shielding", is_shielding(actor))
@@ -2823,6 +2848,8 @@ func _snapshot(incremental: bool = false) -> Dictionary:
 		streak["radar_remaining"] = maxf(0.0, float(streak.get("radar_until", 0.0)) - now)
 		people.append({"id": actor.actor_id, "name": actor.nickname, "bot": actor.is_bot, "rig": actor.capture_physics(), "held": int(held_bodies.get(actor.actor_id, -1)), "y": actor.aim_yaw, "a": actor.aim_pitch, "hp": actor.health, "s": actor.score, "d": actor.deaths, "w": actor.weapon_kind, "parts": actor.remaining_parts.duplicate(), "protect": maxf(0.0, actor.protected_until - now), "dead": maxf(0.0, actor.dead_until - now), "charging": charge_starts.has(actor.actor_id), "charge": _charge_fraction(float(charge_starts.get(actor.actor_id, now))), "alts": PackedStringArray(loadouts.get(actor.actor_id, PackedStringArray())), "seat": maxf(0.0, actor.seated_until - now), "ks": streak})
 		people.back()["roof_warp"] = int(actor.get_meta("roof_warp", 0))
+		if phase == "setup":
+			people.back()["desk_slot"] = desk_slots.get(actor.actor_id, -1)
 		people.back()["grip"] = actor.grapple_target
 		people.back()["grabbed"] = actor.grapple_holder
 		if not actor.is_bot:
@@ -3002,6 +3029,8 @@ func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
 		var actor: RumbleActor = actors.get(id)
 		if fresh:
 			actor = _spawn_actor(id, data.name, data.bot)
+		if phase == "setup":
+			actor.set_meta("desk_slot", int(data.get("desk_slot", -1)))
 		var revived := actor.health <= 0.0 and float(data.hp) > 0.0
 		var warped := int(actor.get_meta("roof_warp", 0)) != int(data.roof_warp)
 		actor.set_meta("roof_warp", int(data.roof_warp))

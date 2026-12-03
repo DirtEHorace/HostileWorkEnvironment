@@ -10,7 +10,7 @@ var release := ""
 
 
 func physics_checks(authoritative: bool) -> void:
-	check(game.PROTOCOL == 20, "Protocol 20: desk purchases and chat")
+	check(game.PROTOCOL == 21, "Protocol 21: in-world workstations and structured chat history")
 	var state: Dictionary = game._snapshot()
 	check(state.frame is int and state.supplies.size() == game.arena.pickup_spawns.size() and state.planes.is_empty(), "frame, supplies, and empty plane state")
 	for data: Dictionary in state.actors:
@@ -473,7 +473,7 @@ func client() -> void:
 		await process_frame
 	check(game.uses_alt(id, "chair"), "Office Supply button purchase arrives in the authoritative loadout")
 	for human in humans():
-		check(("Desk check %d" % human) in game.ui._transcript.text, "Slacquer delivers each employee's message")
+		check(("Desk check %d" % human) in game.ui._transcript.get_parsed_text(), "Slacquer delivers each employee's message")
 	game.leave_session()
 	check(game.actors.is_empty() and game.remote_targets.is_empty() and game.snapshot_parts.is_empty(), "client leave clears replicated state")
 	if "--late" not in OS.get_cmdline_user_args():

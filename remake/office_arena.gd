@@ -48,6 +48,7 @@ const BAY_FINISHES := {
 
 var spawn_points: Array[Vector3] = []
 var workstation_chairs: Array[Vector3] = []
+var workstation_monitors: Array[int] = []
 var break_door: StaticBody3D
 var locker_labels: Array[Label3D] = []
 var pickup_spawns: Array[Dictionary] = []
@@ -791,10 +792,13 @@ func _chart(at: Vector3, title: String, variant: int) -> void:
 	_fixture_art = null
 
 
-func _desk(at: Vector3, yaw: float = 0.0) -> int:
+func _desk(at: Vector3, yaw: float = 0.0, workstation := false) -> int:
 	var desk_id: int = _pickup("desk", at, yaw + PI)
 	var facing: Basis = Basis(Vector3.UP, yaw)
-	_pickup("monitor", at + facing * Vector3(-0.08, 0, -0.17), yaw + PI, desk_id)
+	var monitor := _pickup("monitor", at + facing * Vector3(-0.08, 0, -0.17), yaw + PI, desk_id)
+	if workstation:
+		workstation_monitors.append(monitor)
+		workstation_chairs.append(to_global(at + facing * Vector3(0, 0, 0.95)))
 	_pickup("keyboard", at + facing * Vector3(0, 0, 0.25), yaw, desk_id)
 	_pickup("chair", at + facing * Vector3(0, 0, 0.95), yaw)
 	return desk_id
@@ -886,9 +890,7 @@ func _build_department_floor(y: float, level: int) -> void:
 		for column in range(4):
 			var x: float = -8.4 + float(column) * 5.6
 			var z: float = -1.5 + float(row) * 4.6
-			_desk(Vector3(x, y, z))
-			if level == 0:
-				workstation_chairs.append(Vector3(x, y, z + 0.95))
+			_desk(Vector3(x, y, z), 0.0, level == 0)
 			_pickup("cubicle_panel", Vector3(x, y, z - 0.85))
 			_pickup("cubicle_return", Vector3(x - 1.7, y, z - 0.07), PI/2)
 	# Meeting rooms west/east; door gaps face the central work floor.

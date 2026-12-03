@@ -1,0 +1,137 @@
+extends Node3D
+## Client-only seated camera and pointer projection onto the physical CRT.
+
+var ui: RumbleUI
+var menu: SessionMenu
+var actor: RumbleActor
+var screen := MeshInstance3D.new()
+var eye := Camera3D.new()
+var chair_eye := Vector3.ZERO
+var focused := false
+var yaw := 0.0
+var pitch := 0.0
+var looking_ahead := true
+
+
+func _ready() -> void:
+	physics_interpolation_mode = PHYSICS_INTERPOLATION_MODE_OFF
+	add_child(eye)
+	eye.near = 0.025
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.50, 0.35)
+	screen.mesh = quad
+	screen.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_texture = ui.crt.get_texture()
+	screen.material_override = mat
+	add_child(screen)
+	screen.hide()
+
+
+func start(employee: RumbleActor, chair: Vector3, monitor: RumblePickup) -> void:
+	actor = employee
+	chair_eye = chair + Vector3.UP * 1.30
+	screen.reparent(monitor, false)
+	# The authored CRT's glass faces local -Z. Keep its bezel and case visible.
+	screen.transform = Transform3D(Basis(Vector3.UP, PI), Vector3(0, 0.41, -0.253))
+	screen.show()
+	looking_ahead = true
+	eye.global_position = chair_eye
+	eye.look_at(screen.global_position)
+	yaw = eye.rotation.y
+	pitch = eye.rotation.x
+	eye.make_current()
+	set_focus(false)
+
+
+func stop() -> void:
+	if not is_instance_valid(actor):
+		return
+	ui.crt.gui_release_focus()
+	focused = false
+	screen.hide()
+	screen.reparent(self, false)
+	actor.camera.make_current()
+	actor = null
+
+
+func set_focus(value: bool) -> void:
+	focused = value
+	if not menu.is_open:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if focused else Input.MOUSE_MODE_CAPTURED
+	if focused:
+		ui.focus_app()
+	else:
+		ui.crt.gui_release_focus()
+	update_eye(0.0)
+
+
+func update_eye(delta: float) -> void:
+	if not is_instance_valid(actor):
+		return
+	if focused:
+		var face := screen.global_transform
+		var aspect := get_viewport().get_visible_rect().size.aspect()
+		eye.fov = 44.0
+		var depth := maxf(0.35, 0.50 / aspect) / (1.58 * tan(deg_to_rad(eye.fov * 0.5)))
+		eye.global_transform = Transform3D(face.basis.orthonormalized(), face.origin + face.basis.z.normalized() * depth)
+	else:
+		if not menu.is_open:
+			for device in Input.get_connected_joypads():
+				var look := Vector2(Input.get_joy_axis(device, JOY_AXIS_RIGHT_X), Input.get_joy_axis(device, JOY_AXIS_RIGHT_Y))
+				if look.length() > 0.18:
+					looking_ahead = false
+					yaw -= look.x * delta * 2.8
+					pitch = clampf(pitch - look.y * delta * 2.3, -1.4, 1.4)
+		eye.fov = actor.camera.fov
+		eye.global_position = chair_eye
+		if looking_ahead:
+			eye.look_at(screen.global_position)
+			yaw = eye.rotation.y
+			pitch = eye.rotation.x
+		else:
+			eye.rotation = Vector3(pitch, yaw, 0)
+	var forward := -eye.global_basis.z
+	var aligned := forward.dot(eye.global_position.direction_to(screen.global_position)) > 0.95
+	ui.desk_hint.text = "Esc / B   •   Look around" if focused else ("%s   •   Use computer" % ui._binding("interact", "E") if aligned else "Look toward your computer to use it")
+
+
+func screen_pixel(mouse: Vector2) -> Vector2:
+	var origin := screen.to_local(eye.project_ray_origin(mouse))
+	var ray := screen.global_basis.inverse() * eye.project_ray_normal(mouse)
+	if ray.z >= -0.0001:
+		return Vector2(-1, -1)
+	var hit := origin - ray * (origin.z / ray.z)
+	return (Vector2(hit.x / 0.50, -hit.y / 0.35) + Vector2(0.5, 0.5)) * Vector2(ui.crt.size)
+
+
+func _input(event: InputEvent) -> void:
+	if not is_instance_valid(actor) or menu.is_open:
+		return
+	if not focused:
+		if event is InputEventMouseMotion:
+			if event.relative.is_zero_approx():
+				return
+			looking_ahead = false
+			yaw -= event.relative.x * menu.mouse_sensitivity
+			pitch = clampf(pitch - event.relative.y * menu.mouse_sensitivity, -1.4, 1.4)
+			update_eye(0.0)
+		elif event.is_action_pressed("interact") and not event.is_echo() and -eye.global_basis.z.dot(eye.global_position.direction_to(screen.global_position)) > 0.95:
+			set_focus(true)
+			get_viewport().set_input_as_handled()
+		return
+	if event.is_action_pressed("ui_cancel") or (event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_B):
+		set_focus(false)
+	elif event is InputEventMouse:
+		var mapped := event.duplicate() as InputEventMouse
+		mapped.position = screen_pixel(event.position)
+		mapped.global_position = mapped.position
+		if mapped is InputEventMouseMotion:
+			mapped.relative = mapped.position - screen_pixel(event.position - event.relative)
+		ui.crt.push_input(mapped, true)
+	elif event is InputEventKey or event is InputEventJoypadButton or event is InputEventJoypadMotion:
+		ui.crt.push_input(event, true)
+	else:
+		return
+	get_viewport().set_input_as_handled()
