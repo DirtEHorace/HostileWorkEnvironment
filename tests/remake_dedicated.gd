@@ -10,7 +10,7 @@ var release := ""
 
 
 func physics_checks(authoritative: bool) -> void:
-	check(game.PROTOCOL == 30, "Protocol 30: revised Annex and shared pickup IDs")
+	check(game.PROTOCOL == 31, "Protocol 31: The Atrium layout and shared pickup IDs")
 	var state: Dictionary = game._snapshot()
 	check(state.frame is int and state.supplies.size() == game.arena.pickup_spawns.size() and state.planes.is_empty(), "frame, supplies, and empty plane state")
 	for data: Dictionary in state.actors:

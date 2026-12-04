@@ -6,6 +6,7 @@ const TYPES := {
 	"workstation": "Workstation", "combat_spawn": "Combat spawn", "filing_wall": "Static wall",
 	"cubicle_panel": "Cubicle panel", "plant": "Plant", "table": "Table", "chair": "Chair",
 	"copier": "Copier", "water_cooler": "Water cooler", "couch": "Couch",
+	"cabinet": "Cabinet", "lamp": "Lamp", "whiteboard": "Whiteboard", "bin": "Bin", "fridge": "Fridge",
 }
 const GRID := 0.5
 var _layout := Arena.annex_defaults()
@@ -31,7 +32,7 @@ var _eye: Camera3D
 
 
 func _ready() -> void:
-	get_window().title = "The Annex — Blockout Workshop"
+	get_window().title = "The Atrium — Blockout Workshop"
 	var overlay := CanvasLayer.new()
 	add_child(overlay)
 	overlay.add_child(_plan)
@@ -42,7 +43,7 @@ func _ready() -> void:
 	overlay.add_child(_toolbar)
 	_toolbar.position = Vector2(16, 12)
 	var title := Label.new()
-	title.text = "THE ANNEX / BLOCKOUT WORKSHOP"
+	title.text = "THE ATRIUM / BLOCKOUT WORKSHOP"
 	title.add_theme_font_size_override("font_size", 23)
 	_toolbar.add_child(title)
 	var bar := HBoxContainer.new()
@@ -119,25 +120,21 @@ func _draw_plan() -> void:
 		_plan.draw_line(_map_point(Vector2(-half.x, z)), _map_point(Vector2(half.x, z)), Color(1, 1, 1, 0.09))
 	_rect(Vector2.ZERO, Arena.ANNEX_SKYLIGHT, Color(0.56, 0.78, 0.86, 0.72), false)
 	_draw_structure()
-	for ramp: Vector2 in Arena.ANNEX_RAMPS:
-		var width: float = Arena.ANNEX_RAMP_WIDTH
-		var depth: float = Arena.ANNEX_RAMP_BOTTOM - Arena.ANNEX_RAMP_TOP
-		_rect(Vector2(ramp.x, ramp.y * 10), Vector2(width, depth), Color("46575c"))
+	for stair: Array in Arena.annex_stairs(_architecture):
+		var bottom: Vector2 = stair[0]
+		var top: Vector2 = stair[1]
+		var width: float = Arena.ANNEX_STAIR_WIDTH
+		var across := (top - bottom).normalized().orthogonal()
+		_rect((bottom + top) * 0.5, (top - bottom).abs() + across.abs() * width, Color("46575c"))
 		for step in range(1, 20):
-			var center := Vector2(ramp.x, ramp.y * (Arena.ANNEX_RAMP_BOTTOM - step * 0.4))
-			_plan.draw_line(_map_point(center - Vector2.RIGHT * width * 0.5),
-				_map_point(center + Vector2.RIGHT * width * 0.5), Color("a0a8a6"))
+			var center := bottom.lerp(top, float(step) / 20.0)
+			_plan.draw_line(_map_point(center - across * width * 0.5),
+				_map_point(center + across * width * 0.5), Color("a0a8a6"))
 		for side: int in [-1, 1]:
-			var x: float = ramp.x + side * Arena.ANNEX_RAIL_OFFSET
-			var bottom := Vector2(x, ramp.y * Arena.ANNEX_RAMP_BOTTOM)
-			var top := Vector2(x, ramp.y * Arena.ANNEX_RAMP_TOP)
-			_plan.draw_line(_map_point(bottom), _map_point(top), Color("80c5d1"), 2.0)
-			for post in range(1, 8):
-				_plan.draw_circle(_map_point(bottom.lerp(top, float(post) / depth)), 2.1, Color("c5edf0"))
+			var offset := across * side * width * 0.5
+			_plan.draw_line(_map_point(bottom + offset), _map_point(top + offset), Color("80c5d1"), 2.0)
 		if _show_routes:
-			var bottom := _map_point(Vector2(ramp.x, ramp.y * Arena.ANNEX_RAMP_BOTTOM))
-			var top := _map_point(Vector2(ramp.x, ramp.y * Arena.ANNEX_RAMP_TOP))
-			_plan.draw_dashed_line(bottom, top, Color("f0b56f"), 3.0, 8.0)
+			_plan.draw_dashed_line(_map_point(bottom), _map_point(top), Color("f0b56f"), 3.0, 8.0)
 	_draw_markers()
 
 
@@ -148,7 +145,7 @@ func _draw_structure() -> void:
 		var size: Vector3 = piece.size
 		if _structure_on_floor(piece):
 			var selected := index == _selected_structure
-			var color := Color("9cdae0") if piece.kind == "rail" else Color("e7e7de")
+			var color := Color("9cdae0") if piece.kind in ["rail", "parapet"] else Color("e7e7de")
 			var width := maxf(size.x, 4.0 / _map_scale()) if selected else size.x
 			var depth := maxf(size.z, 4.0 / _map_scale()) if selected else size.z
 			_rect(Vector2(at.x, at.z), Vector2(width, depth), Color("ffca80") if selected else color)
@@ -157,7 +154,7 @@ func _draw_structure() -> void:
 
 
 func _structure_on_floor(piece: Dictionary) -> bool:
-	if piece.kind not in ["wall", "rail"]:
+	if piece.kind not in ["wall", "rail", "parapet"]:
 		return false
 	var center: Vector3 = piece.position
 	var half_height: float = piece.size.y * 0.5
@@ -211,8 +208,7 @@ func _on_floor(at: Vector3) -> bool:
 
 func _can_place(at: Vector3) -> bool:
 	if _floor > 0.0:
-		var from_center := absf(absf(at.x) - Arena.ANNEX_GALLERY_X)
-		return from_center <= Arena.ANNEX_GALLERY.x * 0.5 - 0.2 and absf(at.z) <= Arena.ANNEX_GALLERY.y * 0.5 - 0.2
+		return Arena.annex_on_gallery(Vector2(at.x, at.z), _architecture)
 	return absf(at.x) < Arena.ANNEX_HALF_SIZE.x and absf(at.z) < Arena.ANNEX_HALF_SIZE.y
 
 
@@ -253,7 +249,7 @@ func _set_structure_mode(enabled: bool) -> void:
 	_edit_structure = enabled
 	_kind.disabled = enabled
 	_clear_selection()
-	_set_status("Click a wall or railing and drag to move it." if enabled else
+	_set_status("Click a wall or half-wall and drag to move it." if enabled else
 		"Click empty space to place; click and drag a fixture to move it.")
 	_plan.queue_redraw()
 
@@ -271,7 +267,7 @@ func _structure_input(event: InputEvent) -> void:
 			var piece: Dictionary = _architecture[_selected_structure]
 			_set_status("%s selected · Drag to move, Rotate to turn 90°, or Delete to remove." % piece.kind.capitalize())
 		else:
-			_set_status("Click one of the white walls or blue gallery railings on this floor.")
+			_set_status("Click one of the white walls or blue half-walls on this floor.")
 		_plan.queue_redraw()
 	elif event is InputEventMouseMotion and _dragging and _selected_structure >= 0:
 		var delta: Vector2 = (event.position - _drag_origin) / _map_scale()
@@ -313,7 +309,7 @@ func _toggle_floor() -> void:
 	_floor = Arena.SECOND_FLOOR_Y if _floor == 0.0 else 0.0
 	_floor_button.text = "Level: Ground" if _floor == 0.0 else "Level: Mezzanine"
 	_clear_selection()
-	_set_status("White: walls · Teal: doorways · Blue: railings · Gold: stairs up")
+	_set_status("White: walls · Teal: doorways · Blue: half-walls · Gold: stairs up")
 	_plan.queue_redraw()
 
 
@@ -371,12 +367,12 @@ func _load(path := SAVE_PATH) -> void:
 				or not entry.position.is_finite() or not entry.get("yaw") is float or not is_finite(entry.yaw):
 			_set_status("Invalid fixture in saved layout.")
 			return
-	var architecture: Variant = file.get_value("annex", "architecture", Arena.annex_architecture())
+	var architecture: Variant = file.get_value("annex", "architecture", Arena.annex_legacy_architecture())
 	if not architecture is Array or architecture.size() > 200:
 		_set_status("Invalid architecture in saved layout.")
 		return
 	for piece in architecture:
-		if not piece is Dictionary or piece.get("kind") not in ["wall", "rail", "door", "gallery", "office roof"] \
+		if not piece is Dictionary or piece.get("kind") not in ["wall", "rail", "parapet", "door", "gallery", "office roof"] \
 				or not piece.get("position") is Vector3 or not piece.position.is_finite() \
 				or not piece.get("size") is Vector3 or not piece.size.is_finite() \
 				or minf(piece.size.x, minf(piece.size.y, piece.size.z)) <= 0.0:
@@ -466,4 +462,5 @@ func _physics_process(delta: float) -> void:
 	var ray := PhysicsRayQueryParameters3D.create(origin, origin - _eye.global_basis.z * 35.0, 1 | 4)
 	var hit := get_world_3d().direct_space_state.intersect_ray(ray)
 	var distance := "35m+" if hit.is_empty() else "%.1fm" % origin.distance_to(hit.position)
-	_walk_hint.text = "WASD walk · Shift sprint · Space jump · Esc return to plan   |   Sightline: %s\n\n+" % distance
+	_walk_hint.text = "WASD walk · Shift sprint · Space jump · Esc return to plan   |   %s · Sightline: %s\n\n+" \
+		% [_world.room_name(_walk_rig.global_position), distance]

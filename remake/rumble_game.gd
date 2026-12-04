@@ -16,7 +16,7 @@ const LoadoutRules = preload("res://remake/loadouts.gd")
 const Personnel = preload("res://remake/personnel.gd")
 const ArenaBallot = preload("res://remake/arena_ballot.gd")
 const StudioSplash = preload("res://remake/studio_splash.gd")
-const PROTOCOL := 30
+const PROTOCOL := 31
 const DESK_GRENADE_SECONDS := DeskSupplies.RESET_SECONDS
 const DESK_GRENADE_REACH := 2.4
 const FOOD_POISON_SECONDS := 5.0
@@ -191,7 +191,7 @@ func _ready() -> void:
 			listen_port = clampi(arg.get_slice("=", 1).to_int(), 1024, 65535)
 		elif arg.begins_with("--join="):
 			join_address = arg.trim_prefix("--join=")
-	_build_arena("annex" if "--annex" in args else "office")
+	_build_arena("annex" if "--atrium" in args or "--annex" in args else "office")
 	add_child(segway)
 	roof = RoofAccess.new()
 	roof.game = self

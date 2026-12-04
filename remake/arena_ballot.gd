@@ -1,6 +1,6 @@
 extends RefCounted
 
-const MAPS := {"office": "Hostile HQ", "annex": "The Annex"}
+const MAPS := {"office": "Hostile HQ", "annex": "The Atrium"}
 const SPECIAL := {"stay": "Stay Here", "random": "Random"}
 
 
