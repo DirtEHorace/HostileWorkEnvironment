@@ -156,6 +156,8 @@ Manual playtesting is still needed for movement and aiming feel, physical contro
 
 Open `tools/AnnexWorkshop.tscn` and run the current scene in Godot, or run `godot --path . res://tools/AnnexWorkshop.tscn`. The floor plan shows walls, doors, stairs, and railings. Select a prop type and click an open spot to place it on the half-metre grid. Drag markers to move them, use **Rotate** or **Delete** on the selection, and use the **Level** button to switch floors. On the mezzanine, place fixtures on either shaded deck. **Walk / Validate** builds a first-person walk-through with a sightline readout; press Esc to return to the plan. **Save Layout** writes `user://annex_layout.cfg`; **Fresh Layout** restores the default plan without overwriting that file. Workshop edits are separate from the multiplayer map.
 
+Turn on **Edit Walls & Rails** to select the default walls and gallery railings. Drag to move a section, use **Rotate** for a quarter turn, or use **Delete** to remove it. The walk-through and saved layout use the edited structure. Layouts saved before this option keep their fixtures and open with the default walls.
+
 ## Current Limits
 
 Loose furnishings use compound rigid-body collision; toilet lids, fridge doors, cabinet doors, and copier lids have limited hinges, desk drawers have limited sliders, and chair bases swivel on vertical hinges. Missiles can remove authored exterior wall sections; floors, stairs, and interior structures remain fixed. Physical collisions can move bodies; ordinary furniture contacts do not automatically cause health damage.

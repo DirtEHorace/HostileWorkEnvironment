@@ -119,6 +119,24 @@ func run() -> void:
 	workshop._fresh_layout()
 	check(workshop._layout.size() == initial_fixtures and workshop._floor == 0.0,
 		"Fresh Layout restores the default design in memory")
+	workshop._set_structure_mode(true)
+	workshop._toggle_floor()
+	click_plan_at(workshop, Vector2(8.52, 0))
+	check(workshop._selected_structure >= 0 and workshop._architecture[workshop._selected_structure].kind == "rail",
+		"gallery railings can be selected in structure mode")
+	workshop._toggle_floor()
+	drag_plan_to(workshop, Vector2(16.35, -4.5), Vector2(16.85, -4.5))
+	var moved_index: int = workshop._selected_structure
+	check(moved_index >= 0 and is_equal_approx(workshop._architecture[moved_index].position.x, 16.85),
+		"dragging a default wall translates it on the half-metre grid")
+	var save_path := "user://annex_test_%d.cfg" % OS.get_process_id()
+	workshop._save(save_path)
+	workshop._fresh_layout()
+	check(is_equal_approx(workshop._architecture[moved_index].position.x, 16.35),
+		"fresh layout also restores the original walls")
+	workshop._load(save_path)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(save_path))
+	check(is_equal_approx(workshop._architecture[moved_index].position.x, 16.85), "the moved wall survives save and load")
 	workshop._start_walk()
 	await physics_frame
 	await physics_frame
@@ -126,6 +144,9 @@ func run() -> void:
 	check(workshop._world.validate_navigation() and workshop._eye.is_current(),
 		"the editable blockout starts a first-person walk-through with valid routes")
 	var space: PhysicsDirectSpaceState3D = workshop.get_world_3d().direct_space_state
+	var moved_wall := space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(15, 1.5, -4.5), Vector3(18, 1.5, -4.5), 1))
+	check(not moved_wall.is_empty() and is_equal_approx(moved_wall.position.x, 16.76),
+		"walking the layout uses the moved wall for collision")
 	check(space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(-11, 4.95, 0), Vector3(11, 4.95, 0), 1)).is_empty(),
 		"the balconies retain a clear cross-atrium sightline")
 	check(not space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(-11, 4.95, -4.5), Vector3(21, 1.5, -4.5), 1)).is_empty(),
@@ -141,11 +162,24 @@ func run() -> void:
 
 
 func click_plan_at(workshop: Node3D, at: Vector2) -> void:
+	drag_plan_to(workshop, at, at)
+
+
+func drag_plan_to(workshop: Node3D, from: Vector2, to: Vector2) -> void:
 	var click := InputEventMouseButton.new()
 	click.button_index = MOUSE_BUTTON_LEFT
-	click.position = workshop._map_point(at)
+	click.position = workshop._map_point(from)
 	click.global_position = click.position
 	click.pressed = true
 	root.push_input(click, true)
+	if from != to:
+		var drag := InputEventMouseMotion.new()
+		drag.button_mask = MOUSE_BUTTON_MASK_LEFT
+		drag.position = workshop._map_point(to)
+		drag.global_position = drag.position
+		drag.relative = drag.position - click.position
+		root.push_input(drag, true)
+		click.position = drag.position
+		click.global_position = drag.global_position
 	click.pressed = false
 	root.push_input(click, true)

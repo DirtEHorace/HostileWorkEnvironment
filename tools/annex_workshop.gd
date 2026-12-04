@@ -12,6 +12,10 @@ var _layout := Arena.annex_defaults()
 var _architecture := Arena.annex_architecture()
 var _footprints: Dictionary[String, Vector2] = {}
 var _selected := -1
+var _selected_structure := -1
+var _edit_structure := false
+var _drag_origin := Vector2.ZERO
+var _structure_origin := Vector3.ZERO
 var _floor := 0.0
 var _dragging := false
 var _show_routes := true
@@ -50,6 +54,10 @@ func _ready() -> void:
 	_floor_button.text = "Level: Ground"
 	_floor_button.pressed.connect(_toggle_floor)
 	bar.add_child(_floor_button)
+	var structure := CheckButton.new()
+	structure.text = "Edit Walls & Rails"
+	structure.toggled.connect(_set_structure_mode)
+	bar.add_child(structure)
 	var routes := CheckButton.new()
 	routes.text = "Routes"
 	routes.button_pressed = true
@@ -65,6 +73,7 @@ func _ready() -> void:
 	_button(bar, "Fresh Layout", _fresh_layout)
 	_toolbar.add_child(_status)
 	_set_status("Click empty space to place; click and drag a marker to move it.")
+	structure.button_pressed = "--edit-structure" in OS.get_cmdline_user_args()
 	overlay.add_child(_walk_hint)
 	_walk_hint.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	_walk_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -133,17 +142,26 @@ func _draw_plan() -> void:
 
 
 func _draw_structure() -> void:
-	for piece: Dictionary in _architecture:
+	for index in _architecture.size():
+		var piece: Dictionary = _architecture[index]
 		var at: Vector3 = piece.position
 		var size: Vector3 = piece.size
-		match piece.kind:
-			"wall", "rail":
-				if at.y - size.y * 0.5 <= _floor + 0.05 and at.y + size.y * 0.5 > _floor + 0.1:
-					_rect(Vector2(at.x, at.z), Vector2(size.x, size.z),
-						Color("9cdae0") if piece.kind == "rail" else Color("e7e7de"))
-			"door":
-				if _floor == 0.0:
-					_rect(Vector2(at.x, at.z), Vector2(size.x, size.z), Color("6ca89c"))
+		if _structure_on_floor(piece):
+			var selected := index == _selected_structure
+			var color := Color("9cdae0") if piece.kind == "rail" else Color("e7e7de")
+			var width := maxf(size.x, 4.0 / _map_scale()) if selected else size.x
+			var depth := maxf(size.z, 4.0 / _map_scale()) if selected else size.z
+			_rect(Vector2(at.x, at.z), Vector2(width, depth), Color("ffca80") if selected else color)
+		elif piece.kind == "door" and _floor == 0.0:
+			_rect(Vector2(at.x, at.z), Vector2(size.x, size.z), Color("6ca89c"))
+
+
+func _structure_on_floor(piece: Dictionary) -> bool:
+	if piece.kind not in ["wall", "rail"]:
+		return false
+	var center: Vector3 = piece.position
+	var half_height: float = piece.size.y * 0.5
+	return center.y - half_height <= _floor + 0.05 and center.y + half_height > _floor + 0.1
 
 
 func _draw_markers() -> void:
@@ -154,7 +172,7 @@ func _draw_markers() -> void:
 			continue
 		var pos := _map_point(Vector2(at.x, at.z))
 		var color := Color("7fcaa6") if entry.kind in ["plant", "combat_spawn"] else Color("aaa0c6")
-		if i == _selected:
+		if not _edit_structure and i == _selected:
 			color = Color("ffca80")
 		var half := _fixture_size(entry.kind) * _map_scale() * 0.5
 		var outline := PackedVector2Array()
@@ -165,7 +183,7 @@ func _draw_markers() -> void:
 		_plan.draw_polyline(outline, color, 2.0 if i == _selected else 1.25)
 		_plan.draw_circle(pos, 4.0, color)
 		_plan.draw_line(pos, pos + Vector2.UP.rotated(-entry.yaw) * 9, color, 2.0)
-		if i == _selected:
+		if not _edit_structure and i == _selected:
 			_plan.draw_string_outline(ThemeDB.fallback_font, pos + Vector2(10, -10), TYPES[entry.kind],
 				HORIZONTAL_ALIGNMENT_LEFT, -1, 14, 4, Color("24222a"))
 			_plan.draw_string(ThemeDB.fallback_font, pos + Vector2(10, -10), TYPES[entry.kind],
@@ -199,6 +217,9 @@ func _can_place(at: Vector3) -> bool:
 
 
 func _plan_input(event: InputEvent) -> void:
+	if _edit_structure:
+		_structure_input(event)
+		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		_dragging = event.pressed
 		if not event.pressed:
@@ -228,6 +249,61 @@ func _plan_input(event: InputEvent) -> void:
 			_plan.queue_redraw()
 
 
+func _set_structure_mode(enabled: bool) -> void:
+	_edit_structure = enabled
+	_kind.disabled = enabled
+	_clear_selection()
+	_set_status("Click a wall or railing and drag to move it." if enabled else
+		"Click empty space to place; click and drag a fixture to move it.")
+	_plan.queue_redraw()
+
+
+func _structure_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		_dragging = false
+		if not event.pressed:
+			return
+		_selected_structure = _structure_at(event.position)
+		if _selected_structure >= 0:
+			_dragging = true
+			_drag_origin = event.position
+			_structure_origin = _architecture[_selected_structure].position
+			var piece: Dictionary = _architecture[_selected_structure]
+			_set_status("%s selected · Drag to move, Rotate to turn 90°, or Delete to remove." % piece.kind.capitalize())
+		else:
+			_set_status("Click one of the white walls or blue gallery railings on this floor.")
+		_plan.queue_redraw()
+	elif event is InputEventMouseMotion and _dragging and _selected_structure >= 0:
+		var delta: Vector2 = (event.position - _drag_origin) / _map_scale()
+		var target := _structure_origin + Vector3(snappedf(delta.x, GRID), 0.0, snappedf(delta.y, GRID))
+		if absf(target.x) <= Arena.ANNEX_HALF_SIZE.x and absf(target.z) <= Arena.ANNEX_HALF_SIZE.y:
+			_architecture[_selected_structure].position = target
+			_plan.queue_redraw()
+
+
+func _structure_at(point: Vector2) -> int:
+	var closest := -1
+	var best := 7.0
+	for i in _architecture.size():
+		var piece: Dictionary = _architecture[i]
+		if not _structure_on_floor(piece):
+			continue
+		var center := _map_point(Vector2(piece.position.x, piece.position.z))
+		var half := Vector2(piece.size.x, piece.size.z) * _map_scale() * 0.5
+		var delta := (point - center).abs() - half
+		var distance := Vector2(maxf(0, delta.x), maxf(0, delta.y)).length()
+		if distance < best:
+			best = distance
+			closest = i
+	return closest
+
+
+func _clear_selection() -> void:
+	_selected = -1
+	_selected_structure = -1
+	_dragging = false
+
+
 func _position_on_plan(point: Vector2) -> Vector3:
 	var meters := (point - _map_point(Vector2.ZERO)) / _map_scale()
 	return Vector3(snappedf(meters.x, GRID), _floor, snappedf(meters.y, GRID))
@@ -236,19 +312,28 @@ func _position_on_plan(point: Vector2) -> Vector3:
 func _toggle_floor() -> void:
 	_floor = Arena.SECOND_FLOOR_Y if _floor == 0.0 else 0.0
 	_floor_button.text = "Level: Ground" if _floor == 0.0 else "Level: Mezzanine"
-	_selected = -1
+	_clear_selection()
 	_set_status("White: walls · Teal: doorways · Blue: railings · Gold: stairs up")
 	_plan.queue_redraw()
 
 
 func _rotate() -> void:
-	if _selected >= 0:
+	if _edit_structure and _selected_structure >= 0:
+		var size: Vector3 = _architecture[_selected_structure].size
+		_architecture[_selected_structure].size = Vector3(size.z, size.y, size.x)
+		_plan.queue_redraw()
+	elif _selected >= 0:
 		_layout[_selected].yaw = fposmod(_layout[_selected].yaw + PI / 4, TAU)
 		_plan.queue_redraw()
 
 
 func _delete() -> void:
-	if _selected >= 0:
+	if _edit_structure and _selected_structure >= 0:
+		_architecture.remove_at(_selected_structure)
+		_clear_selection()
+		_set_status("Structure removed from this layout.")
+		_plan.queue_redraw()
+	elif _selected >= 0:
 		_layout.remove_at(_selected)
 		_selected = -1
 		_plan.queue_redraw()
@@ -256,24 +341,25 @@ func _delete() -> void:
 
 func _fresh_layout() -> void:
 	_layout = Arena.annex_defaults()
-	_selected = -1
-	_dragging = false
+	_architecture = Arena.annex_architecture()
+	_clear_selection()
 	if _floor != 0.0:
 		_toggle_floor()
 	_set_status("Fresh layout loaded. Saved layout is still available under Load Layout.")
 	_plan.queue_redraw()
 
 
-func _save() -> void:
+func _save(path := SAVE_PATH) -> void:
 	var file := ConfigFile.new()
 	file.set_value("annex", "fixtures", _layout)
-	var error := file.save(SAVE_PATH)
-	_set_status("Saved to " + ProjectSettings.globalize_path(SAVE_PATH) if error == OK else error_string(error))
+	file.set_value("annex", "architecture", _architecture)
+	var error := file.save(path)
+	_set_status("Saved to " + ProjectSettings.globalize_path(path) if error == OK else error_string(error))
 
 
-func _load() -> void:
+func _load(path := SAVE_PATH) -> void:
 	var file := ConfigFile.new()
-	if file.load(SAVE_PATH) != OK:
+	if file.load(path) != OK:
 		_set_status("No saved layout found.")
 		return
 	var layout: Variant = file.get_value("annex", "fixtures", [])
@@ -285,8 +371,20 @@ func _load() -> void:
 				or not entry.position.is_finite() or not entry.get("yaw") is float or not is_finite(entry.yaw):
 			_set_status("Invalid fixture in saved layout.")
 			return
+	var architecture: Variant = file.get_value("annex", "architecture", Arena.annex_architecture())
+	if not architecture is Array or architecture.size() > 200:
+		_set_status("Invalid architecture in saved layout.")
+		return
+	for piece in architecture:
+		if not piece is Dictionary or piece.get("kind") not in ["wall", "rail", "door", "gallery", "office roof"] \
+				or not piece.get("position") is Vector3 or not piece.position.is_finite() \
+				or not piece.get("size") is Vector3 or not piece.size.is_finite() \
+				or minf(piece.size.x, minf(piece.size.y, piece.size.z)) <= 0.0:
+			_set_status("Invalid structure in saved layout.")
+			return
 	_layout = layout
-	_selected = -1
+	_architecture.assign(architecture)
+	_clear_selection()
 	_plan.queue_redraw()
 	_set_status("Loaded your saved layout.")
 
@@ -295,6 +393,7 @@ func _start_walk() -> void:
 	_world = Arena.new()
 	_world.map_id = "annex"
 	_world.annex_layout = _layout.duplicate(true)
+	_world.annex_structure = _architecture.duplicate(true)
 	add_child(_world)
 	for id in _world.pickup_spawns.size():
 		var entry: Dictionary = _world.pickup_spawns[id]

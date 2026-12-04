@@ -79,6 +79,7 @@ var key_sites: PackedVector3Array = []
 var exterior_panels: Array[StaticBody3D] = []
 var map_id := "office"
 var annex_layout: Variant = null
+var annex_structure: Variant = null
 const ANNEX_HALF_SIZE := Vector2i(22, 17)
 const ANNEX_ATRIUM := Vector2(17, 20)
 const ANNEX_GALLERY := Vector2(5.5, 12)
@@ -210,7 +211,8 @@ func _build_annex() -> void:
 	_box(Vector3(0, -0.12, 0), Vector3(ANNEX_HALF_SIZE.x * 2, 0.24, ANNEX_HALF_SIZE.y * 2), FLOOR, true)
 	_box(Vector3(0, 0.008, 0), Vector3(ANNEX_ATRIUM.x, 0.012, ANNEX_ATRIUM.y), ANNEX_STONE)
 	_build_annex_skylight()
-	for piece: Dictionary in annex_architecture():
+	var structure: Array = annex_architecture() if annex_structure == null else annex_structure
+	for piece: Dictionary in structure:
 		match piece.kind:
 			"door":
 				_box(piece.position + Vector3.UP * 0.01, piece.size, ANNEX_STEEL)
