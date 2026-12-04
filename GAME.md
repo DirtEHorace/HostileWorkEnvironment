@@ -88,9 +88,9 @@ Face the CRT and press Interact to use its screen; Esc or controller B returns t
 
 **Personnel File** offers **Dress Code** and **Desk Décor** during Morning Brief. Players can also edit their outfit from **Appearance** on the main menu. The game saves cosmetic selections locally and shows them to other players. All prototype choices are available; cosmetics do not change collision, damage, or pickup positions.
 
-**Map Vote** shows live counts for the other arena, **Stay Here** (another round on this arena), and **Random**. Select a tile to vote, select a different tile to switch, or select the same tile again to retract. With no votes, the server chooses a random map; ties are resolved randomly among the leading choices. The winner takes effect at the next Morning Brief. Protocol 29 requires matching client and server builds.
+**Map Vote** shows live counts for the other arena, **Stay Here** (another round on this arena), and **Random**. Select a tile to vote, select a different tile to switch, or select the same tile again to retract. With no votes, the server chooses a random map; ties are resolved randomly among the leading choices. The winner takes effect at the next Morning Brief. Protocol 30 requires matching client and server builds.
 
-**The Annex** is an 8–12-player blockout with a central atrium, neighboring offices and cube farms, and two opposing galleries. Each gallery has two approaches, and gaps in the railings let players drop into the atrium. Walls are fixed; loose office equipment still breaks into throwable parts. Roof objectives are specific to Hostile HQ.
+**The Annex** is an 8–12-player blockout with a tall glass-roofed atrium, enclosed offices and cube farms, and two opposing galleries that face the atrium. Each gallery has two railed stairways, and gaps in the gallery front let players drop into the atrium. Walls are fixed; loose office equipment still breaks into throwable parts. Roof objectives are specific to Hostile HQ.
 
 ### Office food
 

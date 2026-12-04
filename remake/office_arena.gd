@@ -79,7 +79,21 @@ var key_sites: PackedVector3Array = []
 var exterior_panels: Array[StaticBody3D] = []
 var map_id := "office"
 var annex_layout: Variant = null
-const ANNEX_RAMPS := [Vector2(-9, -1), Vector2(-9, 1), Vector2(9, -1), Vector2(9, 1)]
+const ANNEX_HALF_SIZE := Vector2i(22, 17)
+const ANNEX_ATRIUM := Vector2(17, 20)
+const ANNEX_GALLERY := Vector2(5.5, 12)
+const ANNEX_GALLERY_X := 11.25
+const ANNEX_ROOM_WALL := 14.0
+const ANNEX_SKYLIGHT := Vector2(27.8, 33.8)
+const ANNEX_HEIGHT := 10.4
+const ANNEX_RAMPS := [Vector2(-11, -1), Vector2(-11, 1), Vector2(11, -1), Vector2(11, 1)]
+const ANNEX_RAMP_BOTTOM := 14.0
+const ANNEX_RAMP_TOP := 6.0
+const ANNEX_RAMP_WIDTH := 2.6
+const ANNEX_RAIL_OFFSET := 1.39
+const ANNEX_RAIL_HEIGHT := 0.88
+const ANNEX_STEEL := Color("36494e")
+const ANNEX_STONE := Color("dae3df")
 
 
 func _ready() -> void:
@@ -124,45 +138,97 @@ func _finish_navigation() -> void:
 static func annex_defaults() -> Array:
 	var layout := []
 	for side: float in [-1.0, 1.0]:
-		for z: float in [-11.0, -7.0, -3.0, 3.0, 7.0, 11.0]:
-			layout.append({"kind": "workstation", "position": Vector3(side * 15.3, 0, z), "yaw": side * PI / 2})
-		for z: float in [-9.0, 9.0]:
-			layout.append({"kind": "cubicle_panel", "position": Vector3(side * 14.4, 0, z), "yaw": 0.0})
-		for z: float in [-3.0, 3.0]:
-			layout.append({"kind": "filing_wall", "position": Vector3(side * 12.7, 0, z), "yaw": 0.0})
-		for z: float in [-5.1, 5.1]:
-			layout.append({"kind": "filing_wall", "position": Vector3(side * 16.45, 0, z), "yaw": PI / 2})
+		for z: float in [-14.5, -10.5, -4.5, 4.5, 10.5, 14.5]:
+			layout.append({"kind": "workstation", "position": Vector3(side * 19.75, 0, z), "yaw": side * PI / 2})
+		for z: float in [-12.5, 12.5]:
+			layout.append({"kind": "cubicle_panel", "position": Vector3(side * 20.35, 0, z), "yaw": 0.0})
+		for z: float in [-8.0, -3.5, 3.5, 8.0]:
+			layout.append({"kind": "plant", "position": Vector3(side * 6.65, 0, z), "yaw": 0.0})
 		for z: float in [-4.0, 4.0]:
-			layout.append({"kind": "plant", "position": Vector3(side * 2.5, 0, z), "yaw": 0.0})
-			layout.append({"kind": "table", "position": Vector3(side * 10.1, SECOND_FLOOR_Y, z), "yaw": 0.0})
-		for z: float in [-9.0, 0.0, 9.0]:
+			layout.append({"kind": "table", "position": Vector3(side * 12.4, SECOND_FLOOR_Y, z), "yaw": 0.0})
+		for z: float in [-10.0, 0.0, 10.0]:
 			layout.append({"kind": "combat_spawn", "position": Vector3(side * 5, 0, z), "yaw": 0.0})
-		for z: float in [-12.0, 12.0]:
-			layout.append({"kind": "combat_spawn", "position": Vector3(side * 14, 0, z), "yaw": 0.0})
-		layout.append({"kind": "combat_spawn", "position": Vector3(side * 8, SECOND_FLOOR_Y, 0), "yaw": 0.0})
-		layout.append({"kind": "copier", "position": Vector3(side * 16.5, 0, 0), "yaw": side * PI / 2})
-		layout.append({"kind": "water_cooler", "position": Vector3(side * 7.5, 0, 0), "yaw": 0.0})
+		for z: float in [-11.0, 11.0]:
+			layout.append({"kind": "combat_spawn", "position": Vector3(side * 17.8, 0, z), "yaw": 0.0})
+		layout.append({"kind": "combat_spawn", "position": Vector3(side * 10, SECOND_FLOOR_Y, 0), "yaw": 0.0})
+		layout.append({"kind": "copier", "position": Vector3(side * 21.1, 0, -2.0), "yaw": side * PI / 2})
+		layout.append({"kind": "water_cooler", "position": Vector3(side * 21.1, 0, 2.0), "yaw": 0.0})
+		layout.append({"kind": "couch", "position": Vector3(side * 3.4, 0, 0), "yaw": side * PI / 2})
 	return layout
 
 
-func _build_annex() -> void:
-	_box(Vector3(0, -0.12, 0), Vector3(36, 0.24, 32), FLOOR, true)
-	_box(Vector3(0, 7.28, 0), Vector3(36, 0.24, 32), CEILING, true)
-	_box(Vector3(0, 0.008, 0), Vector3(13, 0.012, 14), TILE_FLOOR)
+static func _annex_box(kind: String, at: Vector3, size: Vector3) -> Dictionary:
+	return {"kind": kind, "position": at, "size": size}
+
+
+static func _annex_wall(a: Vector3, b: Vector3, height: float, kind := "wall") -> Dictionary:
+	var span := (b - a).abs()
+	return _annex_box(kind, (a + b) * 0.5 + Vector3.UP * height * 0.5,
+		Vector3(maxf(span.x, 0.18), height, maxf(span.z, 0.18)))
+
+
+static func annex_architecture() -> Array[Dictionary]:
+	var pieces: Array[Dictionary] = []
+	var outer_x := float(ANNEX_HALF_SIZE.x)
+	var outer_z := float(ANNEX_HALF_SIZE.y)
+	var stair_x := absf(ANNEX_RAMPS[0].x)
 	for side: float in [-1.0, 1.0]:
-		_wall(Vector3(-18, 0, side * 16), Vector3(18, 0, side * 16), 7.2)
-		_wall(Vector3(side * 18, 0, -16), Vector3(side * 18, 0, 16), 7.2)
-		_box(Vector3(side * 9, 3.48, 0), Vector3(5.0, 0.24, 12.0), FLOOR, true)
-		_wall(Vector3(side * 11.5, SECOND_FLOOR_Y, -6), Vector3(side * 11.5, SECOND_FLOOR_Y, 6), 0.95)
-		for z: float in [-4.8, 0.0, 4.8]:
-			_wall(Vector3(side * 6.52, SECOND_FLOOR_Y, z - 0.95),
-				Vector3(side * 6.52, SECOND_FLOOR_Y, z + 0.95), 0.95)
-		_label("WEST GALLERY" if side < 0 else "EAST GALLERY", Vector3(side * 6.47, 3.37, 0),
-			36, CREAM, -side * PI / 2)
-		_label("THE ANNEX / ATRIUM", Vector3(0, 2.65, side * 15.88), 46, CREAM, PI if side > 0 else 0.0)
-		_box(Vector3(side * 15.4, 0.012, 0), Vector3(5.16, 0.012, 10.2), BAY_CARPET)
-		_label("OPERATIONS" if side < 0 else "CLIENT SERVICES", Vector3(side * 17.89, 2.15, 0),
-			30, CREAM, -side * PI / 2)
+		pieces.append(_annex_wall(Vector3(-outer_x, 0, side * outer_z), Vector3(outer_x, 0, side * outer_z), ANNEX_HEIGHT))
+		pieces.append(_annex_wall(Vector3(side * outer_x, 0, -outer_z), Vector3(side * outer_x, 0, outer_z), 3.6))
+		pieces.append(_annex_box("gallery", Vector3(side * ANNEX_GALLERY_X, 3.48, 0), Vector3(ANNEX_GALLERY.x, 0.24, ANNEX_GALLERY.y)))
+		var roof_width := outer_x - ANNEX_ROOM_WALL
+		pieces.append(_annex_box("office roof", Vector3(side * (outer_x - roof_width * 0.5), 3.38, 0),
+			Vector3(roof_width, 0.20, outer_z * 2.0)))
+		var last := -outer_z
+		var x := side * ANNEX_ROOM_WALL
+		for z: float in [-12.5, -4.5, 4.5, 12.5]:
+			pieces.append(_annex_wall(Vector3(x, 0, last), Vector3(x, 0, z - 1.25), ANNEX_HEIGHT))
+			pieces.append(_annex_wall(Vector3(x, 2.65, z - 1.25), Vector3(x, 2.65, z + 1.25), ANNEX_HEIGHT - 2.65))
+			pieces.append(_annex_box("door", Vector3(x, 0, z), Vector3(0.55, 0.03, 2.5)))
+			# An offset privacy screen faces the opening without cutting either route.
+			pieces.append(_annex_wall(Vector3(side * 16.35, 0, z - 1.8), Vector3(side * 16.35, 0, z + 1.8), 3.28))
+			last = z + 1.25
+		pieces.append(_annex_wall(Vector3(x, 0, last), Vector3(x, 0, outer_z), ANNEX_HEIGHT))
+		for z: float in [-8.5, 0, 8.5]:
+			pieces.append(_annex_wall(Vector3(x, 0, z), Vector3(side * 17.0, 0, z), 3.28))
+			pieces.append(_annex_wall(Vector3(side * 19.5, 0, z), Vector3(side * outer_x, 0, z), 3.28))
+			pieces.append(_annex_box("door", Vector3(side * 18.25, 0, z), Vector3(2.5, 0.03, 0.55)))
+		for z: float in [-4.8, 0, 4.8]:
+			pieces.append(_annex_wall(Vector3(side * 8.52, SECOND_FLOOR_Y, z - 0.95),
+				Vector3(side * 8.52, SECOND_FLOOR_Y, z + 0.95), 0.95, "rail"))
+		for direction: float in [-1.0, 1.0]:
+			# Screen off the ends except at the two stair openings.
+			var z := direction * ANNEX_RAMP_TOP
+			pieces.append(_annex_wall(Vector3(side * 8.5, SECOND_FLOOR_Y, z),
+				Vector3(side * (stair_x - ANNEX_RAIL_OFFSET), SECOND_FLOOR_Y, z), 2.5))
+			pieces.append(_annex_wall(Vector3(side * (stair_x + ANNEX_RAIL_OFFSET), SECOND_FLOOR_Y, z),
+				Vector3(x, SECOND_FLOOR_Y, z), 2.5))
+	return pieces
+
+
+func _build_annex() -> void:
+	_box(Vector3(0, -0.12, 0), Vector3(ANNEX_HALF_SIZE.x * 2, 0.24, ANNEX_HALF_SIZE.y * 2), FLOOR, true)
+	_box(Vector3(0, 0.008, 0), Vector3(ANNEX_ATRIUM.x, 0.012, ANNEX_ATRIUM.y), ANNEX_STONE)
+	_build_annex_skylight()
+	for piece: Dictionary in annex_architecture():
+		match piece.kind:
+			"door":
+				_box(piece.position + Vector3.UP * 0.01, piece.size, ANNEX_STEEL)
+			"rail":
+				_box(piece.position, piece.size, ANNEX_STEEL, true)
+			"wall":
+				_box(piece.position, piece.size, ANNEX_STONE, true)
+			_:
+				_box(piece.position, piece.size, FLOOR, true)
+	for side: float in [-1.0, 1.0]:
+		_box(Vector3(side * 8.15, 0.018, 0), Vector3(0.055, 0.009, 19.0), ANNEX_STEEL)
+		_label("WEST GALLERY" if side < 0 else "EAST GALLERY", Vector3(side * 8.45, 3.49, 0),
+			36, ANNEX_STEEL, -side * PI / 2)
+		_label("THE ANNEX / ATRIUM", Vector3(0, 4.0, side * 16.88), 70, ANNEX_STEEL, PI if side > 0 else 0.0)
+		_box(Vector3(side * 18.01, 0.012, 0), Vector3(7.8, 0.012, 33.8), BAY_CARPET)
+		for z: float in [-12.5, -4.5, 4.5, 12.5]:
+			_label(("%s / %02d" % ["OPERATIONS" if side < 0 else "CLIENT SERVICES", int((z + 17) / 8) + 1]),
+				Vector3(side * 13.89, 2.90, z), 30, ANNEX_STEEL, -side * PI / 2)
 	for ramp: Vector2 in ANNEX_RAMPS:
 		_build_annex_ramp(ramp)
 	var fixtures: Array = annex_defaults() if annex_layout == null else annex_layout
@@ -181,13 +247,35 @@ func _build_annex() -> void:
 				_pickup(entry.kind, at, yaw)
 
 
+func _build_annex_skylight() -> void:
+	var size := Vector3(ANNEX_SKYLIGHT.x, 0.12, ANNEX_SKYLIGHT.y)
+	var at := Vector3.UP * ANNEX_HEIGHT
+	_box(at, size, Color.TRANSPARENT, true)
+	var panes := MeshInstance3D.new()
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	panes.mesh = mesh
+	var glass := StandardMaterial3D.new()
+	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glass.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	glass.albedo_color = Color(0.59, 0.81, 0.87, 0.18)
+	panes.material_override = glass
+	panes.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	panes.position = at
+	add_child(panes)
+	for x: float in [-13.9, -9.0, -4.5, 0, 4.5, 9.0, 13.9]:
+		_box(Vector3(x, ANNEX_HEIGHT - 0.13, 0), Vector3(0.14, 0.28, ANNEX_SKYLIGHT.y), ANNEX_STEEL)
+	for z: float in [-16.9, -12, -8, -4, 0, 4, 8, 12, 16.9]:
+		_box(Vector3(0, ANNEX_HEIGHT - 0.13, z), Vector3(ANNEX_SKYLIGHT.x, 0.28, 0.14), ANNEX_STEEL)
+
+
 func _build_annex_ramp(ramp: Vector2) -> void:
 	var points := PackedVector3Array()
-	for dx in [-1.3, 1.3]:
-		points.append(Vector3(ramp.x + dx, -0.14, ramp.y * 14))
-		points.append(Vector3(ramp.x + dx, -0.14, ramp.y * 6))
-		points.append(Vector3(ramp.x + dx, SECOND_FLOOR_Y, ramp.y * 6))
-		points.append(Vector3(ramp.x + dx, 0, ramp.y * 14))
+	for dx in [-ANNEX_RAMP_WIDTH * 0.5, ANNEX_RAMP_WIDTH * 0.5]:
+		points.append(Vector3(ramp.x + dx, -0.14, ramp.y * ANNEX_RAMP_BOTTOM))
+		points.append(Vector3(ramp.x + dx, -0.14, ramp.y * ANNEX_RAMP_TOP))
+		points.append(Vector3(ramp.x + dx, SECOND_FLOOR_Y, ramp.y * ANNEX_RAMP_TOP))
+		points.append(Vector3(ramp.x + dx, 0, ramp.y * ANNEX_RAMP_BOTTOM))
 	var body := StaticBody3D.new()
 	body.collision_layer = 1
 	body.collision_mask = 0
@@ -200,11 +288,17 @@ func _build_annex_ramp(ramp: Vector2) -> void:
 	for i in range(1, 20):
 		var rise := i * 0.18
 		var z := ramp.y * (13.8 - i * 0.4)
-		_box(Vector3(ramp.x, rise * 0.5 - 0.02, z), Vector3(2.6, rise, 0.4), PETROL)
-		_box(Vector3(ramp.x, rise - 0.014, z + ramp.y * 0.15), Vector3(2.6, 0.02, 0.05), ORANGE)
-	for dx in [-1.39, 1.39]:
-		_box(Vector3(ramp.x + dx, 2.68, ramp.y * 10), Vector3(0.08, 0.085, 8.77), WOOD, true,
+		_box(Vector3(ramp.x, rise * 0.5 - 0.02, z), Vector3(ANNEX_RAMP_WIDTH, rise, 0.4), PETROL)
+		_box(Vector3(ramp.x, rise - 0.014, z + ramp.y * 0.15), Vector3(ANNEX_RAMP_WIDTH, 0.02, 0.05), ORANGE)
+	for dx in [-ANNEX_RAIL_OFFSET, ANNEX_RAIL_OFFSET]:
+		_box(Vector3(ramp.x + dx, SECOND_FLOOR_Y * 0.5 + ANNEX_RAIL_HEIGHT, ramp.y * 10),
+			Vector3(0.08, 0.085, 8.77), ANNEX_STEEL, true,
 			ramp.y * atan(0.45))
+		for post in range(1, 8):
+			var z := ANNEX_RAMP_BOTTOM - post
+			var height := (ANNEX_RAMP_BOTTOM - z) * 0.45
+			_box(Vector3(ramp.x + dx, height + ANNEX_RAIL_HEIGHT * 0.5, ramp.y * z),
+				Vector3(0.075, ANNEX_RAIL_HEIGHT, 0.075), ANNEX_STEEL, true)
 
 
 func power_tool_site(kind: String) -> Vector3:
@@ -1155,6 +1249,22 @@ func _build_lighting() -> void:
 	sun.light_energy = 0.35
 	sun.shadow_enabled = false
 	add_child(sun)
+	if map_id == "annex":
+		environment.ambient_light_energy = 0.55
+		for x: float in [-19.5, -5.0, 5.0, 19.5]:
+			for z: float in [-12.5, -4.5, 4.5, 12.5]:
+				var light := OmniLight3D.new()
+				var in_office := absf(x) > ANNEX_ROOM_WALL
+				light.position = Vector3(x, 3.05 if in_office else 7.8, z)
+				light.light_color = Color("fff5df") if in_office else Color("d8ecf4")
+				light.light_energy = 1.4
+				light.omni_range = 8.5 if in_office else 13.0
+				add_child(light)
+				if in_office:
+					_fixture("ceiling_light", Vector3(x, 3.16, z))
+					_box(Vector3(x, 3.15, z), Vector3(1.8, 0.035, 0.36), Color("fff9e5"))
+					_fixture_art = null
+		return
 	for y in [0.0, SECOND_FLOOR_Y]:
 		for x in [-18.0, -6.0, 6.0, 18.0]:
 			for z in [-14.0, 0.0, 12.0]:
@@ -1310,11 +1420,13 @@ func _build_navigation() -> void:
 		if not is_ancestor_of(node):
 			_excluded.append((node as CollisionObject3D).get_rid())
 	var annex := map_id == "annex"
-	var edge := Vector2i(17, 15) if annex else Vector2i(24, 17)
+	var edge := ANNEX_HALF_SIZE - Vector2i.ONE if annex else Vector2i(24, 17)
 	for floor_index in range(2):
 		for x in range(-edge.x, edge.x + 1):
 			for z in range(-edge.y, edge.y + 1):
 				if not annex and absf(absf(float(x)) - 11.0) < 1.8 and z >= 8 and z <= 16:
+					continue
+				if annex and floor_index == 1 and (abs(x) < 9 or abs(x) >= ANNEX_ROOM_WALL or abs(z) > ANNEX_RAMP_TOP):
 					continue
 				var p: Vector3 = to_global(Vector3(x, float(floor_index) * SECOND_FLOOR_Y, z))
 				if _clear(p, p):
@@ -1354,13 +1466,13 @@ func _connect_annex_ramps() -> void:
 	for ramp: Vector2 in ANNEX_RAMPS:
 		var x := int(ramp.x)
 		var side := int(ramp.y)
-		var chain := PackedInt64Array([_grid.get(Vector3i(x, 0, side * 14), -1)])
+		var chain := PackedInt64Array([_grid.get(Vector3i(x, 0, side * int(ANNEX_RAMP_BOTTOM)), -1)])
 		for step in range(1, 16):
-			var p := to_global(Vector3(x, step * 0.225, side * (14.0 - step * 0.5)))
+			var p := to_global(Vector3(x, step * 0.225, side * (ANNEX_RAMP_BOTTOM - step * 0.5)))
 			var id := _graph.get_available_point_id()
 			_graph.add_point(id, p)
 			chain.append(id)
-		chain.append(_grid.get(Vector3i(x, 1, side * 6), -1))
+		chain.append(_grid.get(Vector3i(x, 1, side * int(ANNEX_RAMP_TOP)), -1))
 		for i in range(chain.size() - 1):
 			if chain[i] >= 0 and chain[i + 1] >= 0 and _clear(_graph.get_point_position(chain[i]), _graph.get_point_position(chain[i + 1])):
 				_graph.connect_points(chain[i], chain[i + 1])
@@ -1516,9 +1628,9 @@ func room_name(at: Vector3) -> String:
 	if map_id == "annex":
 		if p.y > 2.7:
 			return "West Gallery" if p.x < 0 else "East Gallery"
-		if absf(p.x) < 6.5:
+		if absf(p.x) < ANNEX_ROOM_WALL:
 			return "Atrium"
-		if absf(p.z) >= 5:
+		if absf(p.z) >= 8.5:
 			return "West Cube Farm" if p.x < 0 else "East Cube Farm"
 		return "West Offices" if p.x < 0 else "East Offices"
 	if p.z < -20.7 and p.z > -24.35 and p.x > -23 and p.x < 19.4:

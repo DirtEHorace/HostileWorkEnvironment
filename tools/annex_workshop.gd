@@ -5,10 +5,12 @@ const SAVE_PATH := "user://annex_layout.cfg"
 const TYPES := {
 	"workstation": "Workstation", "combat_spawn": "Combat spawn", "filing_wall": "Static wall",
 	"cubicle_panel": "Cubicle panel", "plant": "Plant", "table": "Table", "chair": "Chair",
-	"copier": "Copier", "water_cooler": "Water cooler",
+	"copier": "Copier", "water_cooler": "Water cooler", "couch": "Couch",
 }
 const GRID := 0.5
 var _layout := Arena.annex_defaults()
+var _architecture := Arena.annex_architecture()
+var _footprints: Dictionary[String, Vector2] = {}
 var _selected := -1
 var _floor := 0.0
 var _dragging := false
@@ -16,6 +18,7 @@ var _show_routes := true
 var _plan := Control.new()
 var _toolbar := VBoxContainer.new()
 var _kind := OptionButton.new()
+var _floor_button := Button.new()
 var _status := Label.new()
 var _walk_hint := Label.new()
 var _world: RumbleArena
@@ -43,7 +46,10 @@ func _ready() -> void:
 	bar.add_child(_kind)
 	for kind: String in TYPES:
 		_kind.add_item(TYPES[kind])
-	_button(bar, "Ground / Gallery", _toggle_floor)
+	_kind.select(0)
+	_floor_button.text = "Level: Ground"
+	_floor_button.pressed.connect(_toggle_floor)
+	bar.add_child(_floor_button)
 	var routes := CheckButton.new()
 	routes.text = "Routes"
 	routes.button_pressed = true
@@ -56,6 +62,7 @@ func _ready() -> void:
 	_button(bar, "Walk / Validate", _start_walk)
 	_button(bar, "Save Layout", _save)
 	_button(bar, "Load Layout", _load)
+	_button(bar, "Fresh Layout", _fresh_layout)
 	_toolbar.add_child(_status)
 	_set_status("Click empty space to place; click and drag a marker to move it.")
 	overlay.add_child(_walk_hint)
@@ -76,7 +83,8 @@ func _set_status(text: String) -> void:
 
 
 func _map_scale() -> float:
-	return maxf(1.0, minf((_plan.size.x - 42) / 38, (_plan.size.y - 125) / 32))
+	var span := Vector2(Arena.ANNEX_HALF_SIZE) * 2.0
+	return maxf(1.0, minf((_plan.size.x - 48) / span.x, (_plan.size.y - 136) / span.y))
 
 
 func _map_point(at: Vector2) -> Vector2:
@@ -89,32 +97,105 @@ func _rect(at: Vector2, size: Vector2, color: Color, filled := true) -> void:
 
 func _draw_plan() -> void:
 	_plan.draw_rect(Rect2(Vector2.ZERO, _plan.size), Color("211e25"))
-	_rect(Vector2.ZERO, Vector2(36, 32), Color("bbb0a2"), false)
-	for x in range(-18, 19):
-		_plan.draw_line(_map_point(Vector2(x, -16)), _map_point(Vector2(x, 16)), Color("413941"))
-	for z in range(-16, 17):
-		_plan.draw_line(_map_point(Vector2(-18, z)), _map_point(Vector2(18, z)), Color("413941"))
-	_rect(Vector2.ZERO, Vector2(13, 14), Color("69594c"), _floor == 0.0)
-	for side in [-1, 1]:
-		_rect(Vector2(side * 9, 0), Vector2(5, 12), Color("686d62"), _floor != 0.0)
+	var half := Arena.ANNEX_HALF_SIZE
+	_rect(Vector2.ZERO, Vector2(half) * 2, Color("392f35"))
+	_rect(Vector2.ZERO, Arena.ANNEX_ATRIUM, Color("38434b"))
+	for piece: Dictionary in _architecture:
+		if piece.kind == "gallery":
+			var at: Vector3 = piece.position
+			_rect(Vector2(at.x, at.z), Vector2(piece.size.x, piece.size.z), Color("637579") if _floor > 0.0 else Color("473d43"))
+	for x in range(-half.x, half.x + 1):
+		_plan.draw_line(_map_point(Vector2(x, -half.y)), _map_point(Vector2(x, half.y)), Color(1, 1, 1, 0.09))
+	for z in range(-half.y, half.y + 1):
+		_plan.draw_line(_map_point(Vector2(-half.x, z)), _map_point(Vector2(half.x, z)), Color(1, 1, 1, 0.09))
+	_rect(Vector2.ZERO, Arena.ANNEX_SKYLIGHT, Color(0.56, 0.78, 0.86, 0.72), false)
+	_draw_structure()
 	for ramp: Vector2 in Arena.ANNEX_RAMPS:
-		_rect(Vector2(ramp.x, ramp.y * 10), Vector2(2.6, 8), Color("4e4844"))
+		var width: float = Arena.ANNEX_RAMP_WIDTH
+		var depth: float = Arena.ANNEX_RAMP_BOTTOM - Arena.ANNEX_RAMP_TOP
+		_rect(Vector2(ramp.x, ramp.y * 10), Vector2(width, depth), Color("46575c"))
+		for step in range(1, 20):
+			var center := Vector2(ramp.x, ramp.y * (Arena.ANNEX_RAMP_BOTTOM - step * 0.4))
+			_plan.draw_line(_map_point(center - Vector2.RIGHT * width * 0.5),
+				_map_point(center + Vector2.RIGHT * width * 0.5), Color("a0a8a6"))
+		for side: int in [-1, 1]:
+			var x: float = ramp.x + side * Arena.ANNEX_RAIL_OFFSET
+			var bottom := Vector2(x, ramp.y * Arena.ANNEX_RAMP_BOTTOM)
+			var top := Vector2(x, ramp.y * Arena.ANNEX_RAMP_TOP)
+			_plan.draw_line(_map_point(bottom), _map_point(top), Color("80c5d1"), 2.0)
+			for post in range(1, 8):
+				_plan.draw_circle(_map_point(bottom.lerp(top, float(post) / depth)), 2.1, Color("c5edf0"))
 		if _show_routes:
-			var bottom := _map_point(Vector2(ramp.x, ramp.y * 14))
-			var top := _map_point(Vector2(ramp.x, ramp.y * 6))
+			var bottom := _map_point(Vector2(ramp.x, ramp.y * Arena.ANNEX_RAMP_BOTTOM))
+			var top := _map_point(Vector2(ramp.x, ramp.y * Arena.ANNEX_RAMP_TOP))
 			_plan.draw_dashed_line(bottom, top, Color("f0b56f"), 3.0, 8.0)
+	_draw_markers()
+
+
+func _draw_structure() -> void:
+	for piece: Dictionary in _architecture:
+		var at: Vector3 = piece.position
+		var size: Vector3 = piece.size
+		match piece.kind:
+			"wall", "rail":
+				if at.y - size.y * 0.5 <= _floor + 0.05 and at.y + size.y * 0.5 > _floor + 0.1:
+					_rect(Vector2(at.x, at.z), Vector2(size.x, size.z),
+						Color("9cdae0") if piece.kind == "rail" else Color("e7e7de"))
+			"door":
+				if _floor == 0.0:
+					_rect(Vector2(at.x, at.z), Vector2(size.x, size.z), Color("6ca89c"))
+
+
+func _draw_markers() -> void:
 	for i in _layout.size():
 		var entry: Dictionary = _layout[i]
 		var at: Vector3 = entry.position
-		if at.y != _floor:
+		if not _on_floor(at):
 			continue
 		var pos := _map_point(Vector2(at.x, at.z))
-		var color := Color("f0b56f") if i == _selected else Color("b5aeaa")
-		if entry.kind == "combat_spawn" and i != _selected:
-			color = Color("7fcaa6")
-		_plan.draw_circle(pos, 6.0, color)
-		_plan.draw_line(pos, pos + Vector2.UP.rotated(-entry.yaw) * 12.0, color, 2.0)
-		_plan.draw_string(ThemeDB.fallback_font, pos + Vector2(9, 4), TYPES[entry.kind], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, color)
+		var color := Color("7fcaa6") if entry.kind in ["plant", "combat_spawn"] else Color("aaa0c6")
+		if i == _selected:
+			color = Color("ffca80")
+		var half := _fixture_size(entry.kind) * _map_scale() * 0.5
+		var outline := PackedVector2Array()
+		for corner: Vector2 in [Vector2(-half.x, -half.y), Vector2(half.x, -half.y), half, Vector2(-half.x, half.y)]:
+			outline.append(pos + corner.rotated(-entry.yaw))
+		_plan.draw_colored_polygon(outline, Color(color, 0.42))
+		outline.append(outline[0])
+		_plan.draw_polyline(outline, color, 2.0 if i == _selected else 1.25)
+		_plan.draw_circle(pos, 4.0, color)
+		_plan.draw_line(pos, pos + Vector2.UP.rotated(-entry.yaw) * 9, color, 2.0)
+		if i == _selected:
+			_plan.draw_string_outline(ThemeDB.fallback_font, pos + Vector2(10, -10), TYPES[entry.kind],
+				HORIZONTAL_ALIGNMENT_LEFT, -1, 14, 4, Color("24222a"))
+			_plan.draw_string(ThemeDB.fallback_font, pos + Vector2(10, -10), TYPES[entry.kind],
+				HORIZONTAL_ALIGNMENT_LEFT, -1, 14, color)
+
+
+func _fixture_size(kind: String) -> Vector2:
+	if not _footprints.has(kind):
+		match kind:
+			"workstation":
+				_footprints[kind] = Vector2(1.5, 1.65)
+			"combat_spawn":
+				_footprints[kind] = Vector2(0.62, 0.62)
+			"filing_wall":
+				_footprints[kind] = Vector2(0.18, 2.5)
+			_:
+				var bounds: AABB = Arena.Catalog.assembly_bounds(kind, Arena.Catalog.component_ids(kind))
+				_footprints[kind] = Vector2(bounds.size.x, bounds.size.z)
+	return _footprints[kind]
+
+
+func _on_floor(at: Vector3) -> bool:
+	return is_equal_approx(at.y, _floor)
+
+
+func _can_place(at: Vector3) -> bool:
+	if _floor > 0.0:
+		var from_center := absf(absf(at.x) - Arena.ANNEX_GALLERY_X)
+		return from_center <= Arena.ANNEX_GALLERY.x * 0.5 - 0.2 and absf(at.z) <= Arena.ANNEX_GALLERY.y * 0.5 - 0.2
+	return absf(at.x) < Arena.ANNEX_HALF_SIZE.x and absf(at.z) < Arena.ANNEX_HALF_SIZE.y
 
 
 func _plan_input(event: InputEvent) -> void:
@@ -125,19 +206,24 @@ func _plan_input(event: InputEvent) -> void:
 		_selected = -1
 		for i in _layout.size():
 			var at: Vector3 = _layout[i].position
-			if at.y == _floor and _map_point(Vector2(at.x, at.z)).distance_to(event.position) <= 12.0:
+			if _on_floor(at) and _map_point(Vector2(at.x, at.z)).distance_to(event.position) <= 9.0:
 				_selected = i
 				break
 		if _selected < 0:
 			var at := _position_on_plan(event.position)
-			if absf(at.x) >= 18 or absf(at.z) >= 16:
+			if not _can_place(at):
+				_dragging = false
+				_set_status("Place mezzanine fixtures on a shaded gallery deck." if _floor > 0.0 else "Place fixtures inside the exterior walls.")
+				_plan.queue_redraw()
 				return
 			_layout.append({"kind": TYPES.keys()[_kind.selected], "position": at, "yaw": 0.0})
 			_selected = _layout.size() - 1
+		var entry: Dictionary = _layout[_selected]
+		_set_status("%s selected · %d fixtures" % [TYPES[entry.kind], _layout.size()])
 		_plan.queue_redraw()
 	elif event is InputEventMouseMotion and _dragging and _selected >= 0:
 		var at := _position_on_plan(event.position)
-		if absf(at.x) < 18 and absf(at.z) < 16:
+		if _can_place(at):
 			_layout[_selected].position = at
 			_plan.queue_redraw()
 
@@ -149,8 +235,9 @@ func _position_on_plan(point: Vector2) -> Vector3:
 
 func _toggle_floor() -> void:
 	_floor = Arena.SECOND_FLOOR_Y if _floor == 0.0 else 0.0
+	_floor_button.text = "Level: Ground" if _floor == 0.0 else "Level: Mezzanine"
 	_selected = -1
-	_set_status("Orange corridors show ramp access; green markers are combat starts.")
+	_set_status("White: walls · Teal: doorways · Blue: railings · Gold: stairs up")
 	_plan.queue_redraw()
 
 
@@ -165,6 +252,16 @@ func _delete() -> void:
 		_layout.remove_at(_selected)
 		_selected = -1
 		_plan.queue_redraw()
+
+
+func _fresh_layout() -> void:
+	_layout = Arena.annex_defaults()
+	_selected = -1
+	_dragging = false
+	if _floor != 0.0:
+		_toggle_floor()
+	_set_status("Fresh layout loaded. Saved layout is still available under Load Layout.")
+	_plan.queue_redraw()
 
 
 func _save() -> void:

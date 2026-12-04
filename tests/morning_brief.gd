@@ -100,13 +100,52 @@ func run() -> void:
 	await process_frame
 	var workshop = Workshop.instantiate()
 	root.add_child(workshop)
+	await process_frame
+	var initial_fixtures: int = workshop._layout.size()
+	workshop._kind.select(5)
+	click_plan_at(workshop, Vector2(0, -7))
+	check(workshop._layout.size() == initial_fixtures + 1 and workshop._on_floor(workshop._layout.back().position),
+		"a ground click adds and displays a fixture on the schematic")
+	workshop._toggle_floor()
+	click_plan_at(workshop, Vector2(0, 0))
+	check(workshop._layout.size() == initial_fixtures + 1, "the mezzanine editor rejects the open atrium")
+	click_plan_at(workshop, Vector2(11, 1.5))
+	check(workshop._layout.size() == initial_fixtures + 2 and workshop._on_floor(workshop._layout.back().position),
+		"a mezzanine click adds a visible fixture at the gallery height")
+	await process_frame
+	click_plan_at(workshop, Vector2(11, 1.5))
+	check(workshop._layout.size() == initial_fixtures + 2 and workshop._selected == initial_fixtures + 1,
+		"clicking a mezzanine fixture selects it instead of placing a duplicate")
+	workshop._fresh_layout()
+	check(workshop._layout.size() == initial_fixtures and workshop._floor == 0.0,
+		"Fresh Layout restores the default design in memory")
 	workshop._start_walk()
 	await physics_frame
 	await physics_frame
 	await process_frame
 	check(workshop._world.validate_navigation() and workshop._eye.is_current(),
 		"the editable blockout starts a first-person walk-through with valid routes")
+	var space: PhysicsDirectSpaceState3D = workshop.get_world_3d().direct_space_state
+	check(space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(-11, 4.95, 0), Vector3(11, 4.95, 0), 1)).is_empty(),
+		"the balconies retain a clear cross-atrium sightline")
+	check(not space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(-11, 4.95, -4.5), Vector3(21, 1.5, -4.5), 1)).is_empty(),
+		"the mezzanine cannot see into the offices through the ground-floor doorway")
+	var roof_hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(0, 7, 0), Vector3(0, 12, 0), 1))
+	check(not roof_hit.is_empty() and roof_hit.position.y > 10, "the atrium has overhead glass at the full ceiling height")
+	check(not space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(13, 3.1, 8), Vector3(12, 3.1, 8), 1)).is_empty(),
+		"the staircase has a railing post below its handrail")
 	workshop.queue_free()
 	await process_frame
 	print("MORNING BRIEF: ", "PASS" if failures == 0 else "%d failures" % failures)
 	quit(int(failures != 0))
+
+
+func click_plan_at(workshop: Node3D, at: Vector2) -> void:
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.position = workshop._map_point(at)
+	click.global_position = click.position
+	click.pressed = true
+	root.push_input(click, true)
+	click.pressed = false
+	root.push_input(click, true)
