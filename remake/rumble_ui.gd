@@ -9,8 +9,13 @@ signal leave_requested
 signal settings_requested
 signal purchase_requested(kind: String, buy: bool)
 signal chat_requested(text: String)
+signal personnel_changed(choices: PackedByteArray)
+signal map_vote_requested(option: String)
+signal lobby_personnel_opened(open: bool)
 
 const LoadoutRules = preload("res://remake/loadouts.gd")
+const PersonnelEditor = preload("res://remake/personnel_editor.gd")
+const ArenaBallot = preload("res://remake/arena_ballot.gd")
 const SUPPLY_GREEN := Color("305e4f")
 
 const PAPER := Color("ece7d8")
@@ -84,6 +89,14 @@ var _shop: PanelContainer
 var _chat: BoxContainer
 var _shop_tab: Button
 var _chat_tab: Button
+var _personnel_tab: Button
+var _vote_tab: Button
+var _personnel_editor: PersonnelEditor
+var _lobby_personnel: Control
+var _lobby_editor: PersonnelEditor
+var _vote_panel: PanelContainer
+var _vote_buttons: Dictionary = {}
+var _vote_status: Label
 var _buy_buttons := {}
 var _owned := PackedStringArray()
 var _transcript: RichTextLabel
@@ -428,6 +441,7 @@ func _build_lobby() -> void:
 	column.add_child(gap)
 	_connect_buttons.append(_button(column, "Join game", func() -> void: join_requested.emit(), true))
 	_connect_buttons.append(_button(column, "Settings", func() -> void: settings_requested.emit()))
+	_connect_buttons.append(_button(column, "Appearance", _open_lobby_personnel))
 	var identity := _box(column, true)
 	_label(identity, "Playing as", 14, PAPER)
 	name_input = LineEdit.new()
@@ -460,9 +474,45 @@ func _build_lobby() -> void:
 	_cancel.hide()
 	_lobby_message = _wrap(_label(column, "", 14, PAPER))
 	_lobby_message.max_lines_visible = 2
+	_lobby_personnel = _screen()
+	_lobby_personnel.hide()
+	var panel := _panel(_lobby_personnel)
+	_place(panel, Vector2(0.12, 0.08), Vector2(0.88, 0.92), Vector4.ZERO)
+	var wardrobe := _box(panel)
+	_label(wardrobe, "Personnel File", 28)
+	_lobby_editor = PersonnelEditor.new()
+	_lobby_editor.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	wardrobe.add_child(_lobby_editor)
+	_lobby_editor.build(false)
+	_lobby_editor.changed.connect(func(choices: PackedByteArray) -> void: personnel_changed.emit(choices))
+	_button(wardrobe, "Back to main menu", _close_lobby_personnel)
+
+
+func _open_lobby_personnel() -> void:
+	_lobby.hide()
+	_lobby_personnel.show()
+	_lobby_editor.focus_editor()
+	lobby_personnel_opened.emit(true)
+
+
+func _close_lobby_personnel() -> void:
+	_lobby_personnel.hide()
+	_lobby.show()
+	_connect_buttons.back().grab_focus()
+	lobby_personnel_opened.emit(false)
+
+
+func set_personnel(choices: PackedByteArray, saved := true) -> void:
+	for editor in [_lobby_editor, _personnel_editor]:
+		editor.set_choices(choices)
+		editor.set_save_status(saved)
 
 
 func _input(event: InputEvent) -> void:
+	if _lobby_personnel.is_visible_in_tree() and event.is_action_pressed("ui_cancel"):
+		_close_lobby_personnel()
+		get_viewport().set_input_as_handled()
+		return
 	var controller := using_controller
 	if event is InputEventJoypadButton and event.pressed:
 		controller = true
@@ -698,7 +748,9 @@ func _build_desktop() -> void:
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_chat_tab = _button(bar, "Slacquer", _select_app.bind(true))
 	_shop_tab = _button(bar, "Powerups", _select_app.bind(false))
-	for tab: Button in [_chat_tab, _shop_tab]:
+	_personnel_tab = _button(bar, "Personnel File", _show_workstation_app.bind("personnel"))
+	_vote_tab = _button(bar, "Map Vote", _show_workstation_app.bind("vote"))
+	for tab: Button in [_chat_tab, _shop_tab, _personnel_tab, _vote_tab]:
 		tab.toggle_mode = true
 		tab.add_theme_stylebox_override("normal", _flat(Color("412341"), 7))
 		tab.add_theme_stylebox_override("hover", _flat(Color("694368"), 7))
@@ -708,6 +760,13 @@ func _build_desktop() -> void:
 			tab.add_theme_color_override(state, Color.WHITE)
 	_desk_clock = _label(bar, "", 15, Color.WHITE)
 	_build_supply_form(column)
+	_personnel_editor = PersonnelEditor.new()
+	_personnel_editor.hide()
+	_personnel_editor.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	column.add_child(_personnel_editor)
+	_personnel_editor.build(true)
+	_personnel_editor.changed.connect(func(choices: PackedByteArray) -> void: personnel_changed.emit(choices))
+	_build_map_vote(column)
 	_chat = _box(column, true)
 	_chat.add_theme_constant_override("separation", 0)
 	_chat.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -833,6 +892,10 @@ func update_members(employee: String, names: PackedStringArray) -> void:
 func focus_app() -> void:
 	if _chat.visible:
 		_composer.grab_focus()
+	elif _personnel_editor.visible:
+		_personnel_tab.grab_focus()
+	elif _vote_panel.visible:
+		_vote_tab.grab_focus()
 	else:
 		_shop_tab.grab_focus()
 
@@ -845,14 +908,44 @@ func _submit_message(text: String) -> void:
 
 
 func _select_app(chat: bool) -> void:
-	_chat_tab.set_pressed_no_signal(chat)
-	_shop_tab.set_pressed_no_signal(not chat)
-	_shop.visible = not chat
-	_chat.visible = chat
-	if chat:
+	_show_workstation_app("chat" if chat else "shop")
+
+
+func _show_workstation_app(app: String) -> void:
+	_chat.visible = app == "chat"
+	_shop.visible = app == "shop"
+	_personnel_editor.visible = app == "personnel"
+	_vote_panel.visible = app == "vote"
+	_chat_tab.set_pressed_no_signal(_chat.visible)
+	_shop_tab.set_pressed_no_signal(_shop.visible)
+	_personnel_tab.set_pressed_no_signal(_personnel_editor.visible)
+	_vote_tab.set_pressed_no_signal(_vote_panel.visible)
+	if _chat.visible:
 		_unread = 0
 		_chat_tab.text = "Slacquer"
 		_composer.grab_focus()
+
+
+func _build_map_vote(parent: Control) -> void:
+	_vote_panel = _panel(parent)
+	_vote_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var column := _box(_vote_panel)
+	_label(column, "Next Quarter / Map Vote", 26)
+	_wrap(_label(column, "Optional. Click your selection again to retract it. No votes means a random map.", 16, MUTED))
+	for option: String in ArenaBallot.MAPS.keys() + ArenaBallot.SPECIAL.keys():
+		_vote_buttons[option] = _button(column, "", func() -> void: map_vote_requested.emit(option))
+	_vote_status = _label(column, "", 16, MUTED)
+
+
+func update_map_vote(current: String, counts: Dictionary, selection: String) -> void:
+	for option: String in _vote_buttons:
+		var title: String = ArenaBallot.MAPS[option] if ArenaBallot.MAPS.has(option) else ArenaBallot.SPECIAL[option]
+		if option == "stay":
+			title += " · " + ArenaBallot.MAPS[current]
+		var button: Button = _vote_buttons[option]
+		button.visible = option != current
+		button.text = "%s%s   ·   %d" % ["✓ " if option == selection else "", title, counts.get(option, 0)]
+	_vote_status.text = "No vote selected" if selection.is_empty() else "Vote counted for the next round"
 
 
 func update_desktop(seconds: float, owned: PackedStringArray, history: Array, quarter: int) -> void:
@@ -875,7 +968,7 @@ func update_desktop(seconds: float, owned: PackedStringArray, history: Array, qu
 			if entry.round == quarter:
 				receive_message(entry)
 		crt.gui_release_focus()
-	_desk_clock.text = "Shift starts in %02ds" % maxi(0, ceili(seconds))
+	_desk_clock.text = "Morning Brief · %02ds" % maxi(0, ceili(seconds))
 	_owned = owned
 	var balance := LoadoutRules.DESK_CREDITS - owned.size()
 	_balance.text = "Balance: %d %s" % [balance, "credit" if balance == 1 else "credits"]
@@ -1013,6 +1106,9 @@ func _resize() -> void:
 
 func show_lobby(message: String = "") -> void:
 	close_desktop()
+	if _lobby_personnel.visible:
+		lobby_personnel_opened.emit(false)
+	_lobby_personnel.hide()
 	_refresh_bindings()
 	_lobby.show()
 	_hud.hide()
@@ -1042,6 +1138,9 @@ func show_match() -> void:
 	_refresh_bindings()
 	set_connecting(false)
 	_lobby.hide()
+	if _lobby_personnel.visible:
+		lobby_personnel_opened.emit(false)
+	_lobby_personnel.hide()
 	_results.hide()
 	_scoreboard.hide()
 	_hud.show()
@@ -1063,6 +1162,8 @@ func update_hud(state: Dictionary) -> void:
 	_clock.text = "%02d:%02d" % [seconds / 60, seconds % 60]
 	_score.text = "%s PTS" % str(state.get("score", 0))
 	_phase.text = str(state.get("phase", "ON THE CLOCK")).to_upper()
+	if _phase.text == "SETUP":
+		_phase.text = "MORNING BRIEF"
 	_phase.visible = _phase.text not in ["RUNNING", "ON THE CLOCK"]
 	_room.text = str(state.get("room", "OFFICE FLOOR")).to_upper()
 	_health.text = str(health)

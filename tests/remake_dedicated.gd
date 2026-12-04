@@ -10,7 +10,7 @@ var release := ""
 
 
 func physics_checks(authoritative: bool) -> void:
-	check(game.PROTOCOL == 28, "Protocol 28: stuck spitballs")
+	check(game.PROTOCOL == 29, "Protocol 29: personnel, map voting, and arena selection")
 	var state: Dictionary = game._snapshot()
 	check(state.frame is int and state.supplies.size() == game.arena.pickup_spawns.size() and state.planes.is_empty(), "frame, supplies, and empty plane state")
 	for data: Dictionary in state.actors:
@@ -133,6 +133,12 @@ func server() -> void:
 			check(game.pending_peers.is_empty(), "rejected peer removed from pending registrations")
 			rejected_clean = true
 			print("REJECTION CLEAN")
+		if rejected_clean and active_round < 0 and humans().size() == 1 and game.phase == "setup":
+			# The full Morning Brief duration is covered by check_match_rules.
+			# Keep this network integration run focused on joins and replication.
+			if game.map_votes.is_empty():
+				game.perform_action(humans()[0], "map_vote", {"round": game.round_number, "option": "stay"})
+			game.remaining = minf(game.remaining, 0.2)
 		if rejected_clean and active_round < 0 and humans().size() == 1 and game.phase == "running":
 			active_round = game.round_number
 			game.actors[humans()[0]].score = 7
@@ -177,7 +183,7 @@ func server() -> void:
 				game._new_pickup("desk", WeaponCatalog.component_ids("desk"), Transform3D(Basis.IDENTITY, Vector3(12, 50.02, -4)))
 				game.projectile_serial += 1
 				game._spawn_shot(game.projectile_serial, joined.front(), "rpg", "memo", 0.0,
-					Transform3D(Basis.IDENTITY, Vector3(12, 50.74, 8)), Vector3.FORWARD * 12.0)
+					Transform3D(Basis.IDENTITY, Vector3(12, 50.74, 8)), Vector3.FORWARD * 6.0)
 				var runner = game.actors[joined.back()]
 				runner.reset_at(Vector3(0, 50.1, 8))
 				# Tell replicas this test-only relocation is a teleport.
@@ -237,6 +243,12 @@ func server() -> void:
 				game.remaining = 0.0
 			if rolling and game.phase == "results":
 				game.remaining = 0.0
+			if rolling and game.round_number == active_round + 1:
+				var ready_for_annex := joined.all(func(id: int) -> bool: return FileAccess.file_exists(release + ".flight" + str(id)))
+				if game.phase == "setup" and ready_for_annex and game.map_votes.values().count("annex") == expected:
+					game.remaining = 0.0
+				elif game.phase == "running" and game.next_map == "annex":
+					game.remaining = 0.0
 		if full and humans().is_empty():
 			check(exercised and revived, "physics lifecycle completed before disconnect")
 			check(chair_motion and chair_tilt, "server selected chair captures velocity and tilted rotation")
@@ -262,7 +274,7 @@ func check_match_rules() -> void:
 	check(game.remaining == 0 and game.round_number == 0 and game.snapshot_serial == 0 and game.active_round_play == 0, "empty server never advances clocks or snapshots")
 	for prop in game.pickups.values():
 		check(prop.freeze, "empty server freezes world supplies")
-	for id in range(2, 8):
+	for id in range(2, 14):
 		game._add_human(id, "Employee %d" % id)
 		check(game.actors.size() == maxi(5, id - 1) and game.brains.size() == maxi(0, 6 - id), "balance on each join")
 		if id == 2:
@@ -279,7 +291,7 @@ func check_match_rules() -> void:
 	var target = game.actors[2]
 	game._damage(target, 3, 10, Vector3.ZERO, "chair")
 	check(target.health == 100, "countdown blocks damage")
-	check(game.SETUP_SECONDS == 30.0, "30-second desk time")
+	check(game.SETUP_SECONDS == 45.0, "45-second Morning Brief")
 	game._process(game.remaining - 0.1)
 	check(game.phase == "setup", "setup continues until the countdown ends")
 	game._process(game.remaining)
@@ -291,9 +303,11 @@ func check_match_rules() -> void:
 	target.protected_until = 0.0
 	game._damage(target, 3, 10, Vector3.ZERO, "chair")
 	check(target.health == 90, "unprotected employees take damage on the grounds")
-	game._add_human(8, "Late")
-	check(game.arena.room_name(game.actors[8].position).begins_with("L"), "late human joins on floor")
-	for id in range(8, 1, -1):
+	game._peer_left(13)
+	game._add_human(14, "Late")
+	check(game.arena.room_name(game.actors[14].position).begins_with("L"), "late human joins on floor")
+	game._peer_left(14)
+	for id in range(12, 1, -1):
 		game._peer_left(id)
 		var count := id - 2
 		check(game.brains.size() == (maxi(0, 5 - count) if count else 0), "balance on each departure")
@@ -308,7 +322,8 @@ func bad_version() -> void:
 	# Keep the real node path and RPC table, replacing only automatic registration.
 	for connection in game.multiplayer.connected_to_server.get_connections():
 		game.multiplayer.connected_to_server.disconnect(connection.callable)
-	game.multiplayer.connected_to_server.connect(func() -> void: game.register_employee.rpc_id(1, game.PROTOCOL + 1, "Wrong Version"))
+	game.multiplayer.connected_to_server.connect(func() -> void:
+		game.register_employee.rpc_id(1, game.PROTOCOL + 1, "Wrong Version", PackedByteArray()))
 	game.join_game("127.0.0.1")
 	var deadline := Time.get_ticks_msec() + 15000
 	while game.connecting and Time.get_ticks_msec() < deadline:
@@ -523,10 +538,34 @@ func client() -> void:
 		await physics_frame
 	check(not kit._stuck_pellets.is_empty() and kit.modes[straw] == kit.IN_HAND,
 		"stuck spitballs replicate without throwing the straw")
+	deadline = Time.get_ticks_msec() + 7000
+	game.ui.map_vote_requested.emit("annex")
+	while game.map_votes.get(id) != "annex" and Time.get_ticks_msec() < deadline:
+		await physics_frame
+	check(game.map_votes.get(id) == "annex", "server replicates map votes (phase=%s ballots=%s)" % [game.phase, game.map_votes])
+	game.ui.map_vote_requested.emit("annex")
+	while game.map_votes.has(id) and Time.get_ticks_msec() < deadline:
+		await physics_frame
+	check(not game.map_votes.has(id), "clicking the same map retracts its vote")
+	if id == sender:
+		var profile: PackedByteArray = game.actors[sender].personnel.duplicate()
+		profile[3] = 2
+		profile[4] = 2
+		game._send_action("personnel", {"round": game.round_number, "choices": profile})
+	while game.actors[sender].personnel[4] != 2 and Time.get_ticks_msec() < deadline:
+		await physics_frame
+	check(game.actors[sender].personnel[3] == 2 and game.actors[sender].personnel[4] == 2,
+		"the dressed actor's tie and jacket selections reach both clients")
 	FileAccess.open(release + ".flight" + str(id), FileAccess.WRITE).close()
 	for peer_id in roster_ids:
 		while not FileAccess.file_exists(release + ".flight" + str(peer_id)) and Time.get_ticks_msec() < deadline:
 			await physics_frame
+	game.ui.map_vote_requested.emit("annex")
+	deadline = Time.get_ticks_msec() + 8000
+	while (game.map_id != "annex" or not game.desk_kits.has(id)) and Time.get_ticks_msec() < deadline:
+		await physics_frame
+	check(game.round_number == active_round + 2 and game.phase == "setup" and game.map_id == "annex",
+		"both clients switch to the elected arena at the next Morning Brief")
 	game.leave_session()
 	check(game.actors.is_empty() and game.remote_targets.is_empty() and game.snapshot_parts.is_empty(), "client leave clears replicated state")
 	if "--late" not in OS.get_cmdline_user_args():
@@ -536,6 +575,7 @@ func client() -> void:
 		game.join_game("127.0.0.1")
 		while game.connecting and Time.get_ticks_msec() < deadline:
 			await physics_frame
-		check(game.phase == "setup" and game.remaining > 28 and game.round_number == active_round + 2, "first reconnect gets a fresh countdown")
+		check(game.phase == "setup" and game.remaining > 40 and game.round_number == active_round + 3,
+			"first reconnect gets a fresh countdown")
 		check(game.ui.desktop.visible and game.ui._messages.is_empty(), "fresh workstation opens without old chat")
 		FileAccess.open(release + ".rejoined", FileAccess.WRITE).close()

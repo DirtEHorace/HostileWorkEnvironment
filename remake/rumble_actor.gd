@@ -3,6 +3,7 @@ extends Node3D
 ## Main owns input, snapshots, damage, and respawning; this node drives physics motors.
 
 const WeaponCatalog = preload("res://remake/weapon_catalog.gd")
+const Personnel = preload("res://remake/personnel.gd")
 const WALK_SPEED := 5.2
 const RUN_SPEED := 8.2
 const VIEW_INPUT_LIMIT := 12
@@ -16,6 +17,24 @@ const PUNCH_ARM_RADIUS := 0.09
 
 var actor_id: int = 0
 var nickname: String = ""
+var personnel := Personnel.clean(null)
+var _uniform: StandardMaterial3D
+var _sleeve_cloth: StandardMaterial3D
+var _cuff_cloth: StandardMaterial3D
+var _trouser_cloth: StandardMaterial3D
+var _shoe_cloth: StandardMaterial3D
+var _tie_cloth: StandardMaterial3D
+var _jacket_cloth: StandardMaterial3D
+var _torso: MeshInstance3D
+var _shirt_front: MeshInstance3D
+var _haircuts: Array[MeshInstance3D] = []
+var _ties: Array[MeshInstance3D] = []
+var _lapels: Array[MeshInstance3D] = []
+var _shirt_details: Array[MeshInstance3D] = []
+var _world_sleeves: Array[MeshInstance3D] = []
+var _trousers: Array[MeshInstance3D] = []
+var _shoes: Array[MeshInstance3D] = []
+var _soles: Array[MeshInstance3D] = []
 var is_bot: bool = false
 var is_local: bool = false
 var health: float = 100.0
@@ -40,6 +59,7 @@ var piloting := false
 var at_workstation := false
 const PEEK_RISE := 0.34
 var seated_pose: Array[Transform3D] = []
+var _seat_yaw := 0.0
 var desk_straw_held := false
 var last_input_tick := 0
 var simulation_enabled: bool = true:
@@ -144,8 +164,7 @@ func _ready() -> void:
 	_view = Node3D.new()
 	camera.add_child(_view)
 	_view.add_child(_throw_arm)
-	var shirt := _shirt_material()
-	var cuff := _material(shirt.albedo_color.lightened(0.2))
+	_cuff_cloth = _material(_uniform.albedo_color.lightened(0.2))
 	var skin := _material(Color(0.82, 0.59, 0.40))
 	_arm_point_shape.radius = 0.108
 	for side: float in [-1.0, 1.0]:
@@ -160,8 +179,8 @@ func _ready() -> void:
 		_view_arms.append({
 			"target": _throw_arm if side > 0.0 else _view,
 			"shoulder": Vector3(side * 0.27, -0.39, -0.07), "elbow": elbow, "palm": wrist + axis * 0.066,
-			"upper": _sleeve(0.09, 0.084, shirt), "lower": _sleeve(0.084, 0.057, shirt),
-			"cuff": _sleeve(0.061, 0.060, cuff), "hand": hand_root
+			"upper": _sleeve(0.09, 0.084, _sleeve_cloth), "lower": _sleeve(0.084, 0.057, _sleeve_cloth),
+			"cuff": _sleeve(0.061, 0.060, _cuff_cloth), "hand": hand_root
 		})
 	_view_carry = Node3D.new()
 	_view_carry.position = Vector3(0.24, -0.18, -0.84)
@@ -170,6 +189,8 @@ func _ready() -> void:
 	rotation.y = aim_yaw
 	camera.rotation.x = aim_pitch
 	_update_settings()
+	if not is_bot:
+		_apply_personnel()
 	_update_visibility()
 
 
@@ -397,9 +418,11 @@ func set_pose(pos: Vector3, yaw: float, pitch: float) -> void:
 
 
 ## Freeze the authority's rig in the existing chair; replicas receive this limb pose.
-func sit_at_workstation(chair: Vector3) -> void:
+func sit_at_workstation(chair: Vector3, yaw := 0.0) -> void:
+	_seat_yaw = yaw
+	var facing := Basis(Vector3.UP, yaw)
 	reset_at(chair - Vector3.UP * 0.23)
-	set_pose(position, 0.0, -0.12)
+	set_pose(position, yaw, -0.12)
 	at_workstation = true
 	_rig.set_authoritative(false)
 	# A frozen ragdoll must not push the movable chair out from under itself.
@@ -408,9 +431,9 @@ func sit_at_workstation(chair: Vector3) -> void:
 		body.collision_mask = 0
 	for i in [7, 9]:
 		var thigh: RigidBody3D = _rig.bodies[i]
-		thigh.rotation.x = PI / 2
-		thigh.position += Vector3(0, 0.20, -0.17)
-		_rig.bodies[i + 1].position += Vector3(0, 0.24, -0.34)
+		thigh.global_basis = facing * Basis(Vector3.RIGHT, PI / 2)
+		thigh.global_position += facing * Vector3(0, 0.20, -0.17)
+		_rig.bodies[i + 1].global_position += facing * Vector3(0, 0.24, -0.34)
 	seated_pose.clear()
 	for body: RigidBody3D in _rig.bodies:
 		seated_pose.append(body.global_transform)
@@ -418,18 +441,19 @@ func sit_at_workstation(chair: Vector3) -> void:
 
 func desk_posture(rise: float, yaw: float, pitch: float, straw_held := false) -> void:
 	desk_straw_held = straw_held
+	var facing := Basis(Vector3.UP, _seat_yaw)
 	# These frozen limb transforms already travel in the normal ragdoll snapshots.
 	for i in _rig.bodies.size():
 		var pose := seated_pose[i]
 		if i < 7:
 			pose.origin.y += rise
 		else:
-			var standing := seated_pose[0].origin - _rig.rest[0] + _rig.rest[i] + Vector3.UP * 0.23
-			pose = pose.interpolate_with(Transform3D(Basis.IDENTITY, standing), rise / PEEK_RISE)
+			var standing := seated_pose[0].origin + facing * (_rig.rest[i] - _rig.rest[0]) + Vector3.UP * 0.23
+			pose = pose.interpolate_with(Transform3D(facing, standing), rise / PEEK_RISE)
 		if i == 2:
 			pose.basis = Basis.from_euler(Vector3(pitch, yaw, 0), EULER_ORDER_YXZ)
 		elif i == 1:
-			var turn := clampf(wrapf(yaw, -PI, PI) * 0.3, -0.48, 0.48)
+			var turn := clampf(angle_difference(_seat_yaw, yaw) * 0.3, -0.48, 0.48)
 			pose.basis = Basis(Vector3.UP, turn) * pose.basis
 		_rig.bodies[i].global_transform = pose
 	if straw_held:
@@ -454,14 +478,14 @@ func make_desk_straw_hand() -> Node3D:
 	var palm := _rounded(hand, Vector3(0.056, -0.028, -0.135), Vector3(0.112, 0.08, 0.11), skin)
 	palm.rotation.z = -0.45
 	_rounded(hand, Vector3(0.018, 0.009, -0.146), Vector3(0.041, 0.032, 0.053), skin)
-	var sleeve := _rounded(hand, Vector3(0.126, -0.121, -0.105), Vector3(0.105, 0.21, 0.114), _shirt_material())
+	var sleeve := _rounded(hand, Vector3(0.126, -0.121, -0.105), Vector3(0.105, 0.21, 0.114), _sleeve_cloth)
 	sleeve.rotation.z = 0.56
 	return hand
 
 
 func leave_workstation(chair: Vector3) -> void:
 	desk_straw_held = false
-	set_pose(chair + Vector3(0.96, 0.06, 0), aim_yaw, 0.0)
+	set_pose(chair + Basis(Vector3.UP, _seat_yaw) * Vector3(0.96, 0.06, 0), aim_yaw, 0.0)
 	at_workstation = false
 	for body: RigidBody3D in _rig.bodies:
 		body.collision_layer = 2
@@ -899,23 +923,43 @@ func _update_settings() -> void:
 func _build_avatar() -> void:
 	_avatar = Node3D.new()
 	add_child(_avatar)
-	var shirt := _shirt_material()
-	var pants := _material(Color(0.10, 0.14, 0.21))
+	_uniform = _shirt_material()
+	_sleeve_cloth = _uniform.duplicate() as StandardMaterial3D
+	_trouser_cloth = _material(Color(0.10, 0.14, 0.21))
 	var skin := _material(Color(0.82, 0.59, 0.40))
 	var dark := _material(Color(0.035, 0.045, 0.055))
 	var white := _material(Color(0.95, 0.94, 0.84))
-	var accent := _material(Color("78464d"))
-	_rounded(_avatar, Vector3(0, 1.02, 0), Vector3(0.58, 0.62, 0.34), shirt)
-	_rounded(_avatar, Vector3(0, 0.71, 0), Vector3(0.46, 0.19, 0.30), pants)
-	_rounded(_avatar, Vector3(0, 1.05, -0.185), Vector3(0.075, 0.33, 0.035), accent)
-	_rounded(_avatar, Vector3(0, 1.24, -0.19), Vector3(0.11, 0.09, 0.05), accent)
+	_tie_cloth = _material(Color("78464d"))
+	_jacket_cloth = _material(Color("34373e"))
+	_shoe_cloth = _material(dark.albedo_color)
+	_torso = _rounded(_avatar, Vector3(0, 1.02, 0), Vector3(0.58, 0.62, 0.34), _uniform)
+	_shirt_front = _rounded(_avatar, Vector3(0, 1.15, -0.148), Vector3(0.24, 0.31, 0.074), _uniform)
+	_shirt_front.hide()
+	_rounded(_avatar, Vector3(0, 0.71, 0), Vector3(0.46, 0.19, 0.30), _trouser_cloth)
+	_ties.append(_rounded(_avatar, Vector3(0, 1.05, -0.185), Vector3(0.075, 0.33, 0.035), _tie_cloth))
+	_ties.append(_rounded(_avatar, Vector3(0, 1.24, -0.19), Vector3(0.11, 0.09, 0.05), _tie_cloth))
+	for side: float in [-1.0, 1.0]:
+		var lapel := _rounded(_avatar, Vector3(side * 0.14, 1.03, -0.135), Vector3(0.22, 0.50, 0.15), _jacket_cloth)
+		lapel.rotation.z = -side * 0.22
+		lapel.hide()
+		_lapels.append(lapel)
+	for button in 3:
+		var detail := _rounded(_avatar, Vector3(0, 1.21 - button * 0.045, -0.173),
+			Vector3(0.025, 0.025, 0.026), white)
+		detail.hide()
+		_shirt_details.append(detail)
 	_rounded(_avatar, Vector3(0.18, 1.08, -0.19), Vector3(0.12, 0.17, 0.035), white)
-	_rounded(_avatar, Vector3(0.18, 1.11, -0.213), Vector3(0.065, 0.05, 0.01), shirt)
+	_rounded(_avatar, Vector3(0.18, 1.11, -0.213), Vector3(0.065, 0.05, 0.01), _uniform)
 	_head = Node3D.new()
 	_head.position.y = 1.40
 	_avatar.add_child(_head)
 	_rounded(_head, Vector3(0, 0.06, 0), Vector3(0.43, 0.43, 0.39), skin)
-	_rounded(_head, Vector3(0, 0.23, 0.015), Vector3(0.45, 0.12, 0.40), dark)
+	_haircuts.append(_rounded(_head, Vector3(0, 0.23, 0.015), Vector3(0.45, 0.12, 0.40), dark))
+	_haircuts.append(_rounded(_head, Vector3(0, 0.217, 0.008), Vector3(0.37, 0.10, 0.35), dark))
+	_haircuts.append(_rounded(_head, Vector3(0, 0.244, 0.09), Vector3(0.39, 0.17, 0.43), dark))
+	_haircuts[1].hide()
+	_haircuts[2].hide()
+	_rounded(_haircuts[2], Vector3(0, 0.35, 0.34), Vector3(0.50, 0.95, 0.52), dark)
 	_rounded(_head, Vector3(0, 0.025, -0.215), Vector3(0.08, 0.10, 0.07), skin)
 	_rounded(_head, Vector3(0, -0.065, -0.196), Vector3(0.12, 0.025, 0.022), dark)
 	for side: float in [-1.0, 1.0]:
@@ -927,14 +971,17 @@ func _build_avatar() -> void:
 		arm.position = Vector3(side * 0.35, 1.22, 0)
 		_avatar.add_child(arm)
 		_arms.append(arm)
-		_rounded(arm, Vector3(0, -0.19, 0), Vector3(0.18, 0.40, 0.21), shirt)
+		_world_sleeves.append(_rounded(arm, Vector3(0, -0.19, 0), Vector3(0.18, 0.40, 0.21), _sleeve_cloth))
 		_rounded(arm, Vector3(0, -0.43, 0), Vector3(0.16, 0.18, 0.18), skin)
 		var leg := Node3D.new()
 		leg.position = Vector3(side * 0.145, 0.72, 0)
 		_avatar.add_child(leg)
 		_legs.append(leg)
-		_rounded(leg, Vector3(0, -0.29, 0), Vector3(0.21, 0.58, 0.25), pants)
-		_rounded(leg, Vector3(0, -0.63, -0.055), Vector3(0.24, 0.17, 0.35), dark)
+		_rounded(leg, Vector3(0, -0.29, 0), Vector3(0.21, 0.58, 0.25), _trouser_cloth)
+		_shoes.append(_rounded(leg, Vector3(0, -0.63, -0.055), Vector3(0.24, 0.17, 0.35), _shoe_cloth))
+		var sole := _rounded(leg, Vector3(0, -0.685, -0.065), Vector3(0.25, 0.055, 0.36), white)
+		sole.hide()
+		_soles.append(sole)
 	_world_carry = Node3D.new()
 	_world_carry.position = Vector3(0, -0.48, -0.13)
 	_arms[1].add_child(_world_carry)
@@ -989,8 +1036,47 @@ func _bind_physical_art() -> void:
 		var shin := trouser.duplicate() as MeshInstance3D
 		leg.add_child(shin)
 		shin.position.y = -0.49
+		_trousers.append(trouser)
+		_trousers.append(shin)
 		for child: Node in leg.get_children():
 			child.reparent(_rig.bodies[7 + i * 2 + (1 if child.position.y < -0.3 else 0)], true)
+
+
+func set_personnel(value: Variant) -> void:
+	var choices := Personnel.clean(value)
+	if personnel != choices:
+		personnel = choices
+		if is_instance_valid(_uniform) and not is_bot:
+			_apply_personnel()
+
+
+func _apply_personnel() -> void:
+	personnel = Personnel.clean(personnel)
+	for i in _haircuts.size():
+		_haircuts[i].visible = i == personnel[0]
+	_uniform.albedo_color = Personnel.SHIRTS[personnel[2]]
+	_sleeve_cloth.albedo_color = _uniform.albedo_color if personnel[4] == 0 else Personnel.JACKETS[personnel[4]]
+	_cuff_cloth.albedo_color = _sleeve_cloth.albedo_color.lightened(0.2)
+	_tie_cloth.albedo_color = Color("78464d") if personnel[3] == 0 else Color("34496d")
+	for piece in _ties:
+		piece.visible = personnel[3] != 2
+	_jacket_cloth.albedo_color = Personnel.JACKETS[personnel[4]]
+	_torso.material_override = _uniform if personnel[4] == 0 else _jacket_cloth
+	_shirt_front.visible = personnel[4] != 0
+	for piece in _lapels:
+		piece.visible = personnel[4] != 0
+	for piece in _shirt_details:
+		piece.visible = personnel[1] != 0 and personnel[3] == 2
+	for sleeve in _world_sleeves:
+		sleeve.scale.y = [0.27, 0.17, 0.22][personnel[1]] if personnel[4] == 0 else 0.27
+	_trouser_cloth.albedo_color = Personnel.PANTS[personnel[6]]
+	for piece in _trousers:
+		piece.scale.x = [0.21, 0.19, 0.26][personnel[5]]
+	_shoe_cloth.albedo_color = Personnel.SHOES[personnel[8]]
+	for shoe in _shoes:
+		shoe.scale = [Vector3(0.24, 0.17, 0.35), Vector3(0.25, 0.18, 0.36), Vector3(0.22, 0.135, 0.33)][personnel[7]]
+	for sole in _soles:
+		sole.visible = personnel[7] == 1
 
 
 func _pose_world_throw(windup: float, reach: float) -> void:

@@ -71,7 +71,7 @@ On the host, use `readlink /opt/hwe/current` to see the deployed revision, `jour
 
 ## Play
 
-- Before each four-minute round, you get 30 seconds in your cubicle chair. Hold **Jump** to peek over the divider; coworkers can see you rise and turn your head. Aim at a pen, stapler, or keyboard and press **Interact** to pick it up, then **Attack** to toss it. Desk tosses bounce harmlessly and return to your desk.
+- Before each four-minute round, **Morning Brief** gives you 45 seconds in your cubicle chair. The physical desk clock shows the countdown. Use the CRT for loadouts, cosmetics, and optional voting on the next map, or pick up desk props to mess around with coworkers.
 - Face your monitor and press **Interact** to use it. **Slacquer → #general** opens first; **Powerups** lets you spend your two credits. **Esc / B** returns to free look and keeps your draft. At zero you stand beside your chair. Late arrivals during regulation spawn on the main floor; after the recap everyone returns to their desks.
 - One KO earns one point. A positive tied lead at time expiry triggers up to thirty seconds of overtime: take the outright lead to win. A remaining tie is a draw.
 - Players are always physical: eleven rigid bodies and ten limited joints form a force-driven active ragdoll. A KO disables its motors for three seconds, then resets the same bodies, not a separate corpse.
@@ -152,13 +152,17 @@ Room captures write `/tmp/opencode/component-room-*.png` for the restroom, confe
 
 Manual playtesting is still needed for movement and aiming feel, physical controller input/rebinding, menu focus, audio balance/spatial cues, and real network latency, jitter, and packet loss. Inspect both full-size and compact UI and play complete rounds with humans on both floors.
 
+### Annex Blockout Workshop
+
+Open `tools/AnnexWorkshop.tscn` and run the current scene in Godot, or run `godot --path . res://tools/AnnexWorkshop.tscn`. Select a prop type and click an open spot to place it on the half-metre grid. Drag existing markers to move them, use **Rotate** or **Delete** on the selection, and switch between ground and gallery editing. **Walk / Validate** builds a first-person walk-through with a sightline readout; press Esc to return to the plan and check spawn and ramp routes. **Save Layout** writes `user://annex_layout.cfg` for later workshop sessions. This scratch layout is separate from the multiplayer map.
+
 ## Current Limits
 
 Loose furnishings use compound rigid-body collision; toilet lids, fridge doors, cabinet doors, and copier lids have limited hinges, desk drawers have limited sliders, and chair bases swivel on vertical hinges. Missiles can remove authored exterior wall sections; floors, stairs, and interior structures remain fixed. Physical collisions can move bodies; ordinary furniture contacts do not automatically cause health damage.
 
 The limits are 64 flying/debris pieces and 32 runtime pickup assemblies, including held starters and space reserved for roof objectives and crash wreckage. Ordinary runtime pickups expire only when unheld, sleeping, and past their 60-second deadline. Originals restock only when unavailable, at a clear home pose; blocked returns retry after two seconds. Global restocks skip existing active assemblies rather than repairing them.
 
-Protocol 28 shares workstation poses, striped straws and spitballs (including stuck impacts), desk tosses, grenade smoke and office fire, Slacquer history, food pickups, and poison status with arriving players. Clients interpolate frozen replicas, including orientations, with replicated velocities, sleep, and articulated-body state. Snapshots carry per-actor killstreak stacks, active plane poses, minions, and roof access state; camera pings use reliable targeted RPCs. Player/combat snapshots target 20 Hz on unreliable channel 3, bounded to 262144 decoded bytes and 64 fragments of 960 bytes. Authored furniture is sent in independent compressed batches so stale or lost batches do not stall player motion. Each compressed frame is still all-or-nothing. Local aim is immediate, but movement waits for server state.
+Protocol 29 adds map selection, live Morning Brief ballots, and cosmetic profiles to the replicated match state. Clients interpolate frozen replicas, including orientations, with replicated velocities, sleep, and articulated-body state. Snapshots carry per-actor killstreak stacks, active plane poses, minions, and roof access state; camera pings use reliable targeted RPCs. Player/combat snapshots target 20 Hz on unreliable channel 3, bounded to 262144 decoded bytes and 64 fragments of 960 bytes. Authored furniture is sent in independent compressed batches so stale or lost batches do not stall player motion. Each compressed frame is still all-or-nothing. Local aim is immediate, but movement waits for server state.
 
 Active-ragdoll balance/locomotion, furniture mass and joint tuning, and fast rotating/thin-body CCD and contact-query edge cases remain risks. There is no rollback, lag compensation, replay, progression, matchmaking, or relay. Bot skill is randomized, not user-selected.
 

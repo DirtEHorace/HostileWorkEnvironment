@@ -1,6 +1,7 @@
 extends Node3D
 ## One employee's setup-only props. No rigid bodies or damage to coworkers.
 const Catalog = preload("res://remake/weapon_catalog.gd")
+const Personnel = preload("res://remake/personnel.gd")
 const NAMES := ["keyboard", "stapler", "blue pen", "red pen", "striped straw", "smoke grenade", "explosive grenade"]
 const OFFSETS := [Vector3.ZERO, Vector3(-0.48, 0, -0.10), Vector3(0.40, 0, 0.04), Vector3(0.55, 0, -0.11),
 	Vector3(0.58, 0, -0.44), Vector3(-0.48, 0, 0.16), Vector3(0.30, 0, -0.28)]
@@ -55,7 +56,16 @@ var pellet_velocity := Vector3.ZERO
 var pellet_left := 0.0
 var _pellet_cooldown := 0.0
 var _straw_rest: Transform3D
+var _keyboard_home: Transform3D
 var _stuck_pellets: Array[StuckPellet] = []
+var _desk_trim: Node3D
+var _finish: MeshInstance3D
+var _plate: MeshInstance3D
+var _plate_text: Label3D
+var _accessories: Array[Node3D] = []
+var _clock: Label3D
+var _clock_seconds := -1
+var _desk_choices := PackedByteArray()
 signal thunk(at: Vector3)
 signal grenade_pop(kind: int, at: Vector3)
 
@@ -64,12 +74,14 @@ func build(key: RumblePickup, seat: Vector3, employee: RumbleActor, color_index:
 	keyboard = key
 	chair = seat
 	owner_actor = employee
-	var keyboard_home: Transform3D = key.get_meta("home_pose", Transform3D(Basis.IDENTITY, key.home_position))
+	_keyboard_home = key.get_meta("home_pose", Transform3D(Basis.IDENTITY, key.home_position))
+	yaw = _keyboard_home.basis.get_euler().y
 	var keyboard_bottom := Catalog.assembly_bounds("keyboard", Catalog.component_ids("keyboard")).position.y
+	_build_desk_trim(_keyboard_home.translated_local(Vector3.UP * keyboard_bottom))
 	# The keyboard's authored base rests on the desktop. Center the straw
 	# over the same surface, then back up to the mesh's open end.
 	var straw_center: Vector3 = OFFSETS[STRAW] + Vector3.UP * (keyboard_bottom + STRAW_RADIUS)
-	_straw_rest = keyboard_home.translated_local(straw_center + Vector3.BACK * STRAW_LENGTH * 0.5)
+	_straw_rest = _keyboard_home.translated_local(straw_center + Vector3.BACK * STRAW_LENGTH * 0.5)
 	_straw_material.shader = preload("res://remake/paper_straw.gdshader")
 	_set_straw_color(color_index)
 	for i in NAMES.size():
@@ -111,6 +123,60 @@ func build(key: RumblePickup, seat: Vector3, employee: RumbleActor, color_index:
 	pellet.hide()
 
 
+func _build_desk_trim(surface: Transform3D) -> void:
+	_desk_trim = Node3D.new()
+	add_child(_desk_trim)
+	_desk_trim.global_transform = surface
+	_finish = _box(_desk_trim, Vector3(1.49, 0.002, 0.745), Vector3(0, 0.002, -0.25), Personnel.FINISHES[0])
+	_plate = _box(_desk_trim, Vector3(0.20, 0.046, 0.045), Vector3(0.59, 0.025, 0.073), Color("af8856"))
+	_plate_text = _desk_label(_plate, owner_actor.nickname.left(18), Vector3(0, 0, 0.024), 0.00135, Color.WHITE)
+	var clock := _box(_desk_trim, Vector3(0.22, 0.112, 0.09), Vector3(-0.61, 0.056, 0.045), Color("333136"))
+	_desk_label(clock, "MORNING BRIEF", Vector3(0, 0.035, 0.046), 0.00145, Color("ddcdb2"))
+	_clock = _desk_label(clock, "00:45", Vector3(0, -0.010, 0.047), 0.0037, Color("ffb774"))
+	for i in 2:
+		var accessory := Node3D.new()
+		_desk_trim.add_child(accessory)
+		accessory.position = Vector3(-0.59, 0, -0.53)
+		_accessories.append(accessory)
+	_box(_accessories[0], Vector3(0.085, 0.07, 0.085), Vector3.UP * 0.035, Color("a8694f"))
+	for side in [-1, 1]:
+		var leaf := _box(_accessories[0], Vector3(0.034, 0.085, 0.025),
+			Vector3(side * 0.023, 0.088, 0), Color("567854"))
+		leaf.rotation.z = side * -0.43
+	_box(_accessories[1], Vector3(0.067, 0.075, 0.067), Vector3.UP * 0.0375, Color("d1a278"))
+	_box(_accessories[1], Vector3(0.030, 0.035, 0.018), Vector3(0.043, 0.044, 0), Color("d1a278"))
+	update_desk(45.0, owner_actor.personnel)
+
+
+func _desk_label(parent: Node3D, text: String, at: Vector3, pixel_size: float, tint: Color) -> Label3D:
+	var label := Label3D.new()
+	label.text = text
+	label.pixel_size = pixel_size
+	label.font_size = 20
+	label.outline_size = 0
+	label.modulate = tint
+	parent.add_child(label)
+	label.position = at
+	return label
+
+
+func update_desk(remaining: float, choices: PackedByteArray) -> void:
+	var seconds := maxi(0, ceili(remaining))
+	if seconds != _clock_seconds:
+		_clock_seconds = seconds
+		_clock.text = "00:%02d" % seconds
+	_desk_trim.visible = modes.is_empty() or modes[STRAW] != SCATTERED
+	if choices == _desk_choices:
+		return
+	_desk_choices = choices
+	_finish.visible = choices[9] != 0
+	_finish.mesh.material.albedo_color = Personnel.FINISHES[choices[9]]
+	_plate.visible = choices[10] != 0
+	_plate.mesh.material.albedo_color = Color("956c3a") if choices[10] == 1 else Color("535c66")
+	for i in _accessories.size():
+		_accessories[i].visible = choices[11] == i + 1
+
+
 func _box(parent: Node, size: Vector3, at: Vector3, color: Color) -> MeshInstance3D:
 	var node := MeshInstance3D.new()
 	var mesh := BoxMesh.new()
@@ -132,10 +198,14 @@ func _rest(i: int) -> void:
 		items[i].global_transform = _straw_rest
 		_straw_mesh.show()
 	else:
-		items[i].global_transform = Transform3D(Basis(Vector3.UP, 0.35 * i), keyboard.home_position + OFFSETS[i])
+		items[i].global_transform = _keyboard_home.translated_local(OFFSETS[i]) * Transform3D(Basis(Vector3.UP, 0.35 * i), Vector3.ZERO)
 	if i == 0:
 		items[i].hide()
 		keyboard.visible = keyboard.available
+
+
+func rest_position(index: int) -> Vector3:
+	return _keyboard_home * OFFSETS[index]
 
 
 func make_straw() -> MeshInstance3D:

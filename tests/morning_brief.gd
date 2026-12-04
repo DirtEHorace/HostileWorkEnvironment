@@ -1,0 +1,112 @@
+extends SceneTree
+
+const Game = preload("res://remake/Rumble.tscn")
+const Personnel = preload("res://remake/personnel.gd")
+const Ballot = preload("res://remake/arena_ballot.gd")
+const Splash = preload("res://remake/studio_splash.gd")
+const Workshop = preload("res://tools/AnnexWorkshop.tscn")
+var failures := 0
+
+
+func _initialize() -> void:
+	call_deferred("run")
+
+
+func check(condition: bool, what: String) -> void:
+	if not condition:
+		failures += 1
+		push_error(what)
+
+
+func run() -> void:
+	var splash := Splash.new()
+	var splash_done := [false]
+	splash.finished.connect(func() -> void: splash_done[0] = true)
+	root.add_child(splash)
+	check(splash._art.texture == Splash.ART and splash._art.offset_bottom == -68,
+		"the studio image is loaded directly with a separate footer")
+	splash._sequence.custom_step(1.0)
+	check(is_equal_approx(splash._art.modulate.a, 0.5), "the studio image fades in")
+	var skip := InputEventAction.new()
+	skip.action = "ui_accept"
+	skip.pressed = true
+	splash._input(skip)
+	check(splash_done[0], "accept skips the intro")
+	await process_frame
+	var game = Game.instantiate()
+	root.add_child(game)
+	await physics_frame
+	await physics_frame
+	game.ui._open_lobby_personnel()
+	check(game.ui._lobby_editor._preview != null, "Appearance shows a 3D character preview")
+	game.ui._close_lobby_personnel()
+	game._add_human(1, "Map Tester")
+	game._begin_round()
+	game._process(0.25)
+	var actor: RumbleActor = game.actors[1]
+	var kit = game.desk_kits[1]
+	var quarter: int = game.round_number
+	check(kit._clock.text == "00:45", "the physical clock shows 45 seconds")
+	game.ui._show_workstation_app("personnel")
+	check(game.ui._personnel_editor._preview != null, "the CRT Personnel File has its own preview")
+	game.ui._show_workstation_app("vote")
+	check(game.ui._vote_buttons["stay"].visible and not game.ui._vote_buttons["office"].visible,
+		"Stay Here is the single vote tile for the current map")
+	var profile := Personnel.clean(null)
+	profile[0] = 3
+	profile[2] = 4
+	profile[3] = 2
+	profile[4] = 1
+	profile[9] = 2
+	profile[10] = 1
+	profile[11] = 2
+	game.perform_action(1, "personnel", {"round": quarter, "choices": profile})
+	game._process(1.0)
+	check(actor.personnel == profile and actor._torso.material_override == actor._jacket_cloth
+		and not actor._ties[0].visible and not actor._haircuts[0].visible,
+		"the authority applies the selected outfit to the actor")
+	check(kit._clock.text == "00:44" and kit._finish.visible and kit._plate.visible and kit._accessories[1].visible,
+		"the clock counts down and desk selections appear on the physical desk")
+	profile[0] = 255
+	check(Personnel.clean(profile)[0] == 0, "out-of-range appearances fall back to defaults")
+	game.perform_action(1, "map_vote", {"round": quarter, "option": "random"})
+	check(game.map_votes.get(1) == "random", "Random registers as a vote")
+	game.perform_action(1, "map_vote", {"round": quarter, "option": "random"})
+	check(not game.map_votes.has(1), "clicking a selected option retracts it")
+	game.perform_action(1, "map_vote", {"round": quarter - 1, "option": "office"})
+	check(not game.map_votes.has(1), "a delayed vote cannot change a later ballot")
+	game.perform_action(1, "map_vote", {"round": quarter, "option": "annex"})
+	game._process(game.remaining)
+	check(game.map_id == "office" and game.next_map == "annex" and game.phase == "running",
+		"the closing vote selects Annex for the next round only")
+	game._finish_round()
+	game._process(game.remaining)
+	await physics_frame
+	await physics_frame
+	await process_frame
+	check(game.phase == "setup" and game.map_id == "annex" and game.arena.workstation_chairs.size() == 12,
+		"the next Morning Brief opens in the voted arena with twelve desks")
+	check(game.arena.validate_navigation() and game.arena._stairs.size() == 4,
+		"the Annex has four working gallery approaches and connected combat spawns")
+	var state: Dictionary = game._snapshot()
+	var snapshot: Dictionary = bytes_to_var(var_to_bytes(state))
+	check(snapshot.map == "annex" and snapshot.map_votes.is_empty()
+		and snapshot.actors[0].personnel[3] == 2, "arena and wardrobe survive snapshot encoding")
+	check(Ballot.decide({1: "stay"}, "annex") == "annex", "an extension vote retains the current map")
+	check(Ballot.MAPS.has(Ballot.decide({}, "annex")), "an empty ballot selects an available map")
+	game.leave_session()
+	check(game.map_id == "office" and game.actors.is_empty(), "leaving Annex safely restores the original lobby")
+	game.queue_free()
+	await process_frame
+	var workshop = Workshop.instantiate()
+	root.add_child(workshop)
+	workshop._start_walk()
+	await physics_frame
+	await physics_frame
+	await process_frame
+	check(workshop._world.validate_navigation() and workshop._eye.is_current(),
+		"the editable blockout starts a first-person walk-through with valid routes")
+	workshop.queue_free()
+	await process_frame
+	print("MORNING BRIEF: ", "PASS" if failures == 0 else "%d failures" % failures)
+	quit(int(failures != 0))

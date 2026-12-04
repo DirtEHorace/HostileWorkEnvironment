@@ -87,7 +87,7 @@ func reset() -> void:
 
 
 func reveal() -> void:
-	if door_index >= 0:
+	if door_index >= 0 or arena.roof_door_sites.is_empty():
 		return
 	var candidates: Array[int] = []
 	for index in arena.roof_door_sites.size():

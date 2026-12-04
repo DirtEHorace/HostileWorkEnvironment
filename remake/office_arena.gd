@@ -77,34 +77,140 @@ var _tracked_pickups: Dictionary[int, WeakRef] = {}
 var roof_door_sites: Array[Dictionary] = []
 var key_sites: PackedVector3Array = []
 var exterior_panels: Array[StaticBody3D] = []
+var map_id := "office"
+var annex_layout: Variant = null
+const ANNEX_RAMPS := [Vector2(-9, -1), Vector2(-9, 1), Vector2(9, -1), Vector2(9, 1)]
 
 
 func _ready() -> void:
 	_capsule.radius = ACTOR_RADIUS
 	_capsule.height = ACTOR_HEIGHT
-	_build_shell()
-	for floor_index in range(2):
-		_build_department_floor(float(floor_index) * SECOND_FLOOR_Y, floor_index)
-	_build_stairs()
-	_build_grounds()
-	_build_roof_stairwell()
-	_build_helipad()
-	_build_objective_sites()
+	if map_id == "annex":
+		_build_annex()
+	else:
+		_build_shell()
+		for floor_index in range(2):
+			_build_department_floor(float(floor_index) * SECOND_FLOOR_Y, floor_index)
+		_build_stairs()
+		_build_grounds()
+		_build_roof_stairwell()
+		_build_helipad()
+		_build_objective_sites()
+		# Four additional combat starts for larger lobbies.
+		for y in [0.0, SECOND_FLOOR_Y]:
+			for p in [Vector3(-5, y, 9), Vector3(5, y, 9), Vector3(-18, y, -12), Vector3(18, y, -12),
+					Vector3(-7, y, -8), Vector3(7, y, -8)]:
+				spawn_points.append(to_global(p))
 	_build_lighting()
 	if DisplayServer.get_name() != "headless":
 		_build_office_fire()
 	_flush_art()
-	for y in [0.0, SECOND_FLOOR_Y]:
-		for p in [Vector3(-5, y, 9), Vector3(5, y, 9), Vector3(-18, y, -12), Vector3(18, y, -12)]:
-			spawn_points.append(to_global(p))
 	# Physics servers must see all collision shapes before clearance queries.
-	await get_tree().physics_frame
-	await get_tree().physics_frame
+	get_tree().physics_frame.connect(_wait_for_navigation, CONNECT_ONE_SHOT)
+
+
+func _wait_for_navigation() -> void:
+	get_tree().physics_frame.connect(_finish_navigation, CONNECT_ONE_SHOT)
+
+
+func _finish_navigation() -> void:
 	_build_navigation()
 	if "--validate-rumble-arena" in OS.get_cmdline_user_args():
 		var valid: bool = validate_navigation()
 		print("RumbleArena: navigation=%s nodes=%d pickups=%d spawns=%d" % [valid, _graph.get_point_count(), pickup_spawns.size(), spawn_points.size()])
 		get_tree().quit(0 if valid else 1)
+
+
+static func annex_defaults() -> Array:
+	var layout := []
+	for side: float in [-1.0, 1.0]:
+		for z: float in [-11.0, -7.0, -3.0, 3.0, 7.0, 11.0]:
+			layout.append({"kind": "workstation", "position": Vector3(side * 15.3, 0, z), "yaw": side * PI / 2})
+		for z: float in [-9.0, 9.0]:
+			layout.append({"kind": "cubicle_panel", "position": Vector3(side * 14.4, 0, z), "yaw": 0.0})
+		for z: float in [-3.0, 3.0]:
+			layout.append({"kind": "filing_wall", "position": Vector3(side * 12.7, 0, z), "yaw": 0.0})
+		for z: float in [-5.1, 5.1]:
+			layout.append({"kind": "filing_wall", "position": Vector3(side * 16.45, 0, z), "yaw": PI / 2})
+		for z: float in [-4.0, 4.0]:
+			layout.append({"kind": "plant", "position": Vector3(side * 2.5, 0, z), "yaw": 0.0})
+			layout.append({"kind": "table", "position": Vector3(side * 10.1, SECOND_FLOOR_Y, z), "yaw": 0.0})
+		for z: float in [-9.0, 0.0, 9.0]:
+			layout.append({"kind": "combat_spawn", "position": Vector3(side * 5, 0, z), "yaw": 0.0})
+		for z: float in [-12.0, 12.0]:
+			layout.append({"kind": "combat_spawn", "position": Vector3(side * 14, 0, z), "yaw": 0.0})
+		layout.append({"kind": "combat_spawn", "position": Vector3(side * 8, SECOND_FLOOR_Y, 0), "yaw": 0.0})
+		layout.append({"kind": "copier", "position": Vector3(side * 16.5, 0, 0), "yaw": side * PI / 2})
+		layout.append({"kind": "water_cooler", "position": Vector3(side * 7.5, 0, 0), "yaw": 0.0})
+	return layout
+
+
+func _build_annex() -> void:
+	_box(Vector3(0, -0.12, 0), Vector3(36, 0.24, 32), FLOOR, true)
+	_box(Vector3(0, 7.28, 0), Vector3(36, 0.24, 32), CEILING, true)
+	_box(Vector3(0, 0.008, 0), Vector3(13, 0.012, 14), TILE_FLOOR)
+	for side: float in [-1.0, 1.0]:
+		_wall(Vector3(-18, 0, side * 16), Vector3(18, 0, side * 16), 7.2)
+		_wall(Vector3(side * 18, 0, -16), Vector3(side * 18, 0, 16), 7.2)
+		_box(Vector3(side * 9, 3.48, 0), Vector3(5.0, 0.24, 12.0), FLOOR, true)
+		_wall(Vector3(side * 11.5, SECOND_FLOOR_Y, -6), Vector3(side * 11.5, SECOND_FLOOR_Y, 6), 0.95)
+		for z: float in [-4.8, 0.0, 4.8]:
+			_wall(Vector3(side * 6.52, SECOND_FLOOR_Y, z - 0.95),
+				Vector3(side * 6.52, SECOND_FLOOR_Y, z + 0.95), 0.95)
+		_label("WEST GALLERY" if side < 0 else "EAST GALLERY", Vector3(side * 6.47, 3.37, 0),
+			36, CREAM, -side * PI / 2)
+		_label("THE ANNEX / ATRIUM", Vector3(0, 2.65, side * 15.88), 46, CREAM, PI if side > 0 else 0.0)
+		_box(Vector3(side * 15.4, 0.012, 0), Vector3(5.16, 0.012, 10.2), BAY_CARPET)
+		_label("OPERATIONS" if side < 0 else "CLIENT SERVICES", Vector3(side * 17.89, 2.15, 0),
+			30, CREAM, -side * PI / 2)
+	for ramp: Vector2 in ANNEX_RAMPS:
+		_build_annex_ramp(ramp)
+	var fixtures: Array = annex_defaults() if annex_layout == null else annex_layout
+	for entry: Dictionary in fixtures:
+		var at: Vector3 = entry.position
+		var yaw: float = entry.yaw
+		match entry.kind:
+			"workstation":
+				_desk(at, yaw, true)
+			"combat_spawn":
+				spawn_points.append(to_global(at))
+			"filing_wall":
+				var edge := Vector3.BACK.rotated(Vector3.UP, yaw) * 1.25
+				_wall(at - edge, at + edge)
+			_:
+				_pickup(entry.kind, at, yaw)
+
+
+func _build_annex_ramp(ramp: Vector2) -> void:
+	var points := PackedVector3Array()
+	for dx in [-1.3, 1.3]:
+		points.append(Vector3(ramp.x + dx, -0.14, ramp.y * 14))
+		points.append(Vector3(ramp.x + dx, -0.14, ramp.y * 6))
+		points.append(Vector3(ramp.x + dx, SECOND_FLOOR_Y, ramp.y * 6))
+		points.append(Vector3(ramp.x + dx, 0, ramp.y * 14))
+	var body := StaticBody3D.new()
+	body.collision_layer = 1
+	body.collision_mask = 0
+	var collision := CollisionShape3D.new()
+	var shape := ConvexPolygonShape3D.new()
+	shape.points = points
+	collision.shape = shape
+	body.add_child(collision)
+	add_child(body)
+	for i in range(1, 20):
+		var rise := i * 0.18
+		var z := ramp.y * (13.8 - i * 0.4)
+		_box(Vector3(ramp.x, rise * 0.5 - 0.02, z), Vector3(2.6, rise, 0.4), PETROL)
+		_box(Vector3(ramp.x, rise - 0.014, z + ramp.y * 0.15), Vector3(2.6, 0.02, 0.05), ORANGE)
+	for dx in [-1.39, 1.39]:
+		_box(Vector3(ramp.x + dx, 2.68, ramp.y * 10), Vector3(0.08, 0.085, 8.77), WOOD, true,
+			ramp.y * atan(0.45))
+
+
+func power_tool_site(kind: String) -> Vector3:
+	if map_id == "annex":
+		return to_global(Vector3(-4.0 if kind == "chainsaw" else 4.0, 0.12, 12.5 if kind == "chainsaw" else -12.5))
+	return to_global(SAW_SITE if kind == "chainsaw" else BLOWER_SITE)
 
 
 var _fixture_art: Node3D
@@ -654,7 +760,8 @@ func _build_roof_stairwell() -> void:
 
 
 func set_disco_animation(active: bool) -> void:
-	_disco_material.set_shader_parameter("animate_tiles", active)
+	if _disco_material:
+		_disco_material.set_shader_parameter("animate_tiles", active)
 
 
 func _build_helipad() -> void:
@@ -861,6 +968,10 @@ func _build_department_floor(y: float, level: int) -> void:
 			_desk(Vector3(x, y, z), 0.0, level == 0)
 			_pickup("cubicle_panel", Vector3(x, y, z - 0.85))
 			_pickup("cubicle_return", Vector3(x - 1.7, y, z - 0.07), PI/2)
+	if level == 0:
+		for x in [-10.5, 10.5]:
+			for z in [-7.0, 5.3]:
+				_desk(Vector3(x, y, z), PI if z < 0 else 0.0, true)
 	# Meeting rooms west/east; door gaps face the central work floor.
 	for x in [-19.0, 19.0]:
 		var side: float = -13.0 if x < 0 else 13.0
@@ -1198,10 +1309,12 @@ func _build_navigation() -> void:
 	for node: Node in get_tree().root.find_children("*", "CollisionObject3D", true, false):
 		if not is_ancestor_of(node):
 			_excluded.append((node as CollisionObject3D).get_rid())
+	var annex := map_id == "annex"
+	var edge := Vector2i(17, 15) if annex else Vector2i(24, 17)
 	for floor_index in range(2):
-		for x in range(-24, 25):
-			for z in range(-17, 18):
-				if absf(absf(float(x)) - 11.0) < 1.8 and z >= 8 and z <= 16:
+		for x in range(-edge.x, edge.x + 1):
+			for z in range(-edge.y, edge.y + 1):
+				if not annex and absf(absf(float(x)) - 11.0) < 1.8 and z >= 8 and z <= 16:
 					continue
 				var p: Vector3 = to_global(Vector3(x, float(floor_index) * SECOND_FLOOR_Y, z))
 				if _clear(p, p):
@@ -1215,6 +1328,10 @@ func _build_navigation() -> void:
 				var b: int = _grid[key + offset]
 				if _clear(_graph.get_point_position(a), _graph.get_point_position(b)):
 					_graph.connect_points(a, b)
+	if annex:
+		_connect_annex_ramps()
+		navigation_ready = true
+		return
 	for x in [-11, 11]:
 		var chain: PackedInt64Array = []
 		chain.append(_grid.get(Vector3i(x, 0, 17), -1))
@@ -1231,6 +1348,23 @@ func _build_navigation() -> void:
 		_stairs.append(chain)
 	_build_grounds_navigation()
 	navigation_ready = true
+
+
+func _connect_annex_ramps() -> void:
+	for ramp: Vector2 in ANNEX_RAMPS:
+		var x := int(ramp.x)
+		var side := int(ramp.y)
+		var chain := PackedInt64Array([_grid.get(Vector3i(x, 0, side * 14), -1)])
+		for step in range(1, 16):
+			var p := to_global(Vector3(x, step * 0.225, side * (14.0 - step * 0.5)))
+			var id := _graph.get_available_point_id()
+			_graph.add_point(id, p)
+			chain.append(id)
+		chain.append(_grid.get(Vector3i(x, 1, side * 6), -1))
+		for i in range(chain.size() - 1):
+			if chain[i] >= 0 and chain[i + 1] >= 0 and _clear(_graph.get_point_position(chain[i]), _graph.get_point_position(chain[i + 1])):
+				_graph.connect_points(chain[i], chain[i + 1])
+		_stairs.append(chain)
 
 
 func _build_grounds_navigation() -> void:
@@ -1379,6 +1513,14 @@ func get_route(from: Vector3, to: Vector3) -> PackedVector3Array:
 
 func room_name(at: Vector3) -> String:
 	var p: Vector3 = to_local(at)
+	if map_id == "annex":
+		if p.y > 2.7:
+			return "West Gallery" if p.x < 0 else "East Gallery"
+		if absf(p.x) < 6.5:
+			return "Atrium"
+		if absf(p.z) >= 5:
+			return "West Cube Farm" if p.x < 0 else "East Cube Farm"
+		return "West Offices" if p.x < 0 else "East Offices"
 	if p.z < -20.7 and p.z > -24.35 and p.x > -23 and p.x < 19.4:
 		return "Roof stairwell"
 	if p.y >= ROOF_Y - 0.15:
@@ -1407,6 +1549,27 @@ func room_name(at: Vector3) -> String:
 
 
 func validate_navigation() -> bool:
+	if map_id == "annex":
+		if not navigation_ready or spawn_points.size() < 12 or workstation_chairs.size() < 12:
+			return false
+		for ramp_index in _stairs.size():
+			var chain := _stairs[ramp_index]
+			for i in range(chain.size() - 1):
+				if chain[i] < 0 or chain[i + 1] < 0 or not _graph.are_points_connected(chain[i], chain[i + 1]):
+					push_error("Annex access ramp %d is blocked at segment %d (%s, %s)" % [ramp_index, i, chain[i], chain[i + 1]])
+					return false
+		var spawn_nodes: Array[int] = []
+		for from: Vector3 in spawn_points:
+			var id := _nearest(from)
+			if id < 0 or not _clear(from, from):
+				push_error("Annex combat spawn is blocked at %s" % from)
+				return false
+			spawn_nodes.append(id)
+		for id in spawn_nodes:
+			if _graph.get_id_path(spawn_nodes[0], id).is_empty():
+				push_error("No Annex route to %s" % _graph.get_point_position(id))
+				return false
+		return true
 	if not navigation_ready or _graph.get_point_count() == 0 or _stairs.size() != 2:
 		return false
 	var furnishings_valid: bool = validate_furnishings()

@@ -31,8 +31,8 @@ Empty-handed employees can hold Interact while aiming at another employee within
 
 | Rule | Implemented Value |
 | --- | --- |
-| Mode | Timed free-for-all, up to eight humans/bots combined |
-| Setup | 30 seconds seated at assigned cubicle computers |
+| Mode | Timed free-for-all, up to 12 humans/bots combined |
+| Morning Brief | 45 seconds seated at assigned cubicle computers, with a physical countdown clock |
 | Regulation | 240 seconds starting when employees stand up beside their chairs |
 | Score | 1 point per KO; deaths tracked separately |
 | Overtime | Up to 30 seconds when the top score is tied and positive |
@@ -84,7 +84,13 @@ During setup players can look around while seated and hold Jump to peek over the
 
 Smoke grenades fill the workstation room for five seconds. Explosive grenades cover both office floors with smoke and visible flames for five seconds, temporarily destroy the nearest eligible workstation desk within 2.4 metres, and scatter its supplies. The desk and supplies return after five seconds, waiting for a clear desk footprint if combat has started. These grenade effects do not damage employees.
 
-Face the CRT and press Interact to use its screen; Esc or controller B returns to looking around. The first tab, **Slacquer**, opens to a shared `#general` channel with timestamped messages, including history for arrivals partway through setup. Messages reset each round. The **Powerups** tab sells one-round upgrades for chairs, monitors, desks and tables. Everyone starts with two company credits; each upgrade costs one and can be refunded until regulation. Unpurchased items use their default throw. Protocol 28 requires matching client and server builds.
+Face the CRT and press Interact to use its screen; Esc or controller B returns to looking around. **Slacquer** opens to a shared `#general` channel with timestamped messages, including history for arrivals partway through setup. Messages reset each round. **Powerups** sells one-round upgrades for chairs, monitors, desks and tables. Everyone starts with two company credits; each upgrade costs one and can be refunded until regulation. Unpurchased items use their default throw.
+
+**Personnel File** offers **Dress Code** and **Desk Décor** during Morning Brief. Players can also edit their outfit from **Appearance** on the main menu. The game saves cosmetic selections locally and shows them to other players. All prototype choices are available; cosmetics do not change collision, damage, or pickup positions.
+
+**Map Vote** shows live counts for the other arena, **Stay Here** (another round on this arena), and **Random**. Select a tile to vote, select a different tile to switch, or select the same tile again to retract. With no votes, the server chooses a random map; ties are resolved randomly among the leading choices. The winner takes effect at the next Morning Brief. Protocol 29 requires matching client and server builds.
+
+**The Annex** is an 8–12-player blockout with a central atrium, neighboring offices and cube farms, and two opposing galleries. Each gallery has two approaches, and gaps in the railings let players drop into the atrium. Walls are fixed; loose office equipment still breaks into throwable parts. Roof objectives are specific to Hostile HQ.
 
 ### Office food
 

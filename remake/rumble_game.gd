@@ -13,7 +13,10 @@ const Effects = preload("res://remake/rumble_effects.gd")
 const RoofAccess = preload("res://remake/roof_access.gd")
 const Minion = preload("res://remake/rumble_minion.gd")
 const LoadoutRules = preload("res://remake/loadouts.gd")
-const PROTOCOL := 28
+const Personnel = preload("res://remake/personnel.gd")
+const ArenaBallot = preload("res://remake/arena_ballot.gd")
+const StudioSplash = preload("res://remake/studio_splash.gd")
+const PROTOCOL := 29
 const DESK_GRENADE_SECONDS := DeskSupplies.RESET_SECONDS
 const DESK_GRENADE_REACH := 2.4
 const FOOD_POISON_SECONDS := 5.0
@@ -36,7 +39,8 @@ const MAX_MINIONS := 6
 ## Chance that an NPC employee's throw or shove actually lands on a CRT bot.
 const NPC_MINION_HIT_CHANCE := 0.5
 const MIN_ENTITIES := 5
-const SETUP_SECONDS := 30.0
+const SETUP_SECONDS := 45.0
+const MAX_EMPLOYEES := 12
 const PORT := 7777
 const ROUND_SECONDS := 240.0
 const KILLSTREAK_PLANE := 3
@@ -55,6 +59,10 @@ const RIFLE_DAMAGE := 50.0
 const BOT_NAMES := ["Pat from Payroll", "The Intern", "Reply All", "Lunch Thief", "Middle Management", "HR Representative", "Last-Minute Larry"]
 
 var arena: RumbleArena
+var map_id := "office"
+var next_map := ""
+var map_votes: Dictionary = {}
+var local_personnel := Personnel.clean(null)
 var roof: RoofAccess
 var active_round_play := 0.0
 var actors: Dictionary = {}
@@ -177,43 +185,25 @@ func _ready() -> void:
 	(multiplayer as SceneMultiplayer).server_relay = false
 	var args := OS.get_cmdline_user_args()
 	dedicated = "--dedicated-server" in args
+	var join_address := ""
 	for arg in args:
 		if arg.begins_with("--port="):
 			listen_port = clampi(arg.get_slice("=", 1).to_int(), 1024, 65535)
-	arena = Arena.new()
-	arena.name = "Arena"
-	add_child(arena)
+		elif arg.begins_with("--join="):
+			join_address = arg.trim_prefix("--join=")
+	_build_arena("annex" if "--annex" in args else "office")
 	add_child(segway)
 	roof = RoofAccess.new()
 	roof.game = self
 	roof.arena = arena
 	add_child(roof)
+	roof.visible = map_id == "office"
 	effects = Effects.new()
 	add_child(effects)
 	audio = preload("res://scripts/audio/game_audio.gd").new()
 	add_child(audio)
 	if DisplayServer.get_name() == "headless":
 		audio.playback_enabled = false
-	for index in arena.pickup_spawns.size():
-		var entry: Dictionary = arena.pickup_spawns[index]
-		var prop := Pickup.new()
-		if dedicated:
-			prop.simulation_enabled = false
-		prop.pickup_id = index
-		prop.kind = entry.kind
-		prop.position = entry.position
-		prop.home_position = prop.position
-		prop.set_meta("home_pose", Transform3D(Basis(Vector3.UP, float(entry.get("yaw", 0.0))), prop.position))
-		prop.support_id = int(entry.get("support_id", -1))
-		prop.set_meta("home_support", prop.support_id)
-		prop.rotation.y = float(entry.get("yaw", 0.0))
-		prop.name = "Supply%d" % index
-		add_child(prop)
-		if Catalog.FOOD.has(prop.kind):
-			prop.set_available(false)
-		pickups[index] = prop
-		arena.track_pickup(prop)
-	pickup_serial = arena.pickup_spawns.size()
 	lobby_camera = Camera3D.new()
 	lobby_camera.position = Vector3(-7.8, 1.32, -12.65)
 	lobby_camera.fov = 47
@@ -253,22 +243,97 @@ func _ready() -> void:
 		ui.join_requested.connect(join_game)
 		ui.leave_requested.connect(leave_session)
 		ui.settings_requested.connect(menu.open_menu.bind(true))
+		ui.lobby_personnel_opened.connect(func(open: bool) -> void: menu.set_process_input(not open))
 		ui.purchase_requested.connect(func(kind: String, buy: bool) -> void:
 			_send_action("purchase", {"kind": kind, "buy": buy, "round": round_number}))
 		ui.chat_requested.connect(func(text: String) -> void:
 			_send_action("chat", {"text": text, "round": round_number}))
+		local_personnel = Personnel.load_profile()
+		ui.set_personnel(local_personnel)
+		ui.personnel_changed.connect(_save_personnel)
+		ui.map_vote_requested.connect(func(option: String) -> void:
+			_send_action("map_vote", {"option": option, "round": round_number}))
 		ui.show_lobby()
+		if DisplayServer.get_name() != "headless" and "--skip-studio" not in args and join_address.is_empty():
+			var splash := StudioSplash.new()
+			ui.hide()
+			menu.set_process_input(false)
+			splash.finished.connect(func() -> void:
+				menu.set_process_input(true)
+				ui.show()
+				ui.show_lobby())
+			add_child(splash)
 	multiplayer.peer_connected.connect(_peer_connected)
 	multiplayer.peer_disconnected.connect(_peer_left)
-	multiplayer.connected_to_server.connect(func() -> void: register_employee.rpc_id(1, PROTOCOL, _nickname()))
+	multiplayer.connected_to_server.connect(func() -> void:
+		register_employee.rpc_id(1, PROTOCOL, _nickname(), local_personnel))
 	multiplayer.connection_failed.connect(func() -> void: leave_session("Could not connect to the server. Please try again."))
 	multiplayer.server_disconnected.connect(func() -> void: leave_session("Disconnected from the server. Please try again."))
 	if dedicated:
 		call_deferred("_start_dedicated_server")
-	else:
-		for arg in args:
-			if arg.begins_with("--join="):
-				call_deferred("join_game", arg.trim_prefix("--join="))
+	elif not join_address.is_empty():
+		call_deferred("join_game", join_address)
+
+
+func _build_arena(id: String) -> void:
+	map_id = id
+	arena = Arena.new()
+	arena.name = "Arena"
+	arena.map_id = id
+	add_child(arena)
+	for index in arena.pickup_spawns.size():
+		var entry: Dictionary = arena.pickup_spawns[index]
+		var prop := Pickup.new()
+		if dedicated:
+			prop.simulation_enabled = false
+		prop.pickup_id = index
+		prop.kind = entry.kind
+		prop.position = entry.position
+		prop.home_position = prop.position
+		prop.set_meta("home_pose", Transform3D(Basis(Vector3.UP, float(entry.yaw)), prop.position))
+		prop.support_id = int(entry.get("support_id", -1))
+		prop.set_meta("home_support", prop.support_id)
+		prop.rotation.y = float(entry.yaw)
+		prop.name = "Supply%d" % index
+		add_child(prop)
+		if Catalog.FOOD.has(prop.kind):
+			prop.set_available(false)
+		pickups[index] = prop
+		arena.track_pickup(prop)
+	pickup_serial = arena.pickup_spawns.size()
+
+
+func _switch_arena(id: String) -> void:
+	if id == map_id or not ArenaBallot.MAPS.has(id):
+		return
+	if phase == "setup":
+		phase = "results"
+	_clear_desk_grenades()
+	roof.reset()
+	segway.park(actors, true)
+	for holder: int in held_bodies.keys():
+		_release_hold(holder, false)
+	_clear_drops()
+	hovered = null
+	for prop: RumblePickup in pickups.values():
+		prop.free()
+	pickups.clear()
+	pickup_returns.clear()
+	sent_supplies.clear()
+	remote_targets.clear()
+	arena.free()
+	_build_arena(id)
+	roof.arena = arena
+	roof.visible = id == "office"
+	if menu:
+		arena.set_disco_animation(not menu.reduced_flashes and not menu.reduced_motion)
+
+
+func _save_personnel(choices: PackedByteArray) -> void:
+	local_personnel = Personnel.clean(choices)
+	ui.set_personnel(local_personnel, Personnel.save_profile(local_personnel) == OK)
+	if phase == "setup":
+		_send_action("personnel", {"choices": local_personnel, "round": round_number})
 
 
 func _register_inputs() -> void:
@@ -316,7 +381,7 @@ func _start_dedicated_server() -> void:
 	if not dedicated or phase != "lobby":
 		return
 	var peer := ENetMultiplayerPeer.new()
-	var error := peer.create_server(listen_port, 8)
+	var error := peer.create_server(listen_port, MAX_EMPLOYEES)
 	if error != OK:
 		push_error("Unable to start dedicated server on UDP %d: %s" % [listen_port, error_string(error)])
 		get_tree().quit(1)
@@ -352,6 +417,8 @@ func leave_session(message: String = "") -> void:
 		peer.close()
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
 	phase = "lobby"
+	map_votes.clear()
+	next_map = ""
 	loadouts.clear()
 	chat_history.clear()
 	chat_ready.clear()
@@ -382,6 +449,7 @@ func leave_session(message: String = "") -> void:
 	snapshot_serial = 0
 	sent_supplies.clear()
 	_clear_drops()
+	_switch_arena("office")
 	pickup_serial = arena.pickup_spawns.size()
 	arena.set_felled_mask(0)
 	for prop: RumblePickup in pickups.values():
@@ -425,7 +493,7 @@ func _peer_connected(id: int) -> void:
 
 
 @rpc("any_peer", "reliable")
-func register_employee(version: int, nickname: String) -> void:
+func register_employee(version: int, nickname: String, choices := PackedByteArray()) -> void:
 	if not multiplayer.is_server():
 		return
 	var id := multiplayer.get_remote_sender_id()
@@ -435,10 +503,11 @@ func register_employee(version: int, nickname: String) -> void:
 		reject_version.rpc_id(id)
 		return
 	pending_peers.erase(id)
-	if actors.size() >= 8:
+	if actors.size() >= MAX_EMPLOYEES:
 		(multiplayer.multiplayer_peer as ENetMultiplayerPeer).disconnect_peer(id)
 		return
 	_add_human(id, nickname.strip_edges().left(20))
+	actors[id].set_personnel(choices)
 	var baseline := _snapshot()
 	baseline["chat"] = chat_history if phase == "setup" else []
 	initial_state.rpc_id(id, baseline)
@@ -460,6 +529,8 @@ func _peer_left(id: int) -> void:
 		_balance_roster()
 		if dedicated and actors.is_empty():
 			phase = "idle"
+			map_votes.clear()
+			next_map = ""
 			remaining = 0.0
 			snapshot_clock = 0.0
 			sent_supplies.clear()
@@ -488,6 +559,8 @@ func _balance_roster() -> void:
 
 
 func _remove_actor(id: int) -> void:
+	if phase == "setup":
+		map_votes.erase(id)
 	if desk_kits.has(id):
 		desk_kits[id].free()
 		desk_kits.erase(id)
@@ -553,7 +626,9 @@ func _assign_desk(actor: RumbleActor) -> void:
 	for slot in arena.workstation_chairs.size():
 		if slot not in desk_slots.values():
 			desk_slots[actor.actor_id] = slot
-			actor.sit_at_workstation(arena.workstation_chairs[slot])
+			var key: RumblePickup = pickups[arena.workstation_keyboards[slot]]
+			var home: Transform3D = key.get_meta("home_pose")
+			actor.sit_at_workstation(arena.workstation_chairs[slot], home.basis.get_euler().y)
 			_make_desk_kit(actor.actor_id, slot)
 			return
 
@@ -621,7 +696,7 @@ func _convert_desk_grenades(kit: DeskSupplies, slot: int) -> void:
 		if kit.modes[index] not in [DeskSupplies.ON_DESK, DeskSupplies.IN_HAND]:
 			continue
 		var kind: String = Catalog.DESK_GRENADES[index - DeskSupplies.SMOKE_GRENADE]
-		var at: Vector3 = kit.keyboard.home_position + DeskSupplies.OFFSETS[index]
+		var at := kit.rest_position(index)
 		var pickup := _new_pickup(kind, Catalog.component_ids(kind), Transform3D(Basis.IDENTITY, at))
 		pickup.set_meta("desk_grenade_slot", slot)
 
@@ -729,7 +804,12 @@ func _reset_round_world() -> void:
 
 
 func _begin_round() -> void:
+	var destination := next_map
+	next_map = ""
+	map_votes.clear()
 	round_number += 1
+	if not destination.is_empty():
+		_switch_arena(destination)
 	phase = "setup"
 	desk_slots.clear()
 	chat_history.clear()
@@ -738,8 +818,8 @@ func _begin_round() -> void:
 	remaining = SETUP_SECONDS
 	_reset_round_world()
 	var location: Vector3 = arena.spawn_points.pick_random()
-	_new_pickup("chainsaw", Catalog.component_ids("chainsaw"), Transform3D(Basis.IDENTITY, arena.to_global(arena.SAW_SITE)))
-	var blower := _new_pickup("leaf_blower", Catalog.component_ids("leaf_blower"), Transform3D(Basis.IDENTITY, arena.to_global(arena.BLOWER_SITE)))
+	_new_pickup("chainsaw", Catalog.component_ids("chainsaw"), Transform3D(Basis.IDENTITY, arena.power_tool_site("chainsaw")))
+	var blower := _new_pickup("leaf_blower", Catalog.component_ids("leaf_blower"), Transform3D(Basis.IDENTITY, arena.power_tool_site("leaf_blower")))
 	blower.gusts_left = Pickup.BLOWER_CAPACITY
 	_new_pickup("rpg", Catalog.component_ids("rpg"), Transform3D(Basis.IDENTITY, location + Vector3.UP * 0.2))
 	for actor: RumbleActor in actors.values():
@@ -1076,6 +1156,21 @@ func perform_action(id: int, action: String, payload: Dictionary = {}) -> void:
 	if not multiplayer.is_server() or not actors.has(id):
 		return
 	var actor: RumbleActor = actors[id]
+	if action in ["map_vote", "personnel"]:
+		if phase != "setup" or actor.is_bot or not desk_slots.has(id) or payload.get("round") != round_number:
+			return
+		if action == "personnel" and payload.get("choices") is PackedByteArray:
+			actor.set_personnel(payload.choices)
+		elif action == "map_vote":
+			var option: Variant = payload.get("option")
+			if option is String and (ArenaBallot.MAPS.has(option) or ArenaBallot.SPECIAL.has(option)):
+				if option == map_id:
+					option = "stay"
+				if map_votes.get(id, "") == option:
+					map_votes.erase(id)
+				else:
+					map_votes[id] = option
+		return
 	if action in ["desk_grab", "desk_toss"]:
 		if phase == "setup" and payload.get("round") == round_number and desk_kits.has(id):
 			_desk_command(id, payload)
@@ -1952,8 +2047,7 @@ func _release_blocked_prop(actor: RumbleActor, prop: RumblePickup) -> void:
 	if prop.kind in Catalog.OBJECTIVE_ITEMS:
 		prop.set_meta("home_pose", roof._home(prop.kind))
 	elif prop.kind in POWER_TOOLS:
-		var site := arena.SAW_SITE if prop.kind == "chainsaw" else arena.BLOWER_SITE
-		prop.set_meta("home_pose", Transform3D(Basis.IDENTITY, arena.to_global(site)))
+		prop.set_meta("home_pose", Transform3D(Basis.IDENTITY, arena.power_tool_site(prop.kind)))
 	if not prop.dynamic_drop or prop.kind in Catalog.OBJECTIVE_ITEMS or _reserved_tool(prop):
 		pickup_returns[prop.pickup_id] = _now() + 2.0
 
@@ -2053,8 +2147,7 @@ func _expire_drops() -> void:
 			continue
 		var prop: RumblePickup = pickups.get(id)
 		if prop and prop.kind in POWER_TOOLS and prop.holder_id == 0 and roof.outside(prop.position):
-			var site := arena.SAW_SITE if prop.kind == "chainsaw" else arena.BLOWER_SITE
-			prop.reset_home(Transform3D(Basis.IDENTITY, arena.to_global(site)), Catalog.component_ids(prop.kind))
+			prop.reset_home(Transform3D(Basis.IDENTITY, arena.power_tool_site(prop.kind)), Catalog.component_ids(prop.kind))
 		if prop and (prop.holder_id != 0 or prop.kind in Catalog.OBJECTIVE_ITEMS or _reserved_tool(prop)):
 			continue
 		if not prop or not prop.available or (_now() >= float(drop_expirations[id]) and prop.sleeping):
@@ -2837,9 +2930,11 @@ func _process(delta: float) -> void:
 		if remaining <= 0.0:
 			match phase:
 				"setup":
+					next_map = ArenaBallot.decide(map_votes, map_id)
 					phase = "running"
 					remaining = match_duration
 					_broadcast("announce", ["OFFICE RUMBLE / OPEN FOR BUSINESS", "info"])
+					_broadcast("announce", ["NEXT QUARTER / " + ArenaBallot.MAPS[next_map], "info"])
 				"running":
 					var entries := standings()
 					if entries.size() > 1 and entries[0].score == entries[1].score and entries[0].score > 0:
@@ -2878,6 +2973,9 @@ func _process(delta: float) -> void:
 	else:
 		remaining = maxf(0.0, remaining - delta)
 	if ui:
+		if phase == "setup":
+			for kit: DeskSupplies in desk_kits.values():
+				kit.update_desk(remaining, kit.owner_actor.personnel)
 		_update_local_ui(delta)
 		var camera := get_viewport().get_camera_3d()
 		if camera:
@@ -2928,6 +3026,7 @@ func _update_local_ui(delta: float) -> void:
 		if slot < 0 or slot >= arena.workstation_monitors.size():
 			return
 		ui.update_desktop(remaining, loadouts.get(actor.actor_id, PackedStringArray()), chat_history, round_number)
+		ui.update_map_vote(map_id, ArenaBallot.tally(map_votes), map_votes.get(actor.actor_id, ""))
 		if desk_view.actor != actor:
 			desk_view.kit = desk_kits.get(actor.actor_id)
 			desk_view.start(actor, arena.workstation_chairs[slot], pickups[arena.workstation_monitors[slot]])
@@ -3103,6 +3202,8 @@ func _snapshot(incremental: bool = false) -> Dictionary:
 		people.append({"id": actor.actor_id, "name": actor.nickname, "bot": actor.is_bot, "rig": actor.capture_physics(), "held": int(held_bodies.get(actor.actor_id, -1)), "y": actor.aim_yaw, "a": actor.aim_pitch, "hp": actor.health, "s": actor.score, "d": actor.deaths, "w": actor.weapon_kind, "parts": actor.remaining_parts.duplicate(), "protect": maxf(0.0, actor.protected_until - now), "dead": maxf(0.0, actor.dead_until - now), "charging": charge_starts.has(actor.actor_id), "charge": _charge_fraction(float(charge_starts.get(actor.actor_id, now))), "alts": PackedStringArray(loadouts.get(actor.actor_id, PackedStringArray())), "seat": maxf(0.0, actor.seated_until - now), "ks": streak})
 		people.back()["roof_warp"] = int(actor.get_meta("roof_warp", 0))
 		people.back()["poisoned"] = actor.poisoned
+		if not actor.is_bot:
+			people.back()["personnel"] = actor.personnel
 		if phase == "setup":
 			people.back()["desk_slot"] = desk_slots.get(actor.actor_id, -1)
 			if desk_kits.has(actor.actor_id):
@@ -3139,7 +3240,8 @@ func _snapshot(incremental: bool = false) -> Dictionary:
 	for minion: Minion in minions.values():
 		bots.append(minion.capture_physics())
 	return {"frame": snapshot_serial, "sim_time": float(Engine.get_physics_frames()) / Engine.physics_ticks_per_second, "round": round_number, "phase": phase, "time": remaining, "actors": people, "shots": shots, "planes": flying_planes, "supplies": supplies, "drops": drops, "minions": bots, "event": event_name, "roof": roof.capture(now), "trees": arena.felled_mask, "segway": [segway.rider, segway.transform],
-		"desk_smoke": maxf(0.0, desk_smoke_until - now), "desk_fire": maxf(0.0, desk_fire_until - now)}
+		"desk_smoke": maxf(0.0, desk_smoke_until - now), "desk_fire": maxf(0.0, desk_fire_until - now),
+		"map": map_id, "map_votes": map_votes.duplicate() if phase == "setup" else {}}
 
 
 @rpc("authority", "reliable")
@@ -3255,6 +3357,9 @@ func world_snapshot(frame: int, index: int, count: int, packet: PackedByteArray)
 
 
 func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
+	var map_changed: bool = state.get("map", "office") != map_id
+	if map_changed:
+		_switch_arena(state.map)
 	arena.set_felled_mask(int(state.get("trees", 0)))
 	var new_round := round_number != int(state.round)
 	if new_round:
@@ -3272,6 +3377,7 @@ func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
 			if not menu.is_open and DisplayServer.get_name() != "headless":
 				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	remaining = state.time
+	map_votes = state.get("map_votes", {})
 	event_name = state.event
 	desk_smoke_until = _now() + float(state.get("desk_smoke", 0.0))
 	desk_fire_until = _now() + float(state.get("desk_fire", 0.0))
@@ -3289,6 +3395,8 @@ func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
 		var actor: RumbleActor = actors.get(id)
 		if fresh:
 			actor = _spawn_actor(id, data.name, data.bot)
+		if not actor.is_bot:
+			actor.set_personnel(data.get("personnel"))
 		if phase == "setup":
 			actor.set_meta("desk_slot", int(data.get("desk_slot", -1)))
 			var slot := int(actor.get_meta("desk_slot"))
@@ -3335,7 +3443,7 @@ func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
 			actor.set_meta("charge_progress", float(data.get("charge", 0.0)))
 		loadouts[id] = LoadoutRules.sanitize(data.get("alts", []))
 		actor.seated_until = _now() + float(data.get("seat", 0.0))
-		var snap := force_snap or fresh or new_round or revived or warped or previous_phase == "setup" and phase != "setup"
+		var snap := force_snap or fresh or map_changed or new_round or revived or warped or previous_phase == "setup" and phase != "setup"
 		if snap or not actor.is_local or int(state.frame) > local_pose_frame:
 			var rig: Array = Actor.ActiveRagdoll.unpack_pose(data.rig) if data.rig is PackedByteArray else data.rig
 			actor.apply_physics(rig, snap, float(state.get("sim_time", float(state.frame) * 0.05)), data.get("movement", {}))
