@@ -12,6 +12,7 @@ const Interface = preload("res://remake/rumble_ui.gd")
 const Effects = preload("res://remake/rumble_effects.gd")
 const RoofAccess = preload("res://remake/roof_access.gd")
 const Minion = preload("res://remake/rumble_minion.gd")
+const FloorManager = preload("res://remake/rumble_floor_manager.gd")
 const LoadoutRules = preload("res://remake/loadouts.gd")
 const Personnel = preload("res://remake/personnel.gd")
 const ArenaBallot = preload("res://remake/arena_ballot.gd")
@@ -70,6 +71,8 @@ var pickups: Dictionary = {}
 var projectiles: Dictionary = {}
 var planes: Dictionary = {}
 var minions: Dictionary = {}
+## Server-owned janitor who sweeps up dropped furniture and spent debris.
+var floor_manager
 ## Actor ID -> upgrades purchased for this round.
 var loadouts: Dictionary = {}
 var desk_slots: Dictionary = {}
@@ -448,6 +451,7 @@ func leave_session(message: String = "") -> void:
 	snapshot_serial = 0
 	sent_supplies.clear()
 	_clear_drops()
+	_clear_floor_manager()
 	_switch_arena("office")
 	pickup_serial = arena.pickup_spawns.size()
 	arena.set_felled_mask(0)
@@ -794,6 +798,7 @@ func _reset_round_world() -> void:
 		shot.free()
 	projectiles.clear()
 	_clear_minions()
+	_clear_floor_manager()
 	for data: Dictionary in [charge_starts, attack_ready, pickup_returns]:
 		data.clear()
 	burn_effects.clear()
@@ -1109,6 +1114,10 @@ func _physics_process(delta: float) -> void:
 				minion.simulate(delta, self)
 			if minion.life <= 0.0 or minion.position.y < -8.0:
 				_destroy_minion(minion, 0)
+		if phase in ["running", "overtime"]:
+			if not is_instance_valid(floor_manager):
+				_spawn_floor_manager()
+			floor_manager.simulate(delta, self)
 		snapshot_clock += delta
 		if snapshot_clock >= 0.05:
 			snapshot_clock = 0.0
@@ -2315,6 +2324,79 @@ func _clear_minions() -> void:
 	minions.clear()
 
 
+func _spawn_floor_manager() -> void:
+	_clear_floor_manager()
+	if not multiplayer.is_server():
+		return
+	floor_manager = FloorManager.new()
+	floor_manager.name = "FloorManager"
+	floor_manager.simulation_enabled = true
+	add_child(floor_manager)
+	if not arena.spawn_points.is_empty():
+		floor_manager.global_position = arena.spawn_points.pick_random() + Vector3.UP * 0.05
+	floor_manager.reset_physics_interpolation()
+
+
+func _clear_floor_manager() -> void:
+	if is_instance_valid(floor_manager):
+		floor_manager.queue_free()
+	floor_manager = null
+
+
+## Server-only: nearest resting litter she can legally sweep up. Reserved tools
+## and objective items stay recoverable, and moving bodies are left to land first.
+func floor_manager_target(from: Vector3) -> Dictionary:
+	var best := INF
+	var pick: Dictionary = {}
+	for prop: RumblePickup in pickups.values():
+		if not is_instance_valid(prop) or not prop.dynamic_drop or prop.holder_id != 0:
+			continue
+		if prop.kind in Catalog.OBJECTIVE_ITEMS or _reserved_tool(prop):
+			continue
+		if not prop.sleeping and prop.linear_velocity.length_squared() > 0.36:
+			continue
+		var distance := from.distance_squared_to(prop.global_position)
+		if absf(prop.global_position.y - from.y) > 2.0:
+			distance += 36.0
+		if distance < best:
+			best = distance
+			pick = {"kind": "drop", "id": prop.pickup_id}
+	for shot: RumbleProjectile in projectiles.values():
+		if not is_instance_valid(shot) or shot.armed:
+			continue
+		if shot.kind in Catalog.OBJECTIVE_ITEMS or shot.kind in Catalog.DESK_GRENADES:
+			continue
+		if not shot.sleeping and shot.linear_velocity.length_squared() > 0.36:
+			continue
+		var span := from.distance_squared_to(shot.global_position)
+		if absf(shot.global_position.y - from.y) > 2.0:
+			span += 36.0
+		if span < best:
+			best = span
+			pick = {"kind": "debris", "id": shot.projectile_id}
+	return pick
+
+
+## Server-only: sweep one validated piece of litter off the floor.
+func floor_manager_clean(kind: String, id: int) -> bool:
+	if not multiplayer.is_server():
+		return false
+	match kind:
+		"drop":
+			var prop: RumblePickup = pickups.get(id)
+			if not prop or not prop.dynamic_drop or prop.holder_id != 0:
+				return false
+			_remove_drop(id)
+			return true
+		"debris":
+			var shot: RumbleProjectile = projectiles.get(id)
+			if not shot or shot.armed:
+				return false
+			_remove_shot(shot)
+			return true
+	return false
+
+
 func _shot_contact(shot: RumbleProjectile, collider: Object, at: Vector3, _normal: Vector3) -> void:
 	if phase not in ["running", "overtime"] or not is_instance_valid(shot) or not shot.armed or shot.kind in Catalog.DESK_GRENADES:
 		return
@@ -3002,6 +3084,7 @@ func _finish_round() -> void:
 		shot.queue_free()
 	projectiles.clear()
 	_clear_minions()
+	_clear_floor_manager()
 	_broadcast("announce", ["PERFORMANCE REVIEWS ARE IN", "info"])
 	if ui:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -3235,7 +3318,8 @@ func _snapshot(incremental: bool = false) -> Dictionary:
 	var bots: Array = []
 	for minion: Minion in minions.values():
 		bots.append(minion.capture_physics())
-	return {"frame": snapshot_serial, "sim_time": float(Engine.get_physics_frames()) / Engine.physics_ticks_per_second, "round": round_number, "phase": phase, "time": remaining, "actors": people, "shots": shots, "planes": flying_planes, "supplies": supplies, "drops": drops, "minions": bots, "event": event_name, "roof": roof.capture(now), "trees": arena.felled_mask, "segway": [segway.rider, segway.transform],
+	var janitor: Dictionary = floor_manager.capture_physics() if is_instance_valid(floor_manager) else {}
+	return {"frame": snapshot_serial, "sim_time": float(Engine.get_physics_frames()) / Engine.physics_ticks_per_second, "round": round_number, "phase": phase, "time": remaining, "actors": people, "shots": shots, "planes": flying_planes, "supplies": supplies, "drops": drops, "minions": bots, "floor_manager": janitor, "event": event_name, "roof": roof.capture(now), "trees": arena.felled_mask, "segway": [segway.rider, segway.transform],
 		"desk_smoke": maxf(0.0, desk_smoke_until - now), "desk_fire": maxf(0.0, desk_fire_until - now),
 		"map": map_id, "map_votes": map_votes.duplicate() if phase == "setup" else {}}
 
@@ -3488,6 +3572,19 @@ func _apply_snapshot(state: Dictionary, force_snap: bool = false) -> void:
 	for id: int in minions.keys():
 		if id not in minion_ids:
 			_destroy_minion(minions[id], 0)
+	if not multiplayer.is_server():
+		var janitor: Variant = state.get("floor_manager", {})
+		if janitor is Dictionary and not janitor.is_empty():
+			var fresh_janitor := not is_instance_valid(floor_manager)
+			if fresh_janitor:
+				floor_manager = FloorManager.new()
+				floor_manager.name = "FloorManager"
+				add_child(floor_manager)
+			floor_manager.simulation_enabled = false
+			floor_manager.apply_physics(janitor, force_snap or new_round or fresh_janitor)
+		elif is_instance_valid(floor_manager):
+			floor_manager.queue_free()
+			floor_manager = null
 	var drop_ids: Array = []
 	for data: Dictionary in state.drops:
 		var id := int(data.id)

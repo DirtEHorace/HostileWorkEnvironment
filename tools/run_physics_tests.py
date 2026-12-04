@@ -22,6 +22,7 @@ SUITES = {
     "nav": ("physical_navigation.gd", rb"PHYSICAL NAVIGATION: 0 failures"),
     "replication": ("physics_replication.gd", rb"PHYSICS REPLICATION: PASS \(0 failures\)"),
     "minimap": ("minimap_geometry.gd", rb"MINIMAP GEOMETRY: PASS \(0 failures\)"),
+    "floor_manager": ("floor_manager.gd", rb"FLOOR MANAGER: PASS \(\d+ checks, 0 failures\)"),
     "killstreaks": ("killstreaks.gd", rb"KILLSTREAKS: PASS \(0 failures\)"),
     "roof": ("roof_access.gd", rb"ROOF ACCESS: 0 failures"),
 }
