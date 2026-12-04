@@ -163,7 +163,6 @@ var event_name := ""
 var supply_warning := false
 var match_duration := ROUND_SECONDS
 var listen_port := PORT
-var footsteps := 0.0
 var last_second := -1
 var remote_targets: Dictionary = {}
 var held_bodies: Dictionary = {}
@@ -3181,11 +3180,8 @@ func _update_local_ui(delta: float) -> void:
 			ui.place_prompt(actor.camera.unproject_position(target))
 	ui.set_scoreboard(standings(), Input.is_action_pressed("scoreboard") and not menu.is_open)
 	var speed := Vector2(actor.velocity.x, actor.velocity.z).length()
-	if not actor.riding and speed > 1.0 and actor.is_on_floor() and actor.health > 0.0:
-		footsteps += delta * speed
-		if footsteps >= 2.8:
-			footsteps = 0.0
-			audio.play_footstep("carpet", actor.position, true, speed > 6.0)
+	if actor.consume_footstep() and not actor.riding:
+		audio.play_footstep("carpet", actor.position, true, speed > 6.0)
 
 
 func _snapshot(incremental: bool = false) -> Dictionary:

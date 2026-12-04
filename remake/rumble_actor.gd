@@ -128,6 +128,8 @@ var _charge_elapsed: float = 0.0
 var _charge_pose: float = 0.0
 var _impact: float = 0.0
 var _launcher_kick := 0.0
+var _last_step: int = -1
+var _footstep_pending: bool = false
 var _jump_held: bool = false
 var _settings_clock: float = 0.0
 var _base_fov: float = 78.0
@@ -334,6 +336,13 @@ func is_on_floor() -> bool:
 	return is_instance_valid(_rig) and _rig.grounded
 
 
+## True once per footstrike so audio can fire on the beat instead of by distance.
+func consume_footstep() -> bool:
+	var pending := _footstep_pending
+	_footstep_pending = false
+	return pending
+
+
 func test_motion(motion: Vector3) -> bool:
 	if not is_inside_tree() or not motion.is_finite():
 		return false
@@ -511,6 +520,8 @@ func reset_at(pos: Vector3) -> void:
 	remove_meta("charge_progress")
 	_impact = 0.0
 	_phase = 0.0
+	_last_step = -1
+	_footstep_pending = false
 	set_pose(pos, aim_yaw, 0.0)
 	if is_instance_valid(_avatar):
 		_update_visibility()
@@ -707,9 +718,16 @@ func _process(delta: float) -> void:
 	_action_left = maxf(0.0, _action_left - delta)
 	_impact = move_toward(_impact, 0.0, delta * 3.5)
 	var speed := Vector2(velocity.x, velocity.z).length()
-	_phase = fposmod(_phase + delta * (3.0 + speed * 1.7), TAU)
+	_phase = fposmod(_phase + delta * ActiveRagdoll.gait_cadence(speed), TAU)
 	var stride := clampf(speed / RUN_SPEED, 0.0, 1.0)
 	var wave := sin(_phase) * stride
+	if speed > 1.0 and is_on_floor() and health > 0.0:
+		var step := int(floor(_phase / PI))
+		if step != _last_step:
+			_last_step = step
+			_footstep_pending = true
+	else:
+		_last_step = int(floor(_phase / PI))
 	var action := sin((1.0 - _action_left / _action_duration) * PI) if _action_left > 0.0 else 0.0
 	# Metadata is authoritative when present; charge events also work before main wires it.
 	var charging := bool(get_meta("charging", false)) if has_meta("charging") else _action == "charge"
@@ -780,8 +798,11 @@ func _process(delta: float) -> void:
 	camera.rotation = Vector3(aim_pitch + _launcher_kick * motion, aim_yaw, sin(_impact * 15.0) * _impact * 0.025 * motion)
 	_launcher_kick = move_toward(_launcher_kick, 0.0, delta * 0.45)
 	camera.fov = lerpf(camera.fov, clampf(_base_fov + maxf(speed - WALK_SPEED, 0.0) * 1.1 * motion, 60.0, 120.0), 1.0 - exp(-delta * 8.0))
-	_view.position = Vector3(wave * 0.012, absf(cos(_phase)) * stride * 0.012, _impact * 0.045) * motion
-	_view.rotation = Vector3(0.0, 0.0, wave * 0.015 * motion)
+	# Two-beat head bob: a dip on each footstrike plus a weight shift over the stance leg.
+	var beat := absf(sin(_phase)) * stride
+	var sway := wave
+	_view.position = Vector3(sway * 0.016, (0.5 - beat) * 0.022, _impact * 0.045) * motion
+	_view.rotation = Vector3(0.0, 0.0, (sway * 0.02 + (beat - 0.5) * 0.012) * motion)
 	# Keep readable held poses with reduced motion, without shake or camera aim changes.
 	_view.position += Vector3(-0.075, 0.015, -0.15) * shove * gesture
 	_view.rotation += Vector3(-0.06, 0.0, -0.08) * shove * gesture

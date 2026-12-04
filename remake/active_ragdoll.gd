@@ -15,6 +15,19 @@ const EXTRA_JUMP_GRAVITY := 17.5
 const EXTRA_DESCENT_GRAVITY := 24.0
 const JUMP_BUFFER := 0.12
 const COYOTE_TIME := 0.10
+# Human-scale gait: cadence rises from walk to run, and the stride wave dwells at the
+# plant so each foot reads as a step instead of a constant slide.
+const WALK_CADENCE := 4.8
+const RUN_CADENCE := 8.6
+const GAIT_RUN_SPEED := 8.2
+const GAIT_SHAPE := 0.6
+const WALK_STRIDE := 0.62
+const RUN_STRIDE := 0.92
+const WALK_ARM := 0.30
+const RUN_ARM := 0.62
+const STEP_SURGE := 1.6
+const SIDE_SWAY := 0.9
+const GAIT_BOB := 2.2
 var bodies: Array[RigidBody3D] = []
 var rest: Array[Vector3] = []
 var targets: Array = []
@@ -324,6 +337,17 @@ func _clears_contacts(motion: Vector3, normals: Array[Vector3]) -> bool:
 	return true
 
 
+static func gait_cadence(speed: float) -> float:
+	return lerpf(WALK_CADENCE, RUN_CADENCE, clampf(speed / GAIT_RUN_SPEED, 0.0, 1.0))
+
+
+## Shaped sine: holds near the extremes (planted foot) and snaps through mid-swing,
+## so legs hit the ground in distinct beats rather than gliding continuously.
+static func strike_wave(p: float) -> float:
+	var s := sin(p)
+	return signf(s) * pow(absf(s), GAIT_SHAPE)
+
+
 func step(delta: float, wish: Vector3, yaw: float, jump: bool, motors: bool, riding: bool = false, aim_pitch := 0.0, can_jump := true) -> void:
 	stagger = maxf(0.0, stagger - delta)
 	jump_lock = maxf(0.0, jump_lock - delta)
@@ -353,10 +377,17 @@ func step(delta: float, wish: Vector3, yaw: float, jump: bool, motors: bool, rid
 		in_jump = false
 		return
 	var strength := 0.18 if stagger > 0.0 else 1.0
+	var horizontal := Vector3(pelvis.linear_velocity.x, 0, pelvis.linear_velocity.z)
+	var speed := horizontal.length()
+	phase = fposmod(phase + delta * gait_cadence(speed), TAU)
+	var gait := clampf(speed / GAIT_RUN_SPEED, 0.0, 1.0)
 	var support := 0.0
 	if grounded:
 		in_jump = false
-		support = clampf((ground_y + deck + PELVIS_HEIGHT - pelvis.global_position.y) * 110.0 - pelvis.linear_velocity.y * 18.0 + 9.8, 0.0, 85.0)
+		support = (ground_y + deck + PELVIS_HEIGHT - pelvis.global_position.y) * 110.0 - pelvis.linear_velocity.y * 18.0 + 9.8
+		# The torso rises between steps and dips on each footstrike: two beats per stride.
+		support += cos(phase * 2.0) * gait * GAIT_BOB
+		support = clampf(support, 0.0, 90.0)
 	if jump_buffer > 0.0 and coyote > 0.0:
 		# A late ledge jump or buffered landing jump gets the same upward kick.
 		var kick := JUMP_SPEED - minf(0.0, pelvis.linear_velocity.y)
@@ -368,17 +399,22 @@ func step(delta: float, wish: Vector3, yaw: float, jump: bool, motors: bool, rid
 		jump_lock = 0.18
 		grounded = false
 		support = 0.0
-	var horizontal := Vector3(pelvis.linear_velocity.x, 0, pelvis.linear_velocity.z)
 	var acceleration := ((wish - horizontal) * (7.0 if grounded else 1.8)).limit_length(32.0) * strength
 	if not riding and stagger <= 0.0:
 		var velocity := ground_velocity(horizontal, wish, delta) if grounded else horizontal + acceleration * delta
 		var motion := slide_motion(pelvis.global_position, velocity * delta, excluded, yaw, aim_pitch)
 		acceleration = (motion / delta - horizontal) / delta
-	var speed := horizontal.length()
+	# Two footfalls per stride: a zero-mean forward surge reads as planted steps,
+	# plus a weight shift over the stance leg, without changing average speed.
+	if grounded and not riding and speed > 0.4:
+		var heading := wish.normalized() if wish.length_squared() > 0.0001 else horizontal.normalized()
+		acceleration += heading * sin(phase * 2.0) * gait * STEP_SURGE * strength
+		acceleration += Basis(Vector3.UP, yaw) * Vector3.RIGHT * sin(phase) * gait * SIDE_SWAY * strength
+	var stride := lerpf(WALK_STRIDE, RUN_STRIDE, gait)
+	var arm_swing := lerpf(WALK_ARM, RUN_ARM, clampf((gait - 0.55) / 0.45, 0.0, 1.0))
 	var lift := support * strength
 	if in_jump:
 		lift -= EXTRA_JUMP_GRAVITY if pelvis.linear_velocity.y > 0.0 else EXTRA_DESCENT_GRAVITY
-	phase = fposmod(phase + delta * (3.0 + speed * 1.7), TAU)
 	for i: int in bodies.size():
 		var body := bodies[i]
 		body.apply_central_force(body.mass * (acceleration + Vector3.UP * lift))
@@ -386,9 +422,18 @@ func step(delta: float, wish: Vector3, yaw: float, jump: bool, motors: bool, rid
 		if riding:
 			pitch = -0.85 if i in [3, 4, 5, 6] else 0.0
 		elif i >= 7:
-			pitch = sin(phase + (PI if i >= 9 else 0.0)) * minf(speed / 8.2, 1.0) * 0.65
+			var leg_phase := phase + (PI if i >= 9 else 0.0)
+			pitch = strike_wave(leg_phase) * gait * stride
+			if i == 8 or i == 10:
+				# Rear leg folds at the knee within the joint cone.
+				pitch += maxf(0.0, -strike_wave(leg_phase)) * gait * 0.35
 		elif i >= 3:
-			pitch = -sin(phase + (PI if i >= 5 else 0.0)) * minf(speed / 8.2, 1.0) * 0.4
+			pitch = -sin(phase + (PI if i >= 5 else 0.0)) * gait * arm_swing
+			if i == 4 or i == 6:
+				pitch += clampf((gait - 0.6) / 0.4, 0.0, 1.0) * 0.45
+		elif i == 1 and grounded:
+			# Lean into a run; the head stays level.
+			pitch = -clampf((gait - 0.7) / 0.3, 0.0, 1.0) * 0.10
 		var desired := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch)
 		var error := (desired * body.global_basis.inverse()).get_rotation_quaternion().normalized()
 		if error.w < 0.0:
